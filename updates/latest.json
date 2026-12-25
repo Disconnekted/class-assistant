@@ -1,7 +1,7 @@
 {
-  "version": "0.12.1",
+  "version": "0.12.2",
   "needs": 1,
-  "notes": "The AI model now stays on a graphics card, so drawings and word meanings come much faster. Word meanings are simpler, and a synonym is no longer written twice.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.12.1.update",
-  "sha256": "1c03c019fb6e5dd88aeac70f6425f7c5c3c603bb6d952cec54f8fdf1249ff9b7"
+  "notes": "The first drawing is quicker, the two sides of a comparison stay in place, and words you didn't say are left out.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.12.2.update",
+  "sha256": "2ca12b76ef00569ea3419d2849fd42a505f0c825505ae0186d521bc5ee08ce55"
 }

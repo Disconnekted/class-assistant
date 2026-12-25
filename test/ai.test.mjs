@@ -107,3 +107,20 @@ test('small words still count when "not" is checked', () => {
   assert.ok(!ok('Everyone could go', 'Nobody could go.'));
   assert.equal(checkMeaning('to go', 'go'), null);
 });
+
+test('sides stay in place, and an added word is left out', () => {
+  const said = ['A book takes days.', 'A film is done in two hours.'];
+  const boxes = ['Film: Is done in two hours', 'Book: Takes days'];
+  assert.deepEqual(checkDrawing({ kind: 'compare', title: '', boxes }, said).sides, ['Book', 'Film']);
+  assert.deepEqual(checkDrawing({ kind: 'compare', title: '', boxes: boxes.slice().reverse() }, said).sides, ['Book', 'Film']);
+  const rich = checkDrawing({ kind: 'cause', title: '', boxes: ['People feel rich and happy', 'They buy bread and milk'] }, ['Everybody feels rich.', 'They buy bread and milk.']);
+  assert.deepEqual(rich.items.map(({ text }) => text), ['People feel rich', 'They buy bread and milk']);
+});
+
+test('words the teacher said in another form stay', () => {
+  const texts = (boxes, ...said) => checkDrawing({ kind: 'steps', title: '', boxes }, said)?.items.map(({ text }) => text);
+  assert.deepEqual(texts(['Leaves turn brown and fall'], 'The leaves turned brown and fell.'), ['Leaves turn brown and fall']);
+  assert.deepEqual(texts(['Winter is cold and snowy'], 'Winter is cold.', 'There is a lot of snow.'), ['Winter is cold and snowy']);
+  assert.deepEqual(texts(['It costs one hundred and five'], 'It costs one hundred and five.'), ['It costs one hundred and five']);
+  for (const boxes of [['Hot water: burns', 'Cold water: feels nice'], ['Cold water: feels nice', 'Hot water: burns']]) assert.deepEqual(checkDrawing({ kind: 'compare', title: '', boxes }, ['Water can be hot or cold.', 'Hot water burns.', 'Cold water feels nice.'], { topic: 'water' }).sides, ['Hot water', 'Cold water']);
+});

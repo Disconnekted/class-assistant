@@ -34,7 +34,11 @@ export function checkDrawing(answer, said, { topic, chosen } = {}) {
     const most = Math.max(0, ...shared);
     return most > 0 && !clauses.some(({ not }, i) => shared[i] === most && not === NOT.test(text));
   };
-  const boxes = answer.boxes.filter((text) => typeof text === 'string' && text.trim());
+  // "Everybody feels rich and happy", when only "rich" was said.
+  const frame = (word) => word.replace(/[aeiouy'’]/g, '').slice(0, 2); // "fall" and "fell", "snowy" and "snow"
+  const near = (word) => /\d/.test(word) || known(word) || [...heard].some((other) => frame(other).length > 1 && frame(other) === frame(word) && other[0] === word[0]);
+  const trim = (text) => text.replace(/\s+and\s+([\p{L}'’-]+)[.\s]*$/u, (whole, word) => (wordsOf(word).every(near) ? whole : ''));
+  const boxes = answer.boxes.filter((text) => typeof text === 'string' && text.trim()).map(trim);
   const good = boxes.filter(supported);
   if (!good.length || good.length < boxes.length * 0.6) return null; // too much of it is made up
   let { kind } = answer;
@@ -46,8 +50,12 @@ export function checkDrawing(answer, said, { topic, chosen } = {}) {
     const nameKey = (name) => wordsOf(name).map(stem).join(' ') || name.toLowerCase(); // "Toad" and "Toads" are one side
     const keys = new Map(split.filter(({ name }) => name && !isBoth(name)).map(({ name }) => [nameKey(name), tidy(name)]));
     if (keys.size !== 2 || split.some(({ name }) => !name)) return null;
-    sides = [...keys.values()];
-    const names = [...keys.keys()];
+    // The one that the teacher named first is on the left, so that the sides never change places while the teacher talks.
+    const all = wordsOf([topic ?? '', ...said].join(' ')).map(stem);
+    const [one, other] = [...keys.keys()].map((key) => key.split(' ')), shared = one.filter((part) => other.includes(part)); // "water" in "hot water" and "cold water"
+    const first = (key) => { const at = all.findIndex((root) => key.split(' ').some((part) => !shared.includes(part) && alike(part, root))); return at < 0 ? all.length : at; };
+    const names = [...keys.keys()].sort((a, b) => first(a) - first(b));
+    sides = names.map((key) => keys.get(key));
     // The model sometimes puts a box on the wrong side, so the teacher's own sentence decides wherever it names one of the two.
     const mentions = (roots) => names.map((name) => name.split(' ').some((part) => roots.some((root) => alike(part, root))));
     let about = -1;

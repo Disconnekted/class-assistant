@@ -101,7 +101,9 @@ port.on('message', async ({ data: { type, id, root, processor, job, ask } }) => 
     ai.then(async ({ on, chat }) => {
       // The first answers on a graphics card can take 8 seconds each, while its driver gets ready. That happens here, before anyone waits.
       await chat(MEANING, 'Sentence: The sky is blue.\nWord: blue', meaningSchema, { maxTokens: 40 }).catch(() => {});
-      await chat(EXPLAIN, 'The teacher said: Rain falls. Plants grow.', drawingSchema(), { maxTokens: 60 }).catch(() => {}); // cut off, so not whole
+      // Whole drawings, of one kind each, because the card also gets ready for longer texts and other kinds of answers.
+      await chat(EXPLAIN, 'Topic: tea\nThe teacher said: You boil some water. You put the tea in a cup. You pour the water on it. You wait three minutes and drink it.', drawingSchema(), { maxTokens: 200 }).catch(() => {});
+      if (on !== 'processor') await chat(EXPLAIN, 'Topic: day and night\nThe teacher said: The day is bright. The night is dark. We work in the day. We sleep at night.', drawingSchema('compare'), { maxTokens: 200 }).catch(() => {});
       return { on };
     }).then(({ on }) => send({ type: 'loaded', on }), (error) => { console.error(error); send({ type: 'load-failed', message: error.message }); });
   } else if (type === 'cancel') running.get(id)?.abort();

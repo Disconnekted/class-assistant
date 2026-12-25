@@ -21,7 +21,8 @@ const NOT = /\b(?:no|not|never|without|nothing|none|cannot|\w+n['’]t)\b/i;
 /** A small picture for some words: the first word that has one and that is not already in the title. */
 export function pictureFor(text, title = '') {
   if (NOT.test(text)) return null; // a cloud beside "no rain" would say the opposite
-  const words = text.toLowerCase().match(/[a-z]+/g) ?? [];
+  // A sun beside "takes three days" means nothing.
+  const words = text.toLowerCase().replace(/\b(?:(?:\d+|one|a|per|every|each)\s+day|days|times?|years?)\b/g, ' ').match(/[a-z]+/g) ?? [];
   const known = (word) => [word, word.replace(/ies$/, 'y'), word.replace(/es$/, ''), word.replace(/s$/, ''), word.replace(/ing$/, ''), word.replace(/ing$/, 'e'), word.replace(/(.)\1ing$/, '$1'), word.replace(/ed$/, ''), word.replace(/d$/, '')].map((form) => PICTURES[form]).find(Boolean);
   const used = title && title !== text ? pictureFor(title) : null;
   const pairs = words.slice(1).map((word, i) => PICTURES[`${words[i]} ${word}`]);
