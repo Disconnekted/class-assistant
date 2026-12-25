@@ -1,0 +1,101 @@
+// Hears what to do with the board: "start a mind map about frogs", "add habitat", "add pond under habitat",
+// "let me explain how volcanoes erupt", "hide the answers", "show the next one", "make it a timeline".
+
+const POLITE = '(?:(?:okay|ok|now|and|so|then|good|great|right|well|alright|please|everyone|everybody|class|can\\s+(?:you|we)|could\\s+(?:you|we)|let\\s+(?:me|us)|let[\'’]?s|i\\s+want\\s+(?:you\\s+)?to|we\\s+(?:can|will|need\\s+to)|i[\'’]?(?:ll|m\\s+going\\s+to))[\\s,.]+)*';
+const all = (body, flags = 'i') => new RegExp(`^\\W*${POLITE}(?:${body})[\\s,.!?]*(?:please|now|again|for\\s+(?:me|us))?[\\s.!?]*$`, flags);
+const KINDS = [
+  ['map', /mind\s*-?\s*maps?|word\s+webs?|idea\s+webs?|webs?|spider\s+(?:diagram|web)|concept\s+maps?|brainstorm(?:ing)?|bubble\s+map/i],
+  ['timeline', /time\s*-?\s*lines?/i],
+  ['compare', /comparisons?|venn(?:\s+diagram)?|t[\s-]chart|compare(?:\s+chart)?|two\s+columns?|side[\s-]by[\s-]side\s+chart/i],
+  ['cycle', /(?:life\s+)?cycles?(?:\s+diagram)?|circle\s+diagram/i],
+  ['cause', /causes?\s+and\s+effects?(?:\s+(?:chart|diagram))?|cause\s+(?:chart|diagram)/i],
+  ['steps', /steps?|flow\s*-?\s*charts?|process(?:\s+diagram)?|sequence/i],
+];
+const KIND = KINDS.map(([, pattern]) => pattern.source).join('|');
+const kindOf = (text) => KINDS.find(([, pattern]) => pattern.test(text))?.[0];
+const BOARD = `(?:board|diagram|drawing|chart|visual|picture|${KIND})`;
+
+const START = all(`(?:start|make|draw|create|begin|open|do|build|have|try|put\\s+up|show(?:\\s+me)?)\\s+(?:a|an|another|the|our)?\\s*(?:new\\s+|quick\\s+|little\\s+|simple\\s+)?(?<kind>${KIND})(?:\\s+(?:about|of|on|for|with|showing|comparing|called|around)\\s+(?<topic>.+?))?`);
+const NAMED = all(`(?<kind>mind\\s*map|word\\s+web|timeline|flow\\s*chart|venn\\s+diagram)\\s+(?:about|of|on|for)\\s+(?<topic>.+?)`);
+const BRAINSTORM = all('(?:start\\s+(?:to\\s+)?)?brainstorm(?:ing)?(?:\\s+(?:some\\s+)?(?:ideas|words)?\\s*(?:about|on|for|with|around)?\\s+(?<topic>.+?))?');
+const COMPARE = all('(?:draw\\s+|show\\s+|make\\s+)?compare\\s+(?<a>.+?)\\s+(?:and|with|to)\\s+(?<b>.+?)(?:\\s+on\\s+the\\s+board)?');
+const EXPLAIN = new RegExp('^\\W*(?:(?:okay|ok|now|and|so|then|well|alright|right|everyone|class|listen)[\\s,.]+)*(?:'
+  + '(?:let\\s+me|i[\'’]?ll|i\\s+will|i[\'’]?m\\s+going\\s+to|i\\s+want\\s+to|i[\'’]?d\\s+like\\s+to|we[\'’]?re\\s+going\\s+to)\\s+(?:try\\s+to\\s+)?(?:explain|draw|show\\s+you)(?!\\s+(?:page|paragraph|line|this\\s+later))(?:\\s+(?:to\\s+)?(?:you|everyone))?(?<topic>(?:\\s+(?!it\\b|this\\b|that\\b)[^.!?]+)?)?'
+  + '|(?:let\\s+me\\s+(?:give|show)\\s+you\\s+|i[\'’]?ll\\s+give\\s+you\\s+|here(?:[\'’]?s|\\s+is)\\s+|take\\s+)(?:an?|another|this)\\s+(?:good\\s+|quick\\s+|simple\\s+)?example(?:\\s+(?:of|about)\\s+(?<topic2>[^.!?]+))?'
+  + '|(?<body>(?:for\\s+example[\\s,]+)?(?:imagine|picture\\s+this|think\\s+(?:of|about)\\s+it\\s+(?:like\\s+this|this\\s+way)))\\b)[\\s,.:!]*(?<rest>[^]*)$', 'i');
+const STOP = all('(?:that[\'’]?s\\s+(?:it|all|the\\s+(?:idea|example|whole\\s+(?:idea|thing|story)))|(?:does\\s+(?:that|this|it)|do\\s+(?:you|i)|did\\s+(?:that|you))\\s+(?:all\\s+)?(?:make\\s+sense|understand|get\\s+it|see)|(?:any|do\\s+you\\s+have\\s+(?:any\\s+)?)\\s*questions?(?:\\s+(?:about\\s+(?:that|this|it)|so\\s+far))?|(?:stop|finish(?:ed)?|end|done)\\s*(?:the\\s+|with\\s+the\\s+)?(?:drawing|explaining|explanation|example|diagram|brainstorm(?:ing)?|adding)?|got\\s+it|(?:i[\'’]?m|we[\'’]?re|all)\\s+(?:done|finished))');
+const TURN = all(`(?:make|turn|change)\\s+(?:it|this|that|the\\s+${BOARD})\\s+(?:in)?(?:to\\s+)?(?:a|an)?\\s*(?<kind>${KIND})`);
+const SHOW = all(`(?:show|open|bring\\s+back|see|go\\s+back\\s+to|look\\s+at)\\s+(?:me\\s+)?(?:the|our|my)\\s+(?:last\\s+)?(?:${BOARD})`);
+const CLOSE = all(`(?:close|hide|put\\s+away|leave|minimi[sz]e)\\s+(?:the|this|our|that)\\s+(?:${BOARD})|(?:go\\s+)?back\\s+to\\s+the\\s+(?:book|passage|text|pdf|reading|worksheet)`);
+const DELETE = all(`(?:delete|erase|clear|remove|wipe|throw\\s+away)\\s+(?:the\\s+whole\\s+|the|this|our|that)\\s*(?:${BOARD})`);
+const FULL = all(`(?:make\\s+(?:the\\s+)?(?:it|this|${BOARD})\\s+(?:bigger|full\\s+screen|larger)|full\\s+(?:screen\\s+)?(?:board|diagram))`);
+const HALF = all(`make\\s+(?:the\\s+)?(?:it|this|${BOARD})\\s+smaller|(?:show\\s+)?(?:the\\s+)?(?:board|diagram)\\s+(?:next\\s+to|beside)\\s+the\\s+(?:book|passage|text|pdf|page)`);
+const HIDE_ALL = all('(?:hide|cover(?:\\s+up)?)\\s+(?:all(?:\\s+of)?\\s+)?(?:everything|all|them(?:\\s+all)?|it\\s+all|(?:the|all\\s+the)\\s+(?:answers?|ideas?|words?|boxes|steps?|branches|parts?|causes?|effects?|dates?|rest))');
+const SHOW_ALL = all('(?:reveal|show|uncover|open)\\s+(?:all(?:\\s+of)?\\s+)?(?:everything|all|them(?:\\s+all)?|it\\s+all|(?:the|all\\s+the)\\s+(?:answers|ideas|words|boxes|steps|branches|parts|causes|effects|dates|rest))');
+const SHOW_NEXT = all('(?:(?:reveal|show|uncover|open)(?:\\s+(?:me|us))?\\s+)?(?:the\\s+)?(?:next|first)\\s*(?:one|box|step|idea|answer|part|word|branch|event|cause|effect)?|(?:reveal|uncover)(?:\\s+(?:it|one|the\\s+answer))?|show\\s+(?:the\\s+answer|another\\s+one)');
+const HIDE = all('(?:hide|cover(?:\\s+up)?)\\s+(?:the\\s+(?:word|box|idea|part)\\s+)?(?<what>.+?)');
+const REVEAL = all('(?:reveal|show|uncover)\\s+(?:the\\s+(?:word|box|idea|part)\\s+)?(?<what>.+?)');
+const REMOVE = all('(?:remove|delete|erase|take\\s+(?:away|off|out)|cross\\s+out|get\\s+rid\\s+of)\\s+(?<what>.+?)(?:\\s+(?:from|on)\\s+the\\s+\\w+(?:\\s+\\w+)?)?');
+const RENAME = all('(?:change|rename)\\s+(?<what>.+?)\\s+(?:to|into)\\s+(?<to>.+?)');
+const PICTURE = all('(?:add|put|show|find|get|draw)\\s+(?:me\\s+|us\\s+)?(?:a|an|the|some)?\\s*(?:picture|photo|image)s?\\s+(?:of\\s+)(?<what>.+?)(?:\\s+(?:on|to|in|next\\s+to|beside|under|by)\\s+(?:the\\s+)?(?<where>.+?))?');
+const ADD = all('(?:add|write|put|include|we\\s+have|another\\s+(?:one|idea)\\s+is)\\s+(?:another\\s+(?:branch|idea|word|box|step|one)[\\s,:]*|an?\\s+(?:branch|idea|box|step)\\s+(?:called|for|about|saying)\\s+|(?:the\\s+)?(?:words?|ideas?|branch(?:es)?|steps?)\\s+)?(?<what>.+?)(?:\\s+(?:under|below|beneath|to|onto|on|in|next\\s+to|for|beside|as\\s+part\\s+of|inside)\\s+(?:the\\s+)?(?<where>[^,]+?))?');
+const ADD_TO = all('(?:under|for|to|next\\s+to|in|on\\s+the\\s+side\\s+of)\\s+(?:the\\s+)?(?<where>[^,]+?)[\\s,]+(?:add|write|put|we\\s+have)\\s+(?<what>.+?)');
+const PLACE = /^(?:board|(?:mind\s*)?map|list|diagram|timeline|web|chart|middle|centre|center|end|it|this|here|there|screen)$/i;
+const PDF_WORDS = /\b(?:note|comment|star|asterisk|question\s+mark|tick|check\s?mark|exclamation|page|question\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)|number\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)|paragraph|line|sentence|highlights?|underlines?|marks?|annotations?|homework|circle|synonyms?|antonyms?|opposites?|meanings?)\b/i;
+const SCHOOL = /\b(?:your|you|partner|answers?|homework|page|pages|notebook|books?)\b/i;
+
+const clean = (text) => text.trim().replace(/^["“'‘]+|["”'’.,!?\s]+$/g, '').replace(/^(?:the\s+(?:topic|word|idea)\s+)/i, '');
+const listOf = (text) => clean(text).split(/\s*,\s*(?:and\s+|then\s+)?|\s+and\s+(?:also\s+)?/i).map((one) => clean(one).replace(/^(?:the|a|an|some|also|maybe)\s+(?=\S)/i, '')).filter(Boolean);
+
+/**
+ * @param {string} text
+ * @param {{open: boolean, busy: boolean, has: (text: string) => boolean}} board Whether a board is on the screen, whether the
+ *   teacher is explaining or brainstorming, and whether some words are on it.
+ * @returns {object|null} {do: 'start' | 'explain' | 'stop' | 'turn' | 'show' | ...}
+ */
+export function readBoardTalk(text, { open = false, busy = false, has = () => false } = {}) {
+  let match;
+  if (busy && STOP.test(text)) return { do: 'stop' };
+  if ((match = text.match(TURN)) && open) return { do: 'turn', kind: kindOf(match.groups.kind) };
+  if ((match = text.match(BRAINSTORM))) return { do: 'start', kind: 'map', brainstorm: true, topic: clean(match.groups.topic ?? '') };
+  if ((match = text.match(START) ?? text.match(NAMED)) && !(!match.groups.topic && /\b(?:open|show|have)\b/i.test(text))) return { do: 'start', kind: kindOf(match.groups.kind), topic: clean(match.groups.topic ?? '') };
+  if ((match = text.match(COMPARE)) && !SCHOOL.test(text) && [match.groups.a, match.groups.b].every((side) => side.split(/\s+/).length <= 4 && !/^(?:it|this|that|them|these|those)$/i.test(side))) return { do: 'start', kind: 'compare', topic: '', sides: [match.groups.a, match.groups.b].map((side) => clean(side).replace(/^(?:the|a|an)\s+/i, '')) };
+  if ((match = text.match(EXPLAIN))) {
+    const { topic, topic2, body, rest } = match.groups;
+    return { do: 'explain', topic: clean((topic ?? topic2 ?? '').replace(/^\s*(?:about\s+)?/i, '').replace(/^(?:with\s+)?(?:an?|this)\s+example$/i, '')), said: body ? `${/imagine/i.test(body) ? 'Imagine ' : ''}${rest}`.trim() : rest.trim() };
+  }
+  if (SHOW.test(text)) return { do: 'show' };
+  const picture = text.match(PICTURE);
+  if (picture && (open || /^\W*(?:\w+[\s,]+){0,3}?(?:add|put|draw)\b/i.test(text)) && !PDF_WORDS.test(text)) return { do: 'picture', of: clean(picture.groups.what), ...(picture.groups.where && !PLACE.test(picture.groups.where) && { on: clean(picture.groups.where) }) };
+  if (!open) return null;
+  if (DELETE.test(text)) return { do: 'delete' };
+  if (CLOSE.test(text)) return { do: 'close' };
+  if (FULL.test(text)) return { do: 'size', full: true };
+  if (HALF.test(text)) return { do: 'size', full: false };
+  if (HIDE_ALL.test(text)) return { do: 'hide' };
+  if (SHOW_ALL.test(text)) return { do: 'reveal' };
+  if (SHOW_NEXT.test(text)) return { do: 'next' };
+  if (PDF_WORDS.test(text)) return null;
+  if ((match = text.match(HIDE)) && has(match.groups.what)) return { do: 'hide', what: clean(match.groups.what) };
+  if ((match = text.match(REVEAL)) && has(match.groups.what)) return { do: 'reveal', what: clean(match.groups.what) };
+  if ((match = text.match(REMOVE)) && has(match.groups.what)) return { do: 'remove', what: clean(match.groups.what) };
+  if ((match = text.match(RENAME)) && has(match.groups.what)) return { do: 'rename', what: clean(match.groups.what), to: clean(match.groups.to) };
+  if ((match = text.match(ADD_TO)) && has(match.groups.where)) return { do: 'add', what: listOf(match.groups.what), to: clean(match.groups.where) };
+  if ((match = text.match(ADD))) {
+    const { what, where } = match.groups;
+    if (!where || PLACE.test(clean(where))) return { do: 'add', what: listOf(what) };
+    if (has(where)) return { do: 'add', what: listOf(what), to: clean(where) };
+    return { do: 'add', what: listOf(text.slice(text.search(/\b(?:add|write|put|include|have|is)\b/i)).replace(/^\w+\s+/, '')) };
+  }
+  return null;
+}
+
+/** While brainstorming, a short answer that the teacher repeats, such as "Good, they eat insects." Null for other talk. */
+export function readIdea(text) {
+  const idea = clean(text.replace(/^\W*(?:(?:okay|ok|good|great|yes|yeah|right|nice|excellent|very good|well done|perfect|and|so|also|maybe|um+|uh+|that'?s right|good (?:idea|job|one)|anything else|what else)[\s,.!?]+)+/i, ''));
+  const words = idea.split(/\s+/).length;
+  if (!idea || words > 6 || /\b(?:sit|stop|down|listen|quiet|everyone|job|please|look|page|book|turn|open|your|you)\b/i.test(idea) || /\?\s*$/.test(text) || /^(?:okay|ok|good|great|yes|yeah|yep|no|right|nice|excellent|very good|well done|perfect|thank(?:s| you)|what else|anything else|anyone|who|what|where|when|why|how|raise|sit|stop|listen|look|wait|quiet|shh|come on|one more|more|next|i|you|we|let'?s|please|be|don'?t|do|can|could|is|are|does|hello|hi|bye|sorry|again|hmm+|any(?:body|one)|some(?:body|one)|good (?:job|idea|one))\b/i.test(idea)) return null;
+  const short = idea.replace(/^(?:they|it|he|she)(?:['’](?:re|s|ve)\s+|\s+)(?:is\s+|are\s+|has\s+|have\s+)?(?=\S)/i, '');
+  const list = listOf(short);
+  return list.every((one) => one.split(/\s+/).length <= 2) ? list : [short];
+}

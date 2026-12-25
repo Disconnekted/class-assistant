@@ -1,0 +1,392 @@
+// The board: mind maps, and pictures of what the teacher explains, beside the PDF or over the whole window.
+
+import { explain, shorten, titleFrom } from './explain.mjs';
+import { layOut } from './board-layout.mjs';
+import { readBoardTalk, readIdea } from './board-talk.mjs';
+import { PICTURES } from './pictures.mjs';
+
+const $ = (id) => document.getElementById(id);
+const NAMES = { map: 'Mind map', steps: 'Steps', cycle: 'Cycle', timeline: 'Timeline', compare: 'Comparison', cause: 'Causes and effects' };
+const QUIET = 120000; // after this long without a word, an explanation is over
+const newId = () => crypto.randomUUID();
+const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+const keyOf = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\b(?:the|a|an)\b/g, '').replace(/\s+/g, ' ').trim().replace(/s$/, '');
+
+const PLAIN = new Set('people person man woman day time water food place animal animals home house world person child children work big small eat drink go make good bad day night year air part'.split(' '));
+const NOT = /\b(?:no|not|never|without|nothing|none|cannot|\w+n['’]t)\b/i;
+
+/** A small picture for some words: the first word that has one and that is not already in the title. */
+export function pictureFor(text, title = '') {
+  if (NOT.test(text)) return null; // a cloud beside "no rain" would say the opposite
+  const words = text.toLowerCase().match(/[a-z]+/g) ?? [];
+  const known = (word) => [word, word.replace(/ies$/, 'y'), word.replace(/es$/, ''), word.replace(/s$/, ''), word.replace(/ing$/, ''), word.replace(/ing$/, 'e'), word.replace(/(.)\1ing$/, '$1'), word.replace(/ed$/, ''), word.replace(/d$/, '')].map((form) => PICTURES[form]).find(Boolean);
+  const used = title && title !== text ? pictureFor(title) : null;
+  const pairs = words.slice(1).map((word, i) => PICTURES[`${words[i]} ${word}`]);
+  const found = [...pairs, ...words.filter((word) => word.length > 2 && !PLAIN.has(word)).map(known), ...words.filter((word) => PLAIN.has(word)).map(known)].filter(Boolean);
+  return found.find((picture) => picture !== used) ?? (used ? null : found[0] ?? null);
+}
+
+/** @param {{history, say(text), warn(text), grammar(): Promise, findPicture(topic): Promise<{picture, title, url}|null>, onResize(), pdf(): string}} app */
+export function createBoard({ history, say, grammar, findPicture, onResize, pdf }) {
+  const { desktop } = window;
+  let boards = [];
+  let board = null; // the one on the screen
+  let busy = null; // 'explain' or 'brainstorm'
+  let lastWord = 0;
+  let waiting = null; // the words of an explanation that has nothing to draw yet
+  const loaded = desktop.boards.read().then((saved) => { boards = saved; });
+
+  const keep = () => desktop.boards.write(boards.slice(-200)).catch(() => {});
+  const mine = () => boards.filter((one) => one.pdf === pdf());
+
+  function setBusy(mode) {
+    busy = mode;
+    lastWord = Date.now();
+    $('board-busy').hidden = !mode;
+    $('board-busy-text').textContent = mode === 'brainstorm' ? 'Adding your ideas' : 'Drawing what you explain';
+  }
+  setInterval(() => { if (busy && Date.now() - lastWord > QUIET) { setBusy(null); waiting = null; } }, 5000);
+
+  function open(next) {
+    board = next;
+    $('board').hidden = !board;
+    $('board').classList.toggle('full', Boolean(board?.full));
+    $('show-board').setAttribute('aria-pressed', Boolean(board));
+    if (!board) setBusy(null);
+    onResize();
+    draw();
+  }
+
+  /** Every change to a board goes through here, so that it can be undone. */
+  function change(what, edit) {
+    const { id } = board;
+    const before = structuredClone(board);
+    edit(board);
+    const after = structuredClone(board);
+    const put = (state) => { boards = boards.map((one) => (one.id === id ? structuredClone(state) : one)); if (pdf() === state.pdf) open(boards.find((one) => one.id === id)); keep(); };
+    history.add({ what, pdf: pdf(), undo: () => put(before), redo: () => put(after) });
+    keep();
+    draw();
+  }
+
+  function start({ kind = 'map', topic = '', sides }) {
+    const made = { id: newId(), pdf: pdf(), kind, title: sides ? sides.map(capital).join(' and ') : capital(topic), items: [], full: board?.full ?? false, ...(kind === 'compare' && { sides: sides?.map(capital) ?? ['', ''] }) };
+    const before = board;
+    const put = (add) => { boards = add ? [...boards, made] : boards.filter((one) => one.id !== made.id); if (pdf() === made.pdf) open(add ? made : boards.includes(before) ? before : null); keep(); };
+    history.add({ what: `the ${NAMES[kind].toLowerCase()}`, pdf: pdf(), undo: () => put(false), redo: () => put(true) });
+    put(true);
+    return made;
+  }
+
+  const find = (words) => {
+    const wanted = keyOf(words);
+    if (!wanted || !board) return -1;
+    const all = board.items.map((item) => keyOf(item.text));
+    const exact = all.indexOf(wanted);
+    if (exact >= 0) return exact;
+    const near = all.findIndex((text) => text.startsWith(`${wanted} `) || text.endsWith(` ${wanted}`) || text.includes(` ${wanted} `));
+    return near >= 0 || wanted.length < 4 ? near : all.findIndex((text) => text.length > 3 && wanted.includes(text));
+  };
+  const sideOf = (words) => (board?.kind === 'compare' ? board.sides.findIndex((side) => side && (keyOf(side) === keyOf(words) || keyOf(side).split(' ').includes(keyOf(words)))) : -1);
+  const isTitle = (words) => Boolean(board) && keyOf(words) === keyOf(board.title);
+
+  function add(texts, to) {
+    const fresh = texts.map(capital).filter((text) => !board.items.some((item) => keyOf(item.text) === keyOf(text)));
+    if (!fresh.length) return { done: false, message: `“${capital(texts[0])}” is already there.` };
+    if (!board.title && board.kind === 'map' && !board.items.length && fresh.length === 1) {
+      change('the topic', (now) => { now.title = fresh[0]; });
+      return { done: true, message: `The topic is “${fresh[0]}”.` };
+    }
+    const under = to && !isTitle(to) ? find(to) : -1, side = to ? sideOf(to) : -1;
+    const both = /^(?:both|the middle)$/i.test(to ?? '');
+    change(`adding “${fresh[0]}”`, (now) => {
+      for (const text of fresh) {
+        const last = now.items.length - 1;
+        now.items.push({ id: newId(), text, own: true, ...(under >= 0 && now.kind === 'map' && { under }), ...(now.kind === 'cause' && { after: under >= 0 ? under : last >= 0 ? last : null }), ...(now.kind === 'compare' && { side: both ? 2 : side >= 0 ? side : now.items.at(-1)?.side ?? 0 }) });
+      }
+    });
+    const where = under >= 0 ? board.items[under].text : side >= 0 ? board.sides[side] : null;
+    return { done: true, message: `Added ${fresh.map((text) => `“${text}”`).join(', ')}${where ? ` to “${where}”` : ''}.` };
+  }
+
+  /** Takes out a box and what hangs from it. */
+  function remove(index) {
+    const gone = new Set([index]);
+    if (board.kind === 'map') for (let size = 0; size !== gone.size;) { size = gone.size; board.items.forEach((item, i) => { if (gone.has(item.under)) gone.add(i); }); }
+    const { text } = board.items[index];
+    change(`removing “${text}”`, (now) => {
+      const cause = now.items[index].after ?? null;
+      const kept = now.items.map((_, i) => i).filter((i) => !gone.has(i));
+      const at = (old) => (old == null ? old : kept.indexOf(old));
+      now.items = kept.map((i) => { const item = now.items[i]; const after = item.after === index ? cause : item.after; return { ...item, ...('under' in item && { under: at(item.under) }), ...('after' in item && { after: at(after) }) }; });
+      now.dropped = [...(now.dropped ?? []), keyOf(text)];
+    });
+    return { done: true, message: `Took out “${text}”.` };
+  }
+
+  // ---------- Explaining ----------
+
+  /** Draws everything said so far again, keeping what was changed by hand. */
+  async function redraw() {
+    const nlp = await grammar();
+    const made = explain(nlp, board.said, { ...(board.topic && { topic: board.topic }), ...(board.chosen && { kind: board.chosen }) });
+    change('the last thing drawn', (now) => {
+      const old = new Map(now.items.map((item) => [keyOf(item.first ?? item.text), item]));
+      const drawn = made.items.map((item) => { const was = old.get(keyOf(item.text)); return { ...item, id: was?.id ?? newId(), ...(was?.first && { first: was.first, text: was.text }), ...(was?.hidden && { hidden: true }), ...(was?.photo && { photo: was.photo }) }; });
+      const skip = new Set(now.dropped ?? []);
+      const keepAt = drawn.map((item, i) => i).filter((i) => !skip.has(keyOf(drawn[i].text)));
+      now.items = keepAt.map((i) => ({ ...drawn[i], ...(drawn[i].under != null && { under: keepAt.indexOf(drawn[i].under) === -1 ? null : keepAt.indexOf(drawn[i].under) }), ...(drawn[i].after != null && { after: keepAt.indexOf(drawn[i].after) === -1 ? null : keepAt.indexOf(drawn[i].after) }) }));
+      now.items.push(...[...old.values()].filter((item) => item.own && !now.items.some(({ id }) => id === item.id)).map((item) => ({ ...item, under: undefined, after: undefined })));
+      now.kind = made.kind;
+      now.title = now.titled ? now.title : made.title;
+      now.sides = made.sides;
+      now.like = made.like;
+    });
+  }
+
+  async function hear(text) {
+    lastWord = Date.now();
+    if (!board?.said) {
+      waiting = { ...waiting, said: [...(waiting?.said ?? []), text] };
+      const nlp = await grammar();
+      const made = explain(nlp, waiting.said, { topic: waiting.topic || undefined });
+      if (made.items.length < 1) return { heard: true };
+      const { said, topic } = waiting;
+      waiting = null;
+      const fresh = start({ kind: made.kind, topic: topic || made.title });
+      Object.assign(fresh, { said, topic });
+    } else board.said.push(text);
+    await redraw();
+    return { heard: true };
+  }
+
+  // ---------- What to do with an instruction ----------
+
+  const actions = {
+    start({ kind, topic, sides, brainstorm }) {
+      waiting = null;
+      start({ kind, topic: topic && (kind === 'map' ? topic.replace(/^the\s+/i, '') : topic), sides });
+      setBusy(brainstorm ? 'brainstorm' : null);
+      return { done: true, message: brainstorm ? `Brainstorming${topic ? ` about ${topic}` : ''}. Say an idea and I'll add it. Say “stop” when you finish.` : `Started a ${NAMES[kind].toLowerCase()}${topic ? ` about ${topic}` : ''}. Say “add” and an idea.` };
+    },
+    async explain({ topic, said }) {
+      waiting = { topic: topic ?? '', said: [] };
+      board = null;
+      $('board').hidden = true;
+      onResize();
+      setBusy('explain');
+      if (said) await hear(said);
+      return { done: true, message: 'Listening to your explanation. I draw it as you talk. Say “that\'s it” when you finish.' };
+    },
+    stop() { const was = busy; setBusy(null); waiting = null; return { done: true, message: was === 'brainstorm' ? 'Finished adding ideas.' : board ? 'Finished the drawing. Say “hide the answers” to use it for questions.' : 'Stopped. There was nothing to draw yet.' }; },
+    turn({ kind }) {
+      if (board.said) { board.chosen = kind; return redraw().then(() => ({ done: true, message: `Changed it to ${NAMES[kind].toLowerCase()}.` })); }
+      change('changing the kind of drawing', (now) => {
+        now.kind = kind;
+        now.items = now.items.map((item, i) => ({ id: item.id, text: item.text, own: item.own, hidden: item.hidden, photo: item.photo, more: item.more, when: item.when, ...(kind === 'map' && { under: item.under }), ...(kind === 'cause' && { after: i ? i - 1 : null }), ...(kind === 'compare' && { side: item.side ?? i % 2 }) }));
+        if (kind === 'compare') now.sides ??= ['', ''];
+      });
+      return { done: true, message: `Changed it to ${NAMES[kind].toLowerCase()}.` };
+    },
+    show() {
+      const last = board ?? mine().at(-1);
+      if (!last) return { done: false, message: 'There is no drawing for this PDF yet. Say “start a mind map about” and the topic.' };
+      open(last);
+      return { done: true, message: `Showing “${last.title || NAMES[last.kind]}”.` };
+    },
+    close() { open(null); return { done: true, message: 'Closed the board. Say “show the board” to see it again.' }; },
+    delete() {
+      const gone = board;
+      const put = (back) => { boards = back ? [...boards, gone] : boards.filter((one) => one.id !== gone.id); if (pdf() === gone.pdf) open(back ? gone : null); keep(); };
+      history.add({ what: 'deleting the drawing', pdf: pdf(), undo: () => put(true), redo: () => put(false) });
+      put(false);
+      return { done: true, message: 'Deleted the drawing. You can undo this.' };
+    },
+    size({ full }) { board.full = full; $('board').classList.toggle('full', full); keep(); onResize(); draw(); return { done: true, message: full ? 'Made the board bigger.' : 'Showing the board beside the page.' }; },
+    hide({ what }) {
+      const at = what === undefined ? null : find(what);
+      if (!board.items.length) return { done: false, message: 'There is nothing to hide yet.' };
+      change('hiding', (now) => { now.items.forEach((item, i) => { if (at === null || at === i) item.hidden = true; }); });
+      return { done: true, message: at === null ? 'Hid the boxes. Say “show the next one”, or press a box.' : `Hid “${board.items[at].text}”.` };
+    },
+    reveal({ what }) {
+      const at = what === undefined ? null : find(what);
+      change('showing', (now) => { now.items.forEach((item, i) => { if (at === null || at === i) delete item.hidden; }); });
+      return { done: true, message: at === null ? 'Showing everything.' : `Showing “${board.items[at].text}”.` };
+    },
+    next() {
+      const at = board.items.findIndex((item) => item.hidden);
+      if (at < 0) return { done: false, message: 'Nothing is hidden.' };
+      change('showing', (now) => { delete now.items[at].hidden; });
+      return { done: true, message: `Showing “${board.items[at].text}”.` };
+    },
+    remove: ({ what }) => remove(find(what)),
+    rename({ what, to }) {
+      const at = find(what);
+      change(`changing “${what}”`, (now) => { if (at < 0) { now.title = capital(to); now.titled = true; } else rewrite(now.items[at], to); });
+      return { done: true, message: `Changed it to “${capital(to)}”.` };
+    },
+    add: ({ what, to }) => add(what, to),
+    async picture({ of, on }) {
+      const found = await findPicture(of);
+      if (!found) return { done: false, message: `I couldn't find a picture of ${of}.` };
+      const name = capital(of.replace(/^(?:the|a|an|some)\s+/i, ''));
+      if (!board) start({ kind: 'map', topic: name });
+      let at = on ? find(on) : find(of);
+      change(`the picture of ${of}`, (now) => {
+        if (at < 0 && isTitle(on ?? of)) { now.photo = found.picture; return; }
+        if (at < 0) { at = now.items.length; now.items.push({ id: newId(), text: name, own: true, ...(now.kind === 'compare' && { side: 0 }), ...(now.kind === 'cause' && { after: at ? at - 1 : null }) }); }
+        now.items[at].photo = found.picture;
+      });
+      return { done: true, message: `Added a picture of ${of}, from Wikipedia (${found.title}).` };
+    },
+  };
+  const rewrite = (item, to) => { item.first ??= item.text; item.text = capital(to); };
+
+  /**
+   * Tries some words as something for the board.
+   * @returns {Promise<object|null>} {done, message}; {heard: true} for part of an explanation; null if they are not about the board.
+   */
+  async function take(text, { spoken = false, isInstruction = () => false } = {}) {
+    await loaded;
+    const talk = readBoardTalk(text, { open: Boolean(board), busy: Boolean(busy), has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 || /^(?:both|the middle)$/i.test(words) });
+    if (talk && !(busy === 'explain' && talk.do === 'explain')) {
+      if (!spoken && talk.do === 'explain' && !talk.topic && !talk.said) talk.said = '';
+      return actions[talk.do](talk);
+    }
+    if (!busy || isInstruction()) return null;
+    if (busy === 'explain') return hear(text);
+    const ideas = readIdea(text);
+    lastWord = Date.now();
+    return ideas && add(ideas);
+  }
+
+  // ---------- Drawing ----------
+
+  const SVG = 'http://www.w3.org/2000/svg';
+  let before = new Set(); // the boxes already on the screen, so that only new ones appear slowly
+
+  function box(item, index) {
+    const element = document.createElement('button');
+    element.className = 'box';
+    element.dataset.index = index;
+    const branch = board.kind === 'map' ? branchOf(index) : board.kind === 'compare' ? item.side ?? 0 : board.kind === 'cause' ? 0 : index;
+    element.dataset.color = branch % 6;
+    if (item.hidden) { element.classList.add('covered'); element.textContent = '?'; element.setAttribute('aria-label', 'Hidden. Press to show it.'); }
+    else {
+      const picture = item.photo ? Object.assign(document.createElement('img'), { src: item.photo, alt: '' }) : null;
+      const symbol = !picture && pictureFor(item.text, board.title);
+      if (picture) element.append(picture); else if (symbol) element.append(Object.assign(document.createElement('span'), { className: 'symbol', textContent: symbol }));
+      const words = document.createElement('span');
+      words.className = 'words';
+      if (item.when) words.append(Object.assign(document.createElement('strong'), { textContent: item.when }));
+      if (board.kind === 'steps' || board.kind === 'cycle') words.append(Object.assign(document.createElement('strong'), { textContent: `${index + 1}` }));
+      words.append(Object.assign(document.createElement('span'), { textContent: item.text }));
+      if (item.more) words.append(Object.assign(document.createElement('small'), { textContent: item.more }));
+      element.append(words);
+      element.title = 'Press to change or remove';
+    }
+    if (!before.has(item.id)) element.classList.add('fresh');
+    return element;
+  }
+  const branchOf = (index) => { let at = index; for (let i = 0; i < 30 && board.items[at]?.under != null; i += 1) at = board.items[at].under; return board.items.slice(0, at).filter((item) => item.under == null).length; };
+
+  function draw() {
+    if (!board) return;
+    const { kind, items } = board;
+    $('board-kind').value = kind;
+    $('board-full').textContent = board.full ? 'Beside the page' : 'Bigger';
+    $('board').classList.toggle('full', board.full);
+    $('board-next').hidden = !items.some((item) => item.hidden);
+    $('board-hide').hidden = !items.some((item) => !item.hidden);
+    const sheet = $('board-sheet'), space = $('board-space');
+    const title = Object.assign(document.createElement('button'), { className: 'topic', title: 'Press to change the title' });
+    const symbol = board.photo || kind === 'compare' ? null : pictureFor(board.title);
+    if (board.photo) title.append(Object.assign(document.createElement('img'), { src: board.photo, alt: '' }));
+    else if (symbol) title.append(Object.assign(document.createElement('span'), { className: 'symbol', textContent: symbol }));
+    title.append(Object.assign(document.createElement('span'), { textContent: board.title || (kind === 'map' ? 'Topic?' : NAMES[kind]) }));
+    const heads = kind === 'compare' ? board.sides.map((side, i) => { const head = Object.assign(document.createElement('button'), { className: 'topic side', title: 'Press to change' }); head.dataset.side = i; head.dataset.color = i; const small = pictureFor(side); if (small) head.append(Object.assign(document.createElement('span'), { className: 'symbol', textContent: small })); head.append(side || '?'); return head; }) : [];
+    const boxes = items.map(box);
+    const lines = document.createElementNS(SVG, 'svg');
+    sheet.style.transform = 'none';
+    sheet.dataset.kind = kind;
+    sheet.replaceChildren(lines, title, ...heads, ...boxes);
+    const size = (element) => ({ w: element.offsetWidth, h: element.offsetHeight });
+    const room = { w: space.clientWidth - 48, h: space.clientHeight - 48 };
+    // A board without boxes has only its title.
+    const made = items.length || heads.length ? layOut(board, { title: size(title), items: boxes.map(size), sides: heads.map(size) }, room.w / room.h) : { places: [], title: { x: title.offsetWidth / 2, y: title.offsetHeight / 2 }, lines: [], ...size(title), width: title.offsetWidth, height: title.offsetHeight };
+    const put = (element, { x, y }) => { element.style.left = `${x - element.offsetWidth / 2}px`; element.style.top = `${y - element.offsetHeight / 2}px`; };
+    put(title, made.title);
+    heads.forEach((head, i) => put(head, made.sides[i]));
+    boxes.forEach((element, i) => put(element, made.places[i]));
+    lines.setAttribute('width', made.width);
+    lines.setAttribute('height', made.height);
+    lines.innerHTML = '<defs><marker id="board-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs>';
+    for (const { path, arrow } of made.lines) { const line = document.createElementNS(SVG, 'path'); line.setAttribute('d', path); line.setAttribute('class', 'line'); if (arrow) line.setAttribute('marker-end', 'url(#board-arrow)'); lines.append(line); }
+    // Small boards are not blown up more than twice, and large ones scroll before they get too small to read.
+    const scale = Math.max(0.55, Math.min(1.9, room.w / made.width, room.h / made.height));
+    sheet.style.width = `${made.width}px`;
+    sheet.style.height = `${made.height}px`;
+    sheet.style.transform = `scale(${scale})`;
+    sheet.style.left = `${Math.max(24, (space.clientWidth - made.width * scale) / 2)}px`;
+    sheet.style.top = `${Math.max(24, (space.clientHeight - made.height * scale) / 2)}px`;
+    before = new Set(items.map((item) => item.id));
+    const recent = $('board-list');
+    recent.replaceChildren(...mine().map((one, i) => Object.assign(document.createElement('option'), { value: one.id, textContent: one.title || `${NAMES[one.kind]} ${i + 1}`, selected: one.id === board.id })));
+    recent.hidden = mine().length < 2;
+  }
+
+  // ---------- By hand ----------
+
+  function editor(element, text, done, canRemove) {
+    const form = document.createElement('form');
+    form.className = 'box-editor';
+    const input = Object.assign(document.createElement('input'), { value: text, maxLength: 120, autocomplete: 'off' });
+    input.setAttribute('aria-label', 'Words in this box');
+    form.append(input, Object.assign(document.createElement('button'), { className: 'primary', textContent: 'Save' }));
+    if (canRemove) { const button = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Remove' }); button.onclick = () => { form.remove(); canRemove(); }; form.append(button); }
+    const at = element.getBoundingClientRect(), space = $('board-space').getBoundingClientRect();
+    $('board-space').append(form);
+    form.style.left = `${Math.max(8, Math.min(at.left - space.left, space.width - form.offsetWidth - 8)) + $('board-space').scrollLeft}px`;
+    form.style.top = `${at.top - space.top + $('board-space').scrollTop}px`;
+    input.select();
+    form.onsubmit = (event) => { event.preventDefault(); const value = input.value.trim(); form.remove(); if (value && value !== text) done(value); };
+    form.onkeydown = (event) => { if (event.key === 'Escape') { event.stopPropagation(); form.remove(); } };
+    form.onfocusout = (event) => { if (event.relatedTarget && !form.contains(event.relatedTarget)) form.remove(); };
+  }
+
+  $('board-sheet').onclick = (event) => {
+    const element = event.target.closest('button');
+    if (!element) return;
+    const { index, side } = element.dataset;
+    if (index !== undefined) {
+      const item = board.items[index];
+      if (item.hidden) { change('showing', (now) => { delete now.items[index].hidden; }); return; }
+      editor(element, item.text, (value) => change('changing a box', (now) => rewrite(now.items[index], value)), () => say(remove(Number(index)).message));
+    } else if (side !== undefined) editor(element, board.sides[side], (value) => change('changing a heading', (now) => { now.sides[side] = value; }));
+    else editor(element, board.title, (value) => change('changing the title', (now) => { now.title = value; now.titled = true; }));
+  };
+  $('board-add').onsubmit = (event) => { event.preventDefault(); const value = $('board-idea').value.trim(); if (value) say(add([value]).message); $('board-idea').value = ''; };
+  $('board-kind').replaceChildren(...Object.entries(NAMES).map(([value, textContent]) => Object.assign(document.createElement('option'), { value, textContent })));
+  const act = (name, options = {}) => async () => { const result = await actions[name](options); if (result.message) say(result.message); };
+  $('board-kind').onchange = (event) => act('turn', { kind: event.target.value })();
+  $('board-list').onchange = (event) => open(boards.find((one) => one.id === event.target.value));
+  $('board-hide').onclick = act('hide');
+  $('board-next').onclick = act('next');
+  $('board-close').onclick = act('close');
+  $('board-delete').onclick = act('delete');
+  $('board-stop').onclick = act('stop');
+  $('board-full').onclick = () => act('size', { full: !board.full })();
+  $('show-board').onclick = () => { if (board) return open(null); const last = mine().at(-1); if (last) open(last); else act('start', { kind: 'map', topic: '' })(); };
+  new ResizeObserver(() => draw()).observe($('board-space'));
+
+  return {
+    take,
+    get busy() { return busy; },
+    get isOpen() { return Boolean(board); },
+    /** Another PDF was opened, or none. */
+    leave() { waiting = null; setBusy(null); if (board) { board = null; $('board').hidden = true; $('show-board').setAttribute('aria-pressed', false); } },
+  };
+}
+
+export { shorten, titleFrom };

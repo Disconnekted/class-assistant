@@ -1,7 +1,7 @@
 {
-  "version": "0.10.0",
+  "version": "0.11.0",
   "needs": 1,
-  "notes": "Pages side by side (“show pages 12 and 14 together”), and “underline dragonfly and write some synonyms”.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.10.0.update",
-  "sha256": "aa6f0dd729030c67e9d6adeee8bd853cf9ca64b5b50f0e6dbc989ab92d1d50a7"
+  "notes": "The board: mind maps, brainstorming, and drawings that build while you explain an example.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.11.0.update",
+  "sha256": "19e67488d0ecc191f1510f2c5c7357cad0a7ae34c32aaaae3f4ec2fc1505c30e"
 }

@@ -12,6 +12,7 @@ A Windows app that keeps PDFs, marks them by hand, and carries out typed or spok
 - `src/renderer/command.mjs`: words to instructions. `match.mjs`: finds the words in the PDF, allowing mistakes.
 - `positions.mjs`: "paragraph 2, line 3" to a place. `numbers.mjs`: spoken numbers. `columns.mjs`: reading order of scanned columns.
 - `layout.mjs`: hears which pages to show side by side.
+- `explain.mjs`: an explanation to steps, a cycle, a timeline, a comparison, causes or ideas. `board-talk.mjs`: instructions for the board. `board.mjs`, `board-layout.mjs`: the board. `pictures.mjs`: small pictures, made by `tools/pictures.mjs`.
 - `src/renderer/pdf-text.mjs`: PDF text, where it sits, page numbers. `marks.mjs`: drawing and saving marks.
 - `meaning.mjs`, `meaning-worker.mjs`, `word-pieces.mjs`: finds the sentence about a topic, on this computer.
 - `scans.mjs`: reads scanned pages (kept in the library as `scans.json`). `answers.mjs`: finds a question and the space for its answer.

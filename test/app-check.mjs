@@ -311,6 +311,7 @@ if (process.argv[1] === import.meta.filename) {
     assert.deepEqual((await t.marks()).map(({ text }) => text.trim().slice(0, 24)), ['wings. The oldest bees f', 'depends on their quiet a', 'Maps became better too. ']);
     await t.shot(`6-${path.basename(file, '.pdf')}`);
   }
+  await t.say('Synonym for dancer', /I don't know an everyday synonym for “dancer”/);
   await t.say('Underline danger and write some synonyms', /^Underlined on page 1\. Wrote “= /);
   await t.say('Highlight the word hive and write its meaning', /Wrote what “hive” means/);
   await t.shot('6-words');
@@ -339,6 +340,29 @@ if (process.argv[1] === import.meta.filename) {
   await t.say('back to one page', /^Showing page 7/);
   assert.equal((await inView()).length, 8);
   assert.match(await t.page.textContent('#page-number'), /^Page 7 of/);
+  // The board
+  await t.openFile(passage);
+  await t.say('Start a mind map about honeybees', /^Started a mind map about honeybees/);
+  await t.say('Add habitat, food and enemies', /^Added “Habitat”, “Food”, “Enemies”/);
+  await t.say('Add hive under habitat', /^Added “Hive” to “Habitat”/);
+  await t.say('Underline paragraph 2, line 1', /on page 1/);
+  const boxes = () => t.page.locator('#board .box .words > span:last-of-type').allTextContents();
+  assert.deepEqual(await boxes(), ['Habitat', 'Food', 'Enemies', 'Hive']);
+  await t.say('hide everything', /^Hid/);
+  await t.say('show the next one', /^Showing “Habitat”/);
+  assert.equal(await t.count('#board .covered'), 3);
+  await t.say('undo', /^Undid/);
+  assert.equal(await t.count('#board .covered'), 4);
+  await t.shot('8-mind-map');
+  for (const text of ['Let me explain the life cycle of a frog.', 'First the frog lays its eggs in the water.', 'Then the eggs hatch into tadpoles.', 'Highlight paragraph one.', 'Next, they grow legs.', 'Finally, it becomes an adult frog, and it all starts again.', 'Does that make sense?']) await t.hear(text);
+  assert.deepEqual(await boxes(), ['The frog lays its eggs in the water', 'The eggs hatch into tadpoles', 'They grow legs', 'It becomes an adult frog']);
+  assert.equal(await t.page.inputValue('#board-kind'), 'cycle');
+  assert.equal((await t.marks()).at(-1).type, 'highlight', 'instructions still work during an explanation');
+  await t.shot('8-explained');
+  await t.say('make it a timeline', /^Changed it to timeline/);
+  await t.say('close the board', /^Closed the board/);
+  await t.say('show the board', /^Showing “The life cycle of a frog”/);
+  await t.say('close the board', /^Closed the board/);
   // What a teacher says in pieces
   await t.openFile(passage);
   for (const text of ['Highly', 'Paragraph two.', 'Line one.']) await t.hear(text);

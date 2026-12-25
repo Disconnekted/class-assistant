@@ -167,6 +167,9 @@ keepList('tasks', []);
 // Words from vocabulary lists: [{id, name, classId, words: [{word, part, korean, english}]}]
 keepList('vocabulary', []);
 
+// Mind maps and other drawings on the board: [{id, pdf, title, kind, items, sides?, said?}]
+keepList('boards', []);
+
 function keepList(name, empty) {
   const file = () => path.join(app.getPath('userData'), `${name}.json`);
   let queue = Promise.resolve();

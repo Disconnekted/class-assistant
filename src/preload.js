@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('desktop', {
   library: { list: call('library-list'), add: call('library-add'), open: call('library-open'), save: call('library-save'), remove: call('library-remove'), move: call('library-move') },
   scans: { read: call('scans-read'), write: call('scans-write') },
   vocabulary: { read: call('vocabulary-read'), write: call('vocabulary-write') },
+  boards: { read: call('boards-read'), write: call('boards-write') },
   tasks: { read: call('tasks-read'), write: call('tasks-write') },
   exportPdf: call('export-pdf'),
   lookup: call('lookup'),

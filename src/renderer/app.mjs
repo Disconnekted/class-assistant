@@ -1,4 +1,5 @@
 import { answerNotes, choiceIn, drawn, FINE, findQuestion } from './answers.mjs';
+import { createBoard } from './board.mjs';
 import { createClasses } from './classes.mjs';
 import { COLORS, parseInstruction, readPiece } from './command.mjs';
 import { History } from './history.mjs';
@@ -65,6 +66,7 @@ function warn(text) { say(text); $('result').classList.add('warn'); }
 async function showHome() {
   listener.stop();
   current = null;
+  board.leave();
   viewer.close();
   meanings.forget();
   leaveClassView();
@@ -116,6 +118,7 @@ async function openPdf({ id, name, bytes, classId, marks: saved = [], page = 1 }
   $('problem').hidden = true;
   const doc = { id, name, classId, pdf, known: new Map(), unread: new Set() };
   current = doc;
+  board.leave();
   meanings.forget();
   history.closePdf();
   marks = saved; choice = null; asks = []; closeFind();
@@ -532,7 +535,8 @@ const actions = {
     if (!add && numbers.length === 1 && wanted.includes('next') && here > 1) numbers.unshift(here - 1);
     const shown = add ? [...(viewer.side ?? [here]).filter((number) => !numbers.includes(number)), ...numbers].slice(-MOST_PAGES) : numbers.slice(0, MOST_PAGES);
     if (shown.length < 2) return { message: 'There is only that page to show.' };
-    viewer.together(shown);
+    $('panel').hidden = true;
+    viewer.together(shown, new Map(await Promise.all(shown.map(async (number) => [number, await blankSides(viewer.pages[number - 1])]))));
     const names = shown.map((number) => nameOfPage(read, number));
     return { done: true, message: `Showing pages ${names.slice(0, -1).join(', ')} and ${names.at(-1)} side by side.${numbers.length > MOST_PAGES ? ` That is as many as fit.` : ''}` };
   },
@@ -762,6 +766,17 @@ const KEEP = /^(?:no[\s,.!]+)?(?:keep|leave|don['’]?t\s+delete)(?:\s+(?:it|the
 
 const MOST_PAGES = 4;
 
+/** The empty space at the left and right of a page, which is not worth showing when pages share the screen. */
+async function blankSides(page) {
+  const inkAt = await drawn(page);
+  const { width, height } = page.viewport;
+  const inked = (x) => { let ink = 0; for (let y = 0; y < height && ink < 2; y += 0.5) ink += Boolean(inkAt(Math.round(x * FINE), Math.round(y * FINE))); return ink > 1; };
+  let left = 0, right = 0;
+  while (left < width * 0.2 && !inked(left)) left += 1;
+  while (right < width * 0.2 && !inked(width - right - 1)) right += 1;
+  return [left, right].map((blank) => Math.max(0, blank - 16));
+}
+
 function showLayout() {
   $('side-by-side').setAttribute('aria-pressed', Boolean(viewer.side));
   showPageNumber();
@@ -772,6 +787,13 @@ $('side-by-side').onclick = async () => {
   show({ done: result.done, messages: [result.message] });
 };
 
+const board = createBoard({
+  history, say, warn, grammar,
+  pdf: () => current?.id,
+  onResize: () => { if (current && viewer.pages.length) viewer.makeRoom(!$('board').hidden); },
+  async findPicture(topic) { const found = await desktop.lookup(topic).catch(() => []); return found.find(({ picture }) => picture) ?? null; },
+});
+
 /** Carries out every instruction in some words. @returns {{done: number, messages: string[], heard: number}} */
 async function carryOut(input, options) {
   const doc = current;
@@ -781,6 +803,8 @@ async function carryOut(input, options) {
     const yes = YES_DELETE.test(reply) || (soon && YES.test(reply)), no = KEEP.test(reply) || (soon && NO.test(reply));
     if (yes || no) { answerAsk(yes); return { done: 1, heard: 1, messages: [$('message').textContent] }; }
   }
+  const forBoard = await board.take(input, { spoken: options?.spoken, isInstruction: () => parseInstruction(input, options).commands.some(({ action }) => action !== 'ignore') });
+  if (forBoard) return { done: forBoard.done ? 1 : 0, drawn: forBoard.heard, heard: forBoard.heard && options?.spoken ? 0 : 1, messages: forBoard.message ? [forBoard.message] : forBoard.heard ? ['Added to the drawing.'] : [] };
   const { commands, message } = parseInstruction(viewer.side && doc.read ? nameSides(input, viewer.side.map((number) => nameOfPage(doc.read, number))) : input, options);
   if (!commands.length) return { done: 0, heard: 0, messages: message ? [message] : [] };
   if (commands.some(({ action }) => action !== 'another')) choice = null;
@@ -843,6 +867,15 @@ $('no').onclick = () => answerAsk(false);
 // ---------- Meanings and synonyms ----------
 
 /** A noun's nearest words are only what kind of thing it is, so they are left out. */
+/** Everyday synonyms first. Rare ones, such as "darning needle" for "dragonfly", are left out. */
+async function everyday(all, of) {
+  const words = all.filter((word) => !word.toLowerCase().includes(of.toLowerCase()));
+  if (!words.length) return [];
+  const counts = await desktop.words.common(words.flatMap((word) => word.split(/[\s-]+/)).map((word) => [word.toLowerCase()]));
+  let at = 0;
+  const scored = words.map((word, i) => { const parts = word.split(/[\s-]+/).length; const own = counts.slice(at, at += parts).map((count) => count ?? 0); return { word, i, common: Math.min(...own) / (parts > 1 ? 4 : 1) }; });
+  return scored.filter(({ common }) => common >= 1).sort((a, b) => (b.common >= 5) - (a.common >= 5) || a.i - b.i).map(({ word }) => word);
+}
 const synonymsOf = ({ part, same, near }) => [...new Set([...same, ...(part === 'adjective' ? near : [])])];
 
 let vocabulary = []; // the lists found in opened PDFs: [{id, name, classId, words}]
@@ -898,12 +931,13 @@ async function showWord(word, wantsOpposite, writeIt) {
   }
   if (writeIt && place && senses.length) {
     // "Synonym for damp" while teaching: write the best one by the word. The others stay on the buttons.
-    const best = wantsOpposite ? [against].filter(Boolean) : senses.map(synonymsOf).find((list) => list.length)?.slice(0, 2) ?? [];
+    const best = wantsOpposite ? [against].filter(Boolean) : (await Promise.all(senses.filter(({ part }) => part === senses[0].part).slice(0, 3).map((sense) => everyday(synonymsOf(sense), word)))).find((list) => list.length)?.slice(0, 2) ?? [];
     if (best.length) {
       const sign = wantsOpposite ? '≠' : '=', words = best.join(', ');
       return { done: true, message: `Wrote “${sign} ${words}” by “${word}” on page ${await noteByWord(place, `${sign} ${words}`, `${word} ${sign} ${words}`)}.` };
     }
   }
+  if (writeIt && !wantsOpposite && senses.length) return { done: true, message: `I don't know an everyday synonym for “${word}”. It means ${senses[0].meaning}.` };
   if (wantsOpposite) return { done: true, message: against ? `The opposite of ${word} is ${against}.` : `I don't know an opposite of ${word}.` };
   if (listed) {
     const block = document.createElement('div');
@@ -1207,7 +1241,7 @@ async function follow(text, item, outcome, before) {
   paragraph = result.done === 1 && /^(?:Highlight|Underlin)ed/.test(result.messages[0] ?? '') && /\bparagraph\b/i.test(whole) && !/\b(?:line|sentence)s?\b/i.test(whole.replace(/\bunder\s?line/gi, '')) && /\b(?:highlight|underline)/i.test(whole) ? said : null;
   unfinished = !result.done && (result.heard || piece) ? said : null;
   if (result.done) { item.classList.add('done'); show(result); }
-  outcome.textContent = result.heard || result.done ? result.messages.join(' ') : '';
+  outcome.textContent = result.heard || result.done ? result.messages.join(' ') : result.drawn ? 'Part of the drawing' : '';
 }
 
 /** Listens as soon as a PDF is open, once listening has been set up. */

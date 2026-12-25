@@ -37,6 +37,7 @@
   <div class="group">
     <button id="show-find">Find</button>
     <button id="show-marks">My marks</button>
+    <button id="show-board" aria-pressed="false" title="Mind maps and drawings">Board</button>
   </div>
 </div>
 
@@ -74,6 +75,19 @@
     </section>
     <div id="pages"></div>
   </main>
+  <section id="board" aria-label="Board" hidden>
+    <div id="board-bar">
+      <select id="board-kind" aria-label="Kind of drawing"></select>
+      <select id="board-list" aria-label="Drawings for this PDF" hidden></select>
+      <form id="board-add"><input id="board-idea" autocomplete="off" maxlength="120" aria-label="Add an idea" placeholder="Add an idea"><button>Add</button></form>
+      <button id="board-hide">Hide all</button>
+      <button id="board-next" hidden>Show next</button>
+      <button id="board-full">Bigger</button>
+      <button id="board-delete">Delete</button>
+      <button id="board-close">Close</button>
+    </div>
+    <div id="board-space"><div id="board-sheet"></div></div>
+  </section>
   <aside id="panel" hidden>
     <section id="lookup" hidden>
       <div class="panel-title"><h2 id="lookup-title"></h2><button id="lookup-close">Close</button></div>
@@ -113,6 +127,7 @@
     <button id="yes" class="primary">Delete</button>
     <button id="no">Keep</button>
   </div>
+  <div id="board-busy" role="status" hidden><span class="dot"></span><span id="board-busy-text"></span><button id="board-stop">Finish</button></div>
   <div id="result" role="status" aria-live="polite">
     <span id="message"></span>
     <button id="next" hidden>Show another</button>

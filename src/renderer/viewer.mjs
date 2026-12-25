@@ -23,8 +23,9 @@ export class Viewer {
     holder.addEventListener('pointerdown', (event) => { const page = event.target.closest('.page'); if (page) this.setFocus(Number(page.dataset.number)); }, true);
   }
 
-  /** Shows only these pages, next to each other. */
-  together(numbers) {
+  /** Shows only these pages, next to each other. `margins` has the blank space at the left and right of each page, which is hidden. */
+  together(numbers, margins = this.margins) {
+    this.margins = margins;
     const kept = this.side ? this.before : { scale: this.scale, page: this.pageInView() };
     const focus = this.pageInView();
     this.side = [...numbers];
@@ -34,14 +35,18 @@ export class Viewer {
     this.setFocus(numbers.includes(focus) ? focus : numbers[0]);
     this.fillWidth();
     this.scroller.scrollTo(0, 0);
+    if (!this.resizing) (this.resizing = new ResizeObserver(() => this.side && this.fillWidth())).observe(this.scroller);
   }
+
+  #margins({ number }) { return (this.side && this.margins?.get(number)) || [0, 0]; }
 
   /** Goes back to all the pages, one under another. */
   apart(number = this.focus) {
     if (!this.side) return;
-    this.side = this.focus = null;
+    this.side = this.focus = this.usual = null;
     this.holder.classList.remove('together');
     for (const { element } of this.pages) { element.hidden = false; element.style.order = ''; element.classList.remove('focus'); }
+    this.#layOut();
     this.zoom(this.before.scale / this.scale);
     this.fit();
     this.goTo(number, false);
@@ -57,7 +62,7 @@ export class Viewer {
 
   /** How wide the pages are at their real size. */
   #widest() {
-    const wide = (page) => page.viewport.width;
+    const wide = (page) => page.viewport.width - this.#margins(page).reduce((a, b) => a + b);
     return this.side ? this.side.reduce((sum, number) => sum + wide(this.pages[number - 1]), 0) : Math.max(...this.pages.map(wide));
   }
   #room() { return this.scroller.clientWidth - 40 - (this.side ? (this.side.length - 1) * 18 : 0); }
@@ -144,6 +149,18 @@ export class Viewer {
     this.zoom(this.#room() / this.#widest() / this.scale);
   }
 
+  /** Makes room for the board, and goes back to the old size when it closes. */
+  makeRoom(open) {
+    if (!this.pages.length || this.scroller.clientWidth < 80) return;
+    if (this.side) return this.fillWidth();
+    // The line at the top of the window stays there.
+    const { scroller } = this;
+    const page = this.pages[this.pageInView() - 1].element;
+    const part = (scroller.scrollTop - page.offsetTop) / page.offsetHeight;
+    if (open) { this.usual ??= this.scale; this.fit(); } else if (this.usual) { this.zoom(this.usual / this.scale); this.usual = null; }
+    scroller.scrollTop = page.offsetTop + part * page.offsetHeight;
+  }
+
   /** Makes the pages narrower if they no longer fit beside the panel. */
   fit() {
     const widest = this.#widest() * this.scale;
@@ -182,7 +199,11 @@ export class Viewer {
   }
 
   #layOut() {
-    for (const { element, viewport } of this.pages) {
+    for (const page of this.pages) {
+      const { element, viewport } = page;
+      const [left, right] = this.#margins(page).map((blank) => blank * this.scale);
+      element.style.clipPath = left || right ? `inset(-6px ${right - 6}px -6px ${left - 6}px)` : '';
+      element.style.marginInline = left || right ? `${-left}px ${-right}px` : '';
       element.style.width = `${Math.floor(viewport.width * this.scale)}px`;
       element.style.height = `${Math.floor(viewport.height * this.scale)}px`;
     }
