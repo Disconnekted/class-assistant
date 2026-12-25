@@ -1,7 +1,7 @@
 {
-  "version": "0.11.1",
+  "version": "0.11.2",
   "needs": 1,
-  "notes": "Pictures from Wikipedia work again, drawings fit beside the page, and long sentences keep both halves.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.11.1.update",
-  "sha256": "e28c951fbf222cbd953db39f8a01a4efec0aa846a99f61d82328cb74a27f4be5"
+  "notes": "Safer: your marks and classes are better protected, ordinary talk in class is mistaken for an instruction less often, erasing the board asks first, and big books no longer hold up listening.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.11.2.update",
+  "sha256": "c9e99221059a2638e06469f7c31a43045555bee785df280a025c0c4dcbc70fb6"
 }

@@ -27,8 +27,9 @@ const pageOf = (text) => {
  * @returns {object|null} {action: 'together', pages, add?} with pages as numbers, 'here', 'next' or 'previous';
  *   {action: 'apart', page?} for one page; {action: 'apart', close} to stop showing one of them.
  */
-export function readLayout(text) {
+export function readLayout(text, { spoken = false } = {}) {
   let match;
+  if (spoken && /^\W*(?:the\s+|next\s+)*(?:two|three|one|a\s+single|\d)\s+pages?\W*$/i.test(text)) return null; // an answer to a question, not a wish
   if ((match = text.match(ADD))) { const { first, second, third } = match.groups; return { action: 'together', add: true, pages: [pageOf(first ?? second ?? third)] }; }
   if ((match = text.match(SEVERAL)) && (match.groups.show || match.groups.together)) {
     const pages = [];

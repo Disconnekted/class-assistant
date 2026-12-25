@@ -71,7 +71,7 @@ async function showHome() {
   meanings.forget();
   leaveClassView();
   history.closePdf();
-  marks = []; choice = null; asks = []; closeFind();
+  marks = []; choice = null; asks = []; paragraph = unfinished = null; closeFind();
   showAsk();
   showPdfControls(false);
   await (await classes).draw();
@@ -85,7 +85,7 @@ function showPdfControls(open) {
 }
 
 const classes = createClasses({
-  openPdf: async (id) => openPdf(await desktop.library.open(id)),
+  openPdf: (id) => openSaved(id),
   remember: (change) => history.add(change),
 });
 
@@ -112,6 +112,17 @@ function showProblem(text) {
   $('problem').hidden = false;
 }
 
+async function openSaved(id) {
+  let saved;
+  try { saved = await desktop.library.open(id); } catch (error) {
+    console.error(error);
+    showProblem("I couldn't open that PDF now. Another program may be using it. Please try again in a moment.");
+    return false;
+  }
+  await openPdf(saved);
+  return true;
+}
+
 async function openPdf({ id, name, bytes, classId, marks: saved = [], page = 1 }, loaded) {
   let pdf = loaded;
   try { pdf ??= await loadPdf(bytes); } catch { return showProblem(`I couldn't open ${name}. It may be damaged.`); }
@@ -121,7 +132,7 @@ async function openPdf({ id, name, bytes, classId, marks: saved = [], page = 1 }
   board.leave();
   meanings.forget();
   history.closePdf();
-  marks = saved; choice = null; asks = []; closeFind();
+  marks = saved; choice = null; asks = []; paragraph = unfinished = null; closeFind();
   showAsk();
   showPdfControls(true);
   $('lookup').hidden = $('word').hidden = $('marks').hidden = true;
@@ -143,6 +154,16 @@ async function openPdf({ id, name, bytes, classId, marks: saved = [], page = 1 }
     if (current !== doc) return;
     showPageNumber();
     startListening();
+    prepare(doc);
+  } catch (error) {
+    console.error(error);
+    if (current === doc) warn("I can show this PDF, but I couldn't read its text.");
+  }
+}
+
+/** The slower part of opening a PDF. The lesson doesn't wait for it. */
+async function prepare(doc) {
+  try {
     if (doc.unread.size) await readScans(doc);
     if (current !== doc) return;
     if (/^Reading /.test($('message').textContent)) doc.read.normalized.codes.length ? say('Ready. Type an instruction, or press Listen.') : warn(SCAN);
@@ -230,7 +251,7 @@ function change(next, message, what = 'the last mark') {
 }
 
 function refresh(shown = marks) {
-  const going = new Set(asks.flatMap((ask) => ask.marks));
+  const going = new Set(asks.flatMap((ask) => ask.marks ?? []));
   const finding = found ? found.places.map((place, i) => ({ type: 'highlight', color: '#ff9632', found: i === found.index ? 'now' : 'yes', boxes: found.boxes[i] })) : [];
   viewer.showMarks([...shown.map((mark) => (going.has(mark) ? { ...mark, asking: true } : mark)), ...finding]);
   if (!$('marks').hidden) listMarks();
@@ -251,6 +272,12 @@ function redo() {
   return redone;
 }
 const newId = () => crypto.randomUUID();
+
+/** Thrown when the PDF was closed, or more of it was read, while an instruction was being carried out: its places are out of date. */
+const MOVED = new Error('The PDF changed');
+const still = (read) => { if (read !== current?.read) throw MOVED; };
+/** Waits for something, and makes sure that the places found before are still right. */
+const holding = async (read, work) => { const result = await work; still(read); return result; };
 
 // ---------- Carrying out an instruction ----------
 
@@ -291,7 +318,7 @@ const actions = {
     const { read, unread } = current;
     if (command.incomplete) return { message: 'Tell me which words to mark.' };
     if (!read.normalized.codes.length) return { message: unread.size ? "I'm still reading these scanned pages. Try again in a moment." : SCAN };
-    const located = command.within ? await locateWithin(read, command) : command.place ? await locatePlace(read, command.place) : await locate(read, command);
+    const located = await holding(read, command.within ? locateWithin(read, command) : command.place ? locatePlace(read, command.place) : locate(read, command));
     if (command.attend && !(located.sure && located.exact)) return { ignore: true, message: '' };
     if (command.loose && !(located.sure || located.idea || command.about?.named)) return { ignore: command.spoken, message: located.message };
     if (!located.places) return { message: `${located.message}${unread.size ? ` I still have ${plural(unread.size, 'scanned page')} to read.` : ''}` };
@@ -321,7 +348,7 @@ const actions = {
   /** Shows a place without marking it: "look at paragraph two". */
   async show(command) {
     const { read } = current;
-    const located = command.place ? await locatePlace(read, command.place) : await locate(read, { ...command, about: null });
+    const located = await holding(read, command.place ? locatePlace(read, command.place) : locate(read, { ...command, about: null }));
     if (!located.places || !located.sure) return { ignore: command.spoken, message: located.message ?? '' };
     const place = nearest(read, located.places);
     const boxes = boxesFor(read, place);
@@ -336,13 +363,13 @@ const actions = {
   /** Marks every verb, say, or the words that mean something. */
   async markWords({ style, grammar: rule, synonymOf, every, scope, color, within }) {
     const { read } = current;
-    const inside = within && await locatePlace(read, within);
+    const inside = within && await holding(read, locatePlace(read, within));
     if (inside?.message) return inside;
     const range = inside ? inside.places[0] : scopeRange(read, scope);
     if (!range) return { message: `I couldn't find that ${scope.kind ?? 'page'}.` };
     let places, name;
     if (synonymOf) {
-      places = await findSynonyms(read.text, range, synonymOf, meanings);
+      places = await holding(read, findSynonyms(read.text, range, synonymOf, meanings));
       name = `word that means “${synonymOf}”`;
       if (!places.length) return { message: `I couldn't find a ${name} there.` };
       if (!every) {
@@ -355,7 +382,7 @@ const actions = {
       }
       places = places.filter((place) => place.sure || place.score >= 0.6).concat(places.slice(0, 1)).filter((place, i, all) => all.indexOf(place) === i);
     } else {
-      places = rule.rare ? await rareWords(read.text, range) : rule.key ? await keyWords(read.text, range, meanings) : findGrammar(await grammar(), read.text, range, rule);
+      places = await holding(read, rule.rare ? rareWords(read.text, range) : rule.key ? keyWords(read.text, range, meanings) : grammar().then((nlp) => findGrammar(nlp, read.text, range, rule)));
       name = rule.name;
       if (!places.length) return { message: `I found no ${name} there.` };
     }
@@ -380,7 +407,7 @@ const actions = {
         for (const { start, end } of places) made.push(...marksFor(style, { start, end }, ideas.length > 1 && idea === 'details' ? other : own));
       }
     }
-    if (read !== current?.read) return { ignore: true, message: '' };
+    still(read);
     if (!made.length) return { message: `I found no ${ideas.includes('main') ? 'main ideas' : 'supporting details'} there.` };
     const what = ideas.map((idea) => plural(counts[idea], idea === 'main' ? 'main idea' : 'supporting detail')).join(' and ');
     change([...marks, ...made], '', `the ${ideas.length > 1 ? 'main ideas and details' : ideas[0] === 'main' ? 'main ideas' : 'supporting details'}`);
@@ -410,7 +437,7 @@ const actions = {
     if (about) {
       // "the title" and "paragraph two" are places; anything else is words in the PDF or in a note.
       const { place } = parseInstruction(`highlight ${about}`).commands[0] ?? {};
-      const ranges = (place && (await locatePlace(read, place)).places) || findBestReading(read.normalized, [{ target: about }], () => [])?.ranges || [];
+      const ranges = (place && (await holding(read, locatePlace(read, place))).places) || findBestReading(read.normalized, [{ target: about }], () => [])?.ranges || [];
       const says = about.toLowerCase();
       going = going.filter((mark) => { const range = rangeOf(mark); return (range && ranges.some((r) => r.start < range.end && range.start < r.end)) || (mark.type === 'note' && mark.text.toLowerCase().includes(says)); });
     }
@@ -460,7 +487,7 @@ const actions = {
     }).filter(({ score }) => score >= 0.6).sort((a, b) => b.score - a.score);
     if (!scored.length || !wanted.length) return { ignore: spoken, message: `I have no PDF called “${shorten(name)}”.` };
     const { id, name: title } = scored[0].pdf;
-    await openPdf(await desktop.library.open(id));
+    if (!await openSaved(id)) return { message: `I couldn't open ${title}.` };
     return { done: true, message: `Opened ${title}.` };
   },
 
@@ -488,7 +515,7 @@ const actions = {
       if (picked) made = [{ type: 'highlight', color: COLORS[colors.highlight], ...picked, boxes: boxesFor(read, picked) }];
       else {
         const taken = marks.filter((mark) => mark.type === 'note' && mark.page === question.page && mark.answer !== key);
-        const notes = await answerNotes(read, shown, question, text, taken) ?? [placeNote(shown, taken, text, box, textRightEdge(read, question.page, shown.viewport))];
+        const notes = await holding(read, answerNotes(read, shown, question, text, taken)) ?? [placeNote(shown, taken, text, box, textRightEdge(read, question.page, shown.viewport))];
         made = notes.map((note) => ({ ...note, color: INKS[colors.note] }));
       }
       options.push({ box, page: nameOfPage(read, question.page), picked, replaces: key, marks: made.map((mark) => ({ ...mark, id: newId(), answer: key })) });
@@ -513,7 +540,7 @@ const actions = {
     const { read } = current;
     let box = null;
     if (anchor) {
-      const place = await anchorPlace(read, anchor);
+      const place = await holding(read, anchorPlace(read, anchor));
       if (!place) return { message: `I couldn't find “${shorten(anchor)}” to put the note beside.` };
       [box] = boxesFor(read, place);
       if (symbol) return { done: true, message: `Put ${text} on page ${await noteByWord(place, text, text)}.` };
@@ -536,7 +563,9 @@ const actions = {
     const shown = add ? [...(viewer.side ?? [here]).filter((number) => !numbers.includes(number)), ...numbers].slice(-MOST_PAGES) : numbers.slice(0, MOST_PAGES);
     if (shown.length < 2) return { message: 'There is only that page to show.' };
     $('panel').hidden = true;
-    viewer.together(shown, new Map(await Promise.all(shown.map(async (number) => [number, await blankSides(viewer.pages[number - 1])]))));
+    const doc = current, blank = new Map(await Promise.all(shown.map(async (number) => [number, await blankSides(viewer.pages[number - 1])])));
+    if (doc !== current) throw MOVED;
+    viewer.together(shown, blank);
     const names = shown.map((number) => nameOfPage(read, number));
     return { done: true, message: `Showing pages ${names.slice(0, -1).join(', ')} and ${names.at(-1)} side by side.${numbers.length > MOST_PAGES ? ` That is as many as fit.` : ''}` };
   },
@@ -611,7 +640,7 @@ async function noteByWord(place, short, long) {
   const { read } = current;
   const [box] = boxesFor(read, place);
   const shown = viewer.pages[box.page - 1];
-  const inkAt = await drawn(shown);
+  const inkAt = await holding(read, drawn(shown));
   const above = placeAbove(shown, (x, y) => inkAt(x * FINE, y * FINE), box, short, marks.filter((mark) => mark.type === 'note' && mark.page === box.page),
     marks.flatMap((mark) => (mark.type === 'underline' ? mark.boxes.filter(({ page }) => page === box.page) : [])));
   if (above) {
@@ -789,6 +818,7 @@ $('side-by-side').onclick = async () => {
 
 const board = createBoard({
   history, say, warn, grammar,
+  ask(question) { asks = [{ ...question, time: Date.now() }]; refresh(); showAsk(); },
   pdf: () => current?.id,
   onResize: () => { if (current && viewer.pages.length) {
     // A word's meaning or a lookup makes way for the board.
@@ -804,10 +834,11 @@ async function carryOut(input, options) {
   if (asks.length) {
     // A spoken "yes" soon after the question is the answer to it; later it is probably for a student.
     const reply = input.trim(), soon = !options?.spoken || Date.now() - asks[0].time < 12000;
-    const yes = YES_DELETE.test(reply) || (soon && YES.test(reply)), no = KEEP.test(reply) || (soon && NO.test(reply));
+    // "Okay" and "sure" are said all the time in class, so they delete nothing.
+    const yes = YES_DELETE.test(reply) || (soon && YES.test(reply) && !(options?.spoken && /^(?:sure|okay|ok)\b/i.test(reply))), no = KEEP.test(reply) || (soon && NO.test(reply));
     if (yes || no) { answerAsk(yes); return { done: 1, heard: 1, messages: [$('message').textContent] }; }
   }
-  const forBoard = await board.take(input, { spoken: options?.spoken, isInstruction: () => parseInstruction(input, options).commands.some(({ action }) => action !== 'ignore') });
+  const forBoard = await board.take(input, { spoken: options?.spoken, isInstruction: (words) => parseInstruction(words, options).commands.some(({ action }) => action !== 'ignore') });
   if (forBoard) return { done: forBoard.done ? 1 : 0, drawn: forBoard.heard, heard: forBoard.heard && options?.spoken ? 0 : 1, messages: forBoard.message ? [forBoard.message] : forBoard.heard ? ['Added to the drawing.'] : [] };
   const { commands, message } = parseInstruction(viewer.side && doc.read ? nameSides(input, viewer.side.map((number) => nameOfPage(doc.read, number))) : input, options);
   if (!commands.length) return { done: 0, heard: 0, messages: message ? [message] : [] };
@@ -819,8 +850,17 @@ async function carryOut(input, options) {
   if (doc !== current) return { done: 0, heard: 0, messages: [] };
   const results = [];
   for (const command of commands) {
-    const result = await actions[command.action]({ ...command, spoken: options?.spoken, before: options?.before });
+    const here = current;
+    let result;
+    for (let tries = 0; !result; tries += 1) {
+      try { result = await actions[command.action]({ ...command, spoken: options?.spoken, before: options?.before }); } catch (error) {
+        if (error !== MOVED) throw error;
+        if (here !== current) return { done: 0, heard: 0, messages: [] };
+        if (tries === 3) result = { message: 'I am still reading these pages. Please say that again in a moment.' };
+      }
+    }
     if (!result.ignore) results.push(result);
+    if (here !== current && command.action !== 'open') break;
   }
   return { done: results.filter((r) => r.done).length, heard: results.length, messages: results.map((r) => r.message).filter(Boolean) };
 }
@@ -861,8 +901,8 @@ function showAsk() {
   if (asks.length) $('ask-text').textContent = asks[0].question;
 }
 function answerAsk(yes) {
-  const { marks: going, what } = asks.shift();
-  yes ? change(marks.filter((mark) => !going.includes(mark)), `Deleted ${what}. You can undo this.`, `deleting ${what}`) : (refresh(), say('Kept.'));
+  const { marks: going, what, yes: act } = asks.shift();
+  if (yes && act) { act(); say(`Deleted ${what}. You can undo this.`); } else yes ? change(marks.filter((mark) => !going.includes(mark)), `Deleted ${what}. You can undo this.`, `deleting ${what}`) : (refresh(), say('Kept.'));
   showAsk();
 }
 $('yes').onclick = () => answerAsk(true);
@@ -881,9 +921,10 @@ async function everyday(all, of) {
 const synonymsOf = ({ part, same, near }) => [...new Set([...same, ...(part === 'adjective' ? near : [])])];
 
 let vocabulary = []; // the lists found in opened PDFs: [{id, name, classId, words}]
-desktop.vocabulary.read().then((saved) => { vocabulary = saved; });
+const vocabularyRead = desktop.vocabulary.read().then((saved) => { vocabulary = saved; });
 
-function keepVocabulary(doc) {
+async function keepVocabulary(doc) {
+  await vocabularyRead; // or the saved lists would be written over
   const words = readVocabulary(doc.read.text);
   if (!words.length) return;
   vocabulary = [...vocabulary.filter((list) => list.id !== doc.id), { id: doc.id, name: doc.name, classId: doc.classId, words }];
@@ -902,18 +943,22 @@ async function listedMeaning(word) {
 }
 
 async function showWord(word, wantsOpposite, writeIt) {
-  let place = null;
-  if (current?.read) { const { places, sure } = locateWords(current.read, { readings: [{ target: word }] }); if (places && sure) place = nearest(current.read, places); }
+  const read = current?.read;
+  const find = () => { const { places, sure } = current?.read ? locateWords(current.read, { readings: [{ target: word }] }) : {}; return places && sure ? nearest(current.read, places) : null; };
+  const place = find();
   const sentence = place && neighbour(current.read, place, 0, 'sentence');
   const senses = await define(word, sentence ? current.read.text.slice(sentence.start, sentence.end).replace(/\s+/g, ' ') : '', meanings);
-  const listed = await listedMeaning(word);
+  const listed = await holding(read, listedMeaning(word));
   if (!senses.length && !listed) return lookUp(word);
   $('panel').hidden = $('word').hidden = false;
   viewer.fit();
   $('word-title').textContent = word;
   const write = (sign, text) => async () => {
-    if (!place) return warn(`“${word}” isn't in this PDF.`);
-    say(`Wrote “${sign} ${text}” on page ${await noteByWord(place, `${sign} ${text}`, `${word} ${sign} ${text}`)}.`);
+    for (let tries = 0; tries < 4; tries += 1) {
+      const now = find();
+      if (!now) return warn(`“${word}” isn't in this PDF.`);
+      try { return say(`Wrote “${sign} ${text}” on page ${await noteByWord(now, `${sign} ${text}`, `${word} ${sign} ${text}`)}.`); } catch (error) { if (error !== MOVED) throw error; }
+    }
   };
   $('word-senses').replaceChildren(...senses.slice(0, 4).map(({ part, meaning, same, near, opposite }) => {
     const block = document.createElement('div');
@@ -933,7 +978,7 @@ async function showWord(word, wantsOpposite, writeIt) {
   }
   if (writeIt && place && senses.length) {
     // "Synonym for damp" while teaching: write the best one by the word. The others stay on the buttons.
-    const best = wantsOpposite ? [against].filter(Boolean) : (await Promise.all(senses.filter(({ part }) => part === senses[0].part).slice(0, 3).map((sense) => everyday(synonymsOf(sense), word)))).find((list) => list.length)?.slice(0, 2) ?? [];
+    const best = wantsOpposite ? [against].filter(Boolean) : (await holding(read, Promise.all(senses.filter(({ part }) => part === senses[0].part).slice(0, 3).map((sense) => everyday(synonymsOf(sense), word))))).find((list) => list.length)?.slice(0, 2) ?? [];
     if (best.length) {
       const sign = wantsOpposite ? '≠' : '=', words = best.join(', ');
       return { done: true, message: `Wrote “${sign} ${words}” by “${word}” on page ${await noteByWord(place, `${sign} ${words}`, `${word} ${sign} ${words}`)}.` };
@@ -1071,8 +1116,18 @@ async function lookUp(topic) {
     return button;
   };
   const search = link('Search the web in my browser', `https://www.google.com/search?q=${encodeURIComponent(topic)}`);
-  let results;
-  try { results = await desktop.lookup(topic); } catch {
+  // On slow internet the lesson goes on, and the answer comes when it comes.
+  const showing = showLookup(topic, desktop.lookup(topic), search, link);
+  return Promise.race([showing, sleep(2500).then(() => ({ done: true, message: `Looking up “${shorten(topic)}”…` }))]);
+}
+
+let looking = 0;
+async function showLookup(topic, asked, search, link) {
+  const mine = ++looking;
+  let results = null;
+  try { results = await asked; } catch { /* said below */ }
+  if (mine !== looking) return { done: true, message: '' }; // something else was looked up since
+  if (!results) {
     $('lookup-results').replaceChildren("I couldn't reach Wikipedia. Check the internet connection. ", search);
     return { message: `I couldn't look up “${shorten(topic)}”.` };
   }
@@ -1225,21 +1280,22 @@ async function follow(text, item, outcome, before) {
   let whole = text;
   let result = null;
   if (piece?.inner && !piece.marked && recent(paragraph)) { // "Underline paragraph two." "Line three."
-    undo();
+    const mine = history.next === paragraph.change; // something else may have been done since
+    if (mine) undo();
     result = await carryOut(join(paragraph), { spoken: true });
-    if (result.done) continued(paragraph); else { redo(); result = null; }
+    if (result.done) continued(paragraph); else { if (mine) redo(); result = null; }
   } else if (piece?.inner && recent(unfinished) && unfinished.place) { // "Paragraph two." "Highlight line one."
     result = await carryOut(join(unfinished), { spoken: true });
     if (result.done) continued(unfinished); else result = null;
   }
   result ??= await carryOut(text, { spoken: true, before });
   // Teachers pause: "Highlight the sentence..." and then the sentence. Try both parts together.
-  if (!result.done && recent(unfinished)) {
+  if (!result.done && !result.drawn && recent(unfinished)) {
     const both = unfinished.place ? join(unfinished) : join(unfinished).replace(', ', ' ');
     const joined = await carryOut(both, { spoken: true });
     if (joined.done) { whole = both; continued(unfinished); result = joined; }
   }
-  const said = { text: piece?.cue ?? whole, time: Date.now(), item, place: Boolean(piece?.place) };
+  const said = { text: piece?.cue ?? whole, time: Date.now(), item, place: Boolean(piece?.place), change: history.next };
   paragraph = result.done === 1 && /^(?:Highlight|Underlin)ed/.test(result.messages[0] ?? '') && /\bparagraph\b/i.test(whole) && !/\b(?:line|sentence)s?\b/i.test(whole.replace(/\bunder\s?line/gi, '')) && /\b(?:highlight|underline)/i.test(whole) ? said : null;
   unfinished = !result.done && (result.heard || piece) ? said : null;
   if (result.done) { item.classList.add('done'); show(result); }

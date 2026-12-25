@@ -106,7 +106,8 @@ export class Viewer {
   }
 
   close() {
-    this.side = null;
+    this.side = this.usual = this.focus = null;
+    this.margins = undefined;
     this.holder.classList.remove('together');
     this.observer?.disconnect();
     this.pdf?.loadingTask.destroy();

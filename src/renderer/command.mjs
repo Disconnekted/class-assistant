@@ -2,6 +2,7 @@
 // The same words can be read in more than one way ("...in green" may be a colour or part of the
 // sentence), so marking instructions carry every reading and the search picks the one in the PDF.
 
+import { isPlan } from './talk.mjs';
 import { readLayout } from './layout.mjs';
 import { readGrammar, readIdeas, readWordRequest, readWordTalk } from './language.mjs';
 import { NUMBER, ORDINAL, ORDINALS, toNumber } from './numbers.mjs';
@@ -37,7 +38,7 @@ const VERBS = [
   { action: 'circle', pattern: /\b(?:put|draw)\s+(?:a\s+)?(?:circle|ring|box)\s+a?round\b/gi },
   { action: 'circle', pattern: new RegExp(`${NOT_A_NOUN}(?<!\\b(?:a|an|the|this|that)\\s\\w+\\s)\\bcircle\\b(?!\\s+(?:is|of|has|with|time|and)\\b)`, 'gi') },
   { action: 'another', pattern: /^\W*(?:no[,.\s]+)?(?:not\s+that(?:\s+one)?|the\s+other\s+(?:one|place)|(?:that['’]?s\s+(?:the\s+)?)?wrong\s+(?:one|place|sentence|part)|(?:show|try)\s+(?:me\s+)?another(?:\s+one)?)\W*$/gi },
-  { action: 'open', pattern: /\b(?:open|take\s+out|get\s+out|bring\s+up|switch\s+to)\s+(?:up\s+)?(?:your|the|our)\s+/gi },
+  { action: 'open', pattern: /\b(?:open|take\s+out|get\s+out|bring\s+up|switch\s+to)\s+(?:up\s+)?(?:your|the|our)\s+(?!(?:homework|(?:note)?books?|pencils?|pens?|things)\W*$)/gi },
   { action: 'highlight', pattern: new RegExp(`${NOT_A_NOUN}\\bhigh[\\s-]?light(?:s|ing)?\\b`, 'gi') },
   { action: 'underline', pattern: new RegExp(`${NOT_A_NOUN}\\bunder[\\s-]?lin(?:e|es|ed|ing)\\b|^\\W*(?:(?:okay|now|and|please|everyone|everybody|so)[\\s,]+)*underlying\\b`, 'gi') }, // "underlying" is how it is often misheard
   { action: 'note', pattern: /\b(?:write|add|make|put|leave|jot(?:\s+down)?)\s+(?:(?:down|in|yourself)\s+)?(?:a\s+)?(?:quick\s+|short\s+|little\s+)?(?:note|comment)\b/gi },
@@ -49,8 +50,8 @@ const VERBS = [
   { action: 'page', pattern: new RegExp(`\\b(?:turn|go|flip|skip|jump|move|open|scroll|look|back|over)\\b[^.?!,]{0,24}?\\bpages?\\s+(?<page>${NUMBER})|^\\W*page\\s+(?<page2>${NUMBER})\\W*(?:please|everyone|everybody)?\\W*$`, 'gi') },
   { action: 'page', pattern: /\b(?:turn|go|flip|move|on|back)\b[^.?!,]{0,16}?\b(?<step>next|previous|last)\s+page\b|^\W*(?<step2>next|previous)\s+page\W*(?:please|everyone)?\W*$/gi },
   { action: 'lookup', pattern: /\blook(?:ing)?\s?up\b(?!\s+(?:at|here|to|from|now|please|everyone|everybody|when|and)\b)(?!\s*[.,!?]|\s*$)|\bsearch\s+(?:(?:the\s+)?(?:web|internet|online)\s+)?(?:for|up)\b|\bgoogle\b|\bpull\s+up\b|\b(?:find|show|get)\s+(?:me\s+|us\s+)?(?:in\s+)?(?:a\s+|an\s+|some\s+)?(?=(?:picture|photo|image|diagram|map)s?\s+of\b)/gi },
-  { action: 'undo', pattern: new RegExp(`\\b(?:undo|take\\s+back)\\s+(?:(?<all>(?:it\\s+)?all(?:\\s+(?:of\\s+)?(?:it|that|this|the\\s+changes|my\\s+changes))?|everything)|(?:the\\s+|my\\s+)?last\\s+(?<times>${NUMBER})|(?:that|it|this|the\\s+last|(?:the\\s+|that\\s+|my\\s+)?(?:last\\s+)?(?:delete|deletion|deleting|erase|highlight(?:ing)?|underlin(?:e|ing)|note|answer|change|mark|one)))\\b|^\\W*(?:(?:please|can\\s+you|could\\s+you|now|okay|ok|no|oops|sorry|wait)[\\s,.]+)*undo(?:[\\s,]+(?:please|now|(?<times2>${NUMBER})\\s+times?))?\\W*$|\\btake\\s+(?:that|it)\\s+back\\b|\\bgo\\s+back\\s+(?:one|a)\\s+(?:step|change)\\b|^\\W*(?:please\\s+)?bring\\s+(?:it|that|them|those|the\\s+(?:marks|annotations|highlights))\\s+back\\W*$`, 'gi') },
-  { action: 'redo', pattern: /\bredo\s+(?:that|it|the\s+last)\b|^\W*(?:please\s+)?redo(?:\s+please)?\W*$|\bput\s+(?:it|that)\s+back\b/gi },
+  { action: 'undo', pattern: new RegExp(`\\b(?:undo|take\\s+back)\\s+(?:(?<all>(?:it\\s+)?all(?:\\s+(?:of\\s+)?(?:it|that|this|the\\s+changes|my\\s+changes))?|everything)|(?:the\\s+|my\\s+)?last\\s+(?<times>${NUMBER})|(?:that|it|this|the\\s+last|(?:the\\s+|that\\s+|my\\s+)?(?:last\\s+)?(?:delete|deletion|deleting|erase|highlight(?:ing)?|underlin(?:e|ing)|note|answer|change|mark|one)))\\b|^\\W*(?:(?:please|can\\s+you|could\\s+you|now|okay|ok|no|oops|sorry|wait)[\\s,.]+)*undo(?:[\\s,]+(?:please|now|(?<times2>${NUMBER})\\s+times?))?\\W*$|^\\W*(?:(?:please|can\\s+you|could\\s+you|now|okay|ok|no|oops|sorry|wait)[\\s,.]+)*take\\s+(?:that|it)\\s+back(?:[\\s,]+please)?\\W*$|\\bgo\\s+back\\s+(?:one|a)\\s+(?:step|change)\\b|^\\W*(?:please\\s+)?bring\\s+(?:it|that|them|those|the\\s+(?:marks|annotations|highlights))\\s+back\\W*$`, 'gi') },
+  { action: 'redo', pattern: /\bredo\s+(?:that|it|the\s+last)\b|^\W*(?:please\s+)?redo(?:\s+please)?\W*$|^\W*(?:(?:please|can\s+you|could\s+you|now|okay|ok|no|oops|sorry|wait)[\s,.]+)*put\s+(?:it|that)\s+back(?:[\s,]+please)?\W*$/gi },
 ];
 // What speech recognition writes when "highlight" is hard to hear. Only trusted if the rest is in the PDF.
 const MISHEARD = /\b(?:i\s+like|hi\s+light|i\s+light|hire\s+light|high\s+lights?|how\s+light|highlighted|light)\b/i;
@@ -345,8 +346,10 @@ function unquote(text) {
   return stripEnds(text ?? '').replace(/^["“'‘](.*)["”'’]$/, '$1').trim();
 }
 
-function readNote(rest) {
+function readNote(rest, spoken) {
   const text = rest.trim();
+  if (/^of\s+(?:that|this|it)\W*$/i.test(text)) return { action: 'note', said: true };
+  if (spoken && /^(?:to|for|in)\s+your\b/i.test(text)) return { action: 'ignore' };
   let match = text.match(new RegExp(`^${BESIDE}\\s+(?:the\\s+word\\s+)?(.+?)[\\s,]+${SAYS}[\\s,:]+(.+)$`, 'i'))
     ?? text.match(new RegExp(`^${BESIDE}\\s+(?:the\\s+word\\s+)?([^:]+):\\s*(.+)$`, 'i'));
   if (match) return { action: 'note', anchor: unquote(match[1]), text: unquote(match[2]) };
@@ -435,8 +438,9 @@ function takeSentences(input, now, spoken) {
   }).filter((sentence) => {
     if (!sentence) return false;
     const task = readTask(sentence, now);
+    if (!task && spoken && isPlan(sentence)) return false;
     if (task) { tasks.push({ action: 'task', ...task }); return false; }
-    const layout = readLayout(sentence);
+    const layout = readLayout(sentence, { spoken });
     if (layout) { tasks.push(layout); return false; }
     const words = readWordTalk(sentence, { spoken });
     if (words?.action === 'attend') tasks.push(attend(words.what));
@@ -477,6 +481,7 @@ export function parseInstruction(input, { spoken = false, now = new Date() } = {
   verbs.forEach((verb, i) => {
     const lead = text.slice(i ? verbs[i - 1].end : 0, verb.start);
     if (NEGATED.test(lead)) { refused = true; return; }
+    if (spoken && verb.action === 'page' && /^\W*(?:(?:so|and|okay|now)[\s,]+)*(?:what|who|where|why|how|did|does|do\s+you|is|are|was)\b/i.test(text.slice(0, verb.start).split(/[.!?]/).at(-1) + text.slice(verb.start, verb.end))) { refused = true; return; } // "What's on the next page?"
     const rest = text.slice(verb.end, verbs[i + 1]?.start).replace(/[\s,]*\b(?:(?:and|then|also|now|next)[\s,]*)*$/i, '');
     if (['highlight', 'underline', 'circle', 'strike'].includes(verb.action)) commands.push(...readMark(verb.action, lead, rest, spoken).map((command) => (verb.loose ? { ...command, loose: true } : command)));
     else if (verb.action === 'recolor') commands.push({ action: 'recolor', color: verb.groups.color.toLowerCase() });
@@ -489,7 +494,7 @@ export function parseInstruction(input, { spoken = false, now = new Date() } = {
     else if (verb.action === 'answer') {
       const answer = readAnswer(rest, verb.groups, { told: verb.told || verb.guess });
       if (answer && !(verb.guess && NOT_ANSWER.test(answer.text ?? 'it'))) commands.push(verb.guess ? { ...answer, guess: true, called: /[,:]/.test(verb.groups.comma) } : answer);
-    } else if (verb.action === 'note') commands.push(readNote(rest));
+    } else if (verb.action === 'note') commands.push(readNote(rest, spoken));
     else if (verb.action === 'lookup') commands.push(readLookup(rest));
     else if (verb.action === 'undo') { const times = verb.groups.times ?? verb.groups.times2; commands.push({ action: 'undo', ...(verb.groups.all && { all: true }), ...(times && { times: toNumber(times) }) }); }
     else {

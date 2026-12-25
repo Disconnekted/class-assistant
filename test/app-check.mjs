@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-const root = path.join(import.meta.dirname, '..');
+export const root = path.join(import.meta.dirname, '..');
 export const out = path.join(tmpdir(), 'class-assistant-check');
 export const errors = [];
 
@@ -55,7 +55,10 @@ export async function launch({ profile, extra = [], executablePath } = {}) {
     /** As if the speech recogniser had written these words. */
     async hear(text) {
       await app.evaluate(({ BrowserWindow }, message) => BrowserWindow.getAllWindows()[0].webContents.send('speech', message), { type: 'heard', id: Date.now(), text, teacher: true });
-      await page.waitForTimeout(500);
+      // The answer is ready when the line about these words is no longer changing.
+      let answer = null;
+      for (let same = 0; same < 4;) { await page.waitForTimeout(120); const now = await page.evaluate((said) => { const item = document.querySelector('#heard-list li'); return item?.firstChild.textContent === said ? item.lastChild.textContent : null; }, text); same = now === answer && now !== null ? same + 1 : 0; answer = now; }
+      return answer;
     },
     async drag(from, to, steps = 8) { await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(...to, { steps }); await page.mouse.up(); await page.waitForTimeout(100); },
   };
@@ -68,7 +71,7 @@ const printPage = (app, html, file) => app.evaluate(async ({ BrowserWindow }, [p
   hidden.destroy();
 }, [html, file]);
 
-const printFile = (app, from, to) => app.evaluate(async ({ BrowserWindow }, [source, file]) => {
+export const printFile = (app, from, to) => app.evaluate(async ({ BrowserWindow }, [source, file]) => {
   const hidden = new BrowserWindow({ show: false });
   await hidden.loadFile(source);
   process.getBuiltinModule('node:fs').writeFileSync(file, await hidden.webContents.printToPDF({ preferCSSPageSize: true }));

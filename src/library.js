@@ -3,31 +3,69 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 
+// Another program, such as a virus scanner, can hold a file for a moment.
+const patiently = async (work) => {
+  for (let tries = 0; ; tries += 1) {
+    try { return await work(); } catch (error) {
+      if (tries === 5 || !['EBUSY', 'EPERM', 'EACCES', 'EMFILE'].includes(error.code)) throw error;
+      await new Promise((resolve) => { setTimeout(resolve, 60 * 2 ** tries); });
+    }
+  }
+};
+
 // Written to one side first, so a crash can never leave half a file.
 const replaceFile = async (file, data) => {
   const temporary = `${file}.${Math.random().toString(36).slice(2)}.tmp`;
-  await fs.writeFile(temporary, data);
-  await fs.rename(temporary, file);
+  const handle = await fs.open(temporary, 'w');
+  try { await handle.writeFile(data); await handle.sync(); } finally { await handle.close(); } // on the disk before it takes the old one's place
+  await patiently(() => fs.rename(temporary, file));
 };
+
+const readText = (file) => patiently(() => fs.readFile(file, 'utf8')).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
+/**
+ * Reads something saved. Only a file that isn't there counts as empty: if it can't be read, this fails, so that
+ * nothing is written over it. A damaged file is set aside, and the copy from the change before it is used.
+ */
+const readSaved = async (file, empty) => {
+  const text = await readText(file);
+  if (text === null) return empty;
+  try { return JSON.parse(text); } catch {
+    await fs.copyFile(file, `${file}.damaged`);
+    const older = await readText(`${file}.bak`);
+    try { return JSON.parse(older) ?? empty; } catch { return empty; }
+  }
+};
+/** Writes something that readSaved reads, and keeps the version before it. */
+const writeSaved = async (file, value) => {
+  const before = await readText(file);
+  let good = false;
+  try { good = before !== null && Boolean(JSON.parse(before)); } catch { /* damaged: the older copy is better */ }
+  if (good) await replaceFile(`${file}.bak`, before);
+  await replaceFile(file, JSON.stringify(value));
+};
+
+const LOST = 'Recovered PDF.pdf'; // the PDF is there, but its name was damaged
 
 function createLibrary(root) {
   const folderOf = (id) => {
     if (!/^[0-9a-f]{32}$/.test(id)) throw new Error('Unknown PDF');
     return path.join(root, id);
   };
-  const readInfo = async (id) => ({ id, ...JSON.parse(await fs.readFile(path.join(folderOf(id), 'info.json'), 'utf8')) });
+  const readInfo = async (id) => { const info = await readSaved(path.join(folderOf(id), 'info.json'), null); return info && { id, ...info }; };
 
   let queue = Promise.resolve(); // one change at a time, in order
   const inTurn = (work) => { const result = queue.then(work); queue = result.catch(() => {}); return result; };
   const writeInfo = (id, change) => inTurn(async () => {
-    const { id: _, ...info } = await readInfo(id).catch(() => ({ id }));
-    await replaceFile(path.join(folderOf(id), 'info.json'), JSON.stringify({ ...info, ...change }));
+    const { id: _, ...info } = await readInfo(id) ?? {};
+    await writeSaved(path.join(folderOf(id), 'info.json'), { ...info, ...change });
   });
 
   return {
     async list() {
       const ids = await fs.readdir(root).catch(() => []);
-      const found = await Promise.all(ids.map((id) => readInfo(id).catch(() => null)));
+      const found = await Promise.all(ids.map(async (id) => {
+        try { return await readInfo(id) ?? await fs.access(path.join(folderOf(id), 'document.pdf')).then(() => ({ id, name: LOST, opened: 0 })); } catch { return null; }
+      }));
       return found.filter(Boolean).sort((a, b) => b.opened - a.opened)
         .map(({ id, name, opened, marks, classId }) => ({ id, name, opened, classId, marks: marks?.length ?? 0 }));
     },
@@ -42,7 +80,7 @@ function createLibrary(root) {
     async open(id) {
       const bytes = await fs.readFile(path.join(folderOf(id), 'document.pdf'));
       await writeInfo(id, { opened: Date.now() });
-      return { ...(await readInfo(id)), bytes };
+      return { name: LOST, ...(await readInfo(id)), bytes };
     },
     save: (id, { marks, page }) => writeInfo(id, { marks, page }),
     move: (id, classId) => writeInfo(id, { classId }),
@@ -54,4 +92,4 @@ function createLibrary(root) {
   };
 }
 
-module.exports = { createLibrary, replaceFile };
+module.exports = { createLibrary, readSaved, writeSaved };

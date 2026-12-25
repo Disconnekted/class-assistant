@@ -3,6 +3,7 @@
 import { explain, shorten, titleFrom } from './explain.mjs';
 import { layOut } from './board-layout.mjs';
 import { readBoardTalk, readIdea } from './board-talk.mjs';
+import { isManaging } from './talk.mjs';
 import { PICTURES } from './pictures.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -26,17 +27,18 @@ export function pictureFor(text, title = '') {
   return found.find((picture) => picture !== used) ?? (used ? null : found[0] ?? null);
 }
 
-/** @param {{history, say(text), warn(text), grammar(): Promise, findPicture(topic): Promise<{picture, title, url}|null>, onResize(), pdf(): string}} app */
-export function createBoard({ history, say, grammar, findPicture, onResize, pdf }) {
+/** @param {{history, say(text), warn(text), ask({question, what, yes()}), grammar(): Promise, findPicture(topic): Promise<{picture, title, url}|null>, onResize(), pdf(): string}} app */
+export function createBoard({ history, say, warn, ask, grammar, findPicture, onResize, pdf }) {
   const { desktop } = window;
   let boards = [];
   let board = null; // the one on the screen
   let busy = null; // 'explain' or 'brainstorm'
   let lastWord = 0;
+  let warned = false;
   let waiting = null; // the words of an explanation that has nothing to draw yet
   const loaded = desktop.boards.read().then((saved) => { boards = saved; });
 
-  const keep = () => desktop.boards.write(boards.slice(-200)).catch(() => {});
+  const keep = () => desktop.boards.write(boards.slice(-200)).catch(() => { if (!warned) warn("I couldn't keep that drawing. It will be gone when the app closes."); warned = true; });
   const mine = () => boards.filter((one) => one.pdf === pdf());
 
   function setBusy(mode) {
@@ -127,10 +129,12 @@ export function createBoard({ history, say, grammar, findPicture, onResize, pdf 
   // ---------- Explaining ----------
 
   /** Draws everything said so far again, keeping what was changed by hand. */
-  async function redraw() {
+  async function redraw(more = []) {
     const nlp = await grammar();
-    const made = explain(nlp, board.said, { ...(board.topic && { topic: board.topic }), ...(board.chosen && { kind: board.chosen }) });
+    const said = [...board.said, ...more];
+    const made = explain(nlp, said, { ...(board.topic && { topic: board.topic }), ...(board.chosen && { kind: board.chosen }) });
     change('the last thing drawn', (now) => {
+      now.said = said;
       const old = new Map(now.items.map((item) => [keyOf(item.first ?? item.text), item]));
       const drawn = made.items.map((item) => { const was = old.get(keyOf(item.text)); return { ...item, id: was?.id ?? newId(), ...(was?.first && { first: was.first, text: was.text }), ...(was?.hidden && { hidden: true }), ...(was?.photo && { photo: was.photo }) }; });
       const skip = new Set(now.dropped ?? []);
@@ -145,7 +149,9 @@ export function createBoard({ history, say, grammar, findPicture, onResize, pdf 
   }
 
   async function hear(text) {
-    lastWord = Date.now();
+    if (isManaging(text)) return null;
+    const size = () => (board?.items ?? []).map((item) => `${item.text}${item.more ?? ''}`).join().length;
+    const drawn = size();
     if (!board?.said) {
       waiting = { ...waiting, said: [...(waiting?.said ?? []), text] };
       const nlp = await grammar();
@@ -154,14 +160,16 @@ export function createBoard({ history, say, grammar, findPicture, onResize, pdf 
       const { said, topic } = waiting;
       waiting = null;
       const fresh = start({ kind: made.kind, topic: topic || made.title });
-      Object.assign(fresh, { said, topic });
-    } else board.said.push(text);
-    await redraw();
+      Object.assign(fresh, { said: [], topic }); // undoing the first drawing takes its words away too
+      await redraw(said);
+    } else await redraw([text]);
+    if (size() !== drawn) lastWord = Date.now(); // talk that adds nothing doesn't keep the drawing going
     return { heard: true };
   }
 
   // ---------- What to do with an instruction ----------
 
+  const NOT_A_BOX = { done: false, message: 'That is a heading, not a box.' };
   const actions = {
     start({ kind, topic, sides, brainstorm }) {
       waiting = null;
@@ -197,20 +205,22 @@ export function createBoard({ history, say, grammar, findPicture, onResize, pdf 
     close() { open(null); return { done: true, message: 'Closed the board. Say “show the board” to see it again.' }; },
     delete() {
       const gone = board;
-      const put = (back) => { boards = back ? [...boards, gone] : boards.filter((one) => one.id !== gone.id); if (pdf() === gone.pdf) open(back ? gone : null); keep(); };
-      history.add({ what: 'deleting the drawing', pdf: pdf(), undo: () => put(true), redo: () => put(false) });
-      put(false);
-      return { done: true, message: 'Deleted the drawing. You can undo this.' };
+      const undoable = () => { history.add({ what: 'deleting the drawing', pdf: gone.pdf, undo: () => put(true), redo: () => put(false) }); put(false); };
+      const put = (back) => { boards = back ? [...boards, gone] : boards.filter((one) => one.id !== gone.id); if (pdf() === gone.pdf && (back || board?.id === gone.id)) open(back ? gone : null); keep(); };
+      ask({ question: `Delete the drawing${gone.title ? ` “${gone.title}”` : ''}?`, what: 'the drawing', yes: undoable });
+      return { done: true, message: '' };
     },
     size({ full }) { board.full = full; $('board').classList.toggle('full', full); keep(); onResize(); draw(); return { done: true, message: full ? 'Made the board bigger.' : 'Showing the board beside the page.' }; },
     hide({ what }) {
       const at = what === undefined ? null : find(what);
+      if (at === -1) return NOT_A_BOX;
       if (!board.items.length) return { done: false, message: 'There is nothing to hide yet.' };
       change('hiding', (now) => { now.items.forEach((item, i) => { if (at === null || at === i) item.hidden = true; }); });
       return { done: true, message: at === null ? 'Hid the boxes. Say “show the next one”, or press a box.' : `Hid “${board.items[at].text}”.` };
     },
     reveal({ what }) {
       const at = what === undefined ? null : find(what);
+      if (at === -1) return NOT_A_BOX;
       change('showing', (now) => { now.items.forEach((item, i) => { if (at === null || at === i) delete item.hidden; }); });
       return { done: true, message: at === null ? 'Showing everything.' : `Showing “${board.items[at].text}”.` };
     },
@@ -220,15 +230,28 @@ export function createBoard({ history, say, grammar, findPicture, onResize, pdf 
       change('showing', (now) => { delete now.items[at].hidden; });
       return { done: true, message: `Showing “${board.items[at].text}”.` };
     },
-    remove: ({ what }) => remove(find(what)),
+    remove: ({ what }) => (find(what) < 0 ? NOT_A_BOX : remove(find(what))),
     rename({ what, to }) {
-      const at = find(what);
-      change(`changing “${what}”`, (now) => { if (at < 0) { now.title = capital(to); now.titled = true; } else rewrite(now.items[at], to); });
+      const at = find(what), side = isTitle(what) ? -1 : sideOf(what);
+      change(`changing “${what}”`, (now) => { if (at < 0 && side >= 0) now.sides[side] = capital(to); else if (at < 0) { now.title = capital(to); now.titled = true; } else rewrite(now.items[at], to); });
       return { done: true, message: `Changed it to “${capital(to)}”.` };
     },
     add: ({ what, to }) => add(what, to),
     async picture({ of, on }) {
-      const found = await findPicture(of);
+      const place = pdf(), on_ = board;
+      const looking = findPicture(of);
+      // On slow internet the lesson goes on, and the picture comes when it comes.
+      const soon = await Promise.race([looking, new Promise((resolve) => { setTimeout(resolve, 2500, 'later'); })]);
+      if (soon !== 'later') return this.place(soon, { of, on });
+      looking.then((found) => {
+        if (pdf() !== place) return;
+        if (board !== on_) { say(`The board changed, so I left out the picture of ${of}.`); return; }
+        const { done, message } = this.place(found, { of, on });
+        (done ? say : warn)(message);
+      });
+      return { done: true, message: `Looking for a picture of ${of}…` };
+    },
+    place(found, { of, on }) {
       if (!found) return { done: false, message: `I couldn't find a picture of ${of}.` };
       const name = capital(of.replace(/^(?:the|a|an|some)\s+/i, ''));
       if (!board) start({ kind: 'map', topic: name });
@@ -249,12 +272,13 @@ export function createBoard({ history, say, grammar, findPicture, onResize, pdf 
    */
   async function take(text, { spoken = false, isInstruction = () => false } = {}) {
     await loaded;
-    const talk = readBoardTalk(text, { open: Boolean(board), busy: Boolean(busy), has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 || /^(?:both|the middle)$/i.test(words) });
+    const talk = readBoardTalk(text, { open: Boolean(board), busy: Boolean(busy), spoken, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 || /^(?:both|the middle)$/i.test(words) });
     if (talk && !(busy === 'explain' && talk.do === 'explain')) {
+      if (talk.do === 'explain' && talk.said && isInstruction(talk.said)) return null; // "Let me explain. Highlight the first sentence."
       if (!spoken && talk.do === 'explain' && !talk.topic && !talk.said) talk.said = '';
       return actions[talk.do](talk);
     }
-    if (!busy || isInstruction()) return null;
+    if (!busy || isInstruction(text)) return null;
     if (busy === 'explain') return hear(text);
     const ideas = readIdea(text);
     lastWord = Date.now();

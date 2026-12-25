@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const { readFileSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
-const { createLibrary, replaceFile } = require('./library');
+const { createLibrary, readSaved, writeSaved } = require('./library');
 const { createLookup } = require('./lookup');
 const { lookUpWord, howCommon } = require('./thesaurus');
 const { MODEL, isReady } = require('./speech-model');
@@ -100,6 +100,8 @@ ipcMain.handle('export-pdf', async (_event, { suggestedName, bytes }) => {
 
 // ---------- Classes ----------
 
+const lists = {}; // the last write of each saved list
+const NAMES_OF_LISTS = { vocabulary: 'word lists', boards: 'drawings', teachers: 'saved voices' };
 // Classes: [{id, name, files: [{id, name}], links: [{id, name, url}]}]
 keepList('classes', []);
 
@@ -172,12 +174,23 @@ keepList('boards', []);
 
 function keepList(name, empty) {
   const file = () => path.join(app.getPath('userData'), `${name}.json`);
-  let queue = Promise.resolve();
-  ipcMain.handle(`${name}-read`, async () => {
-    try { return JSON.parse(await fs.readFile(file(), 'utf8')); } catch { return empty; }
-  });
-  ipcMain.handle(`${name}-write`, (_event, value) => (queue = queue.catch(() => {}).then(() => replaceFile(file(), JSON.stringify(value)))));
+  let unreadable = false; // then nothing may be written over it
+  lists[name] = Promise.resolve();
+  let reading = Promise.resolve();
+  const read = async () => {
+    try { return await readSaved(file(), empty); } catch (error) {
+      unreadable = true;
+      dialog.showMessageBox(win, { type: 'warning', message: `Your ${NAMES_OF_LISTS[name] ?? name} could not be read`, detail: `Nothing is lost, but changes to them can't be kept now. Another program may be using the file. Please close Class Assistant and open it again.\n\n${error.message}` });
+      return empty;
+    }
+  };
+  ipcMain.handle(`${name}-read`, () => (reading = read()));
+  ipcMain.handle(`${name}-write`, (_event, value) => (lists[name] = lists[name].catch(() => {}).then(() => reading).then(() => {
+    if (unreadable) throw new Error(`${name} could not be read, so it is not written over`);
+    return writeSaved(file(), value);
+  })));
 }
+const settled = () => Promise.allSettled([library?.settled(), ...Object.values(lists)]);
 
 // ---------- Updates ----------
 
@@ -185,7 +198,7 @@ let updates = null;
 ipcMain.handle('updates-check', () => updates.check());
 ipcMain.handle('updates-install', async () => {
   try { await updates.install(); } catch (error) { return { problem: error.message }; }
-  await library.settled();
+  await settled();
   app.relaunch();
   app.quit();
   return {};
@@ -199,7 +212,7 @@ app.whenReady().then(() => {
   library = createLibrary(path.join(app.getPath('userData'), 'library'));
   updates = createUpdates({
     version: JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version,
-    downloads: app.getPath('downloads'), folder: path.join(app.getPath('userData'), 'updates'),
+    folder: path.join(app.getPath('userData'), 'updates'),
     fetch: (url, options) => net.fetch(url, options), feed: app.isPackaged ? undefined : process.env.CLASS_ASSISTANT_FEED,
   });
   updates.tidy().catch(() => {});
@@ -207,6 +220,6 @@ app.whenReady().then(() => {
   createWindow();
 });
 app.on('window-all-closed', async () => {
-  await library?.settled();
+  await settled();
   app.quit();
 });
