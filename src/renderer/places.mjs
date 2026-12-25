@@ -19,24 +19,22 @@ export function linesOf({ pieces }, range) {
 }
 
 // "Read the passage and choose the best answer" and "3. What does..." are not paragraphs of the passage.
-export const TASK = /^\s*(?:(?:read|look|listen|write|choose|circle|match|answer|complete|fill|check|underline|find|talk|discuss|work|use|put|circle|number|label|draw|tick|correct|rewrite)\b|\(?\d{1,2}\s*[.)]\s|[A-H][.)]\s|directions?\b|instructions?\b|key\s+(?:words?|vocabulary)\b|vocabulary\b)/i;
+export const TASK = /^\s*(?:(?:read|look|listen|write|choose|circle|match|answer|complete|fill|check|underline|find|talk|discuss|work|use|put|circle|number|label|draw|tick|correct|rewrite)\b|\(?\d{1,2}\s*[.)]\s|[A-H]\s?[.)]\s|directions?\b|instructions?\b|key\s+(?:words?|vocabulary)\b|vocabulary\b)/i;
 
 const isCapitals = (block) => { const letters = block.match(/\p{L}/gu) ?? []; return letters.length > 3 && letters.filter((letter) => letter !== letter.toLowerCase()).length > letters.length * 0.7; };
 
 /** Text in capitals, or spaced out letter by letter: "E S S A Y 1 6". */
-function isFurniture(block) {
-  const words = block.trim().split(/\s+/);
-  return !/\p{L}/u.test(block) || words.filter((word) => word.length === 1).length > words.length / 2 || isCapitals(block);
-}
+const isSpaced = (block) => { const words = block.trim().split(/\s+/); return !/\p{L}/u.test(block) || words.filter((word) => word.length === 1).length > words.length / 2; };
+const isFurniture = (block) => isSpaced(block) || isCapitals(block);
 
 /** Headings, blue labels in capitals and page footers: printed around a passage, but not part of it. */
-export function isLabel(block) {
+export function isLabel(block, next = '') {
   const words = block.trim().split(/\s+/);
   if (isFurniture(block)) return true;
   if (words.length > 25) return false;
   const long = words.filter((word) => /^\P{L}*\p{L}{4,}/u.test(word));
   const titled = words.length <= 15 && long.length > 1 && long.every((word) => /^\P{L}*\p{Lu}/u.test(word)); // "Cooking at Home or Eating Out?"
-  if (titled) return words.length > 4 || !/[!?]$/.test(block.trim()); // "Hello, Maria!" is talk
+  if (titled) return words.length > 4 || !/[!?]$/.test(block.trim()) || (/\?$/.test(block.trim()) && !/[,“”"]/.test(block) && next.split(/\s+/).length > 25); // "Hello, Maria!" is talk
   return !/[.!?:;,…—)]["'”’)\d]*$/.test(block.trim()) && !/[.!?,]["”’]/.test(block);
 }
 
@@ -53,12 +51,17 @@ export function countedParagraphs(text, page) {
   // Only what is printed above the first real paragraph, or a footer below the last, is left out.
   const words = ({ start, end }) => text.slice(start, end);
   const long = (range) => words(range).split(/\s+/).length > 45;
-  const others = all.filter((range) => long(range) || !TASK.test(words(range)));
-  const isReal = (range) => !isLabel(words(range));
-  const first = others.findIndex((range) => isReal(range) || words(range).trim().split('\n').length > 2);
+  // "1. Many students carry heavy backpacks. They..." is a paragraph with a number, unless the page has a passage without numbers.
+  const NUMBER = /^\s*\(?\d{1,2}\s*[.)]\s/;
+  const numbered = all.some((range) => words(range).split(/\s+/).length > 25 && !TASK.test(words(range))) ? [] : all.filter((range) => NUMBER.test(words(range)) && !/\?["”’)]*\s*$/.test(words(range)));
+  const told = numbered.filter((range) => { const said = words(range).replace(NUMBER, ''); return said.split(/\s+/).length >= 12 && !/_{3}|…|\s[a-e]\s?[.)]\s/i.test(said) && !TASK.test(said) && !/^(?:explain|describe|name|list|compare|why|how|what)\b/i.test(said); });
+  const isNumbered = (range) => told.length > numbered.length / 2 && numbered.includes(range);
+  const others = all.filter((range) => long(range) || isNumbered(range) || !TASK.test(words(range)));
+  const isReal = (range, i) => !isLabel(words(range), others[i + 1] && words(others[i + 1]));
+  const first = others.findIndex((range, i) => isReal(range, i) || words(range).trim().split('\n').length > 2);
   const kept = others.filter((range, i) => (i >= first && !isFurniture(words(range))) || (first < 0 && !isFurniture(words(range))));
   if (kept.length) return kept;
-  return others.length ? others : all;
+  return (others.length ? others : all).filter((range) => !isSpaced(words(range)));
 }
 
 /**
@@ -116,9 +119,14 @@ export function titleOf({ text, pieces }, page) {
     from += block.length + 2;
     return { start, end: start + block.trim().length, words: block.trim() };
   }).filter(({ words }) => /\p{L}{2}/u.test(words));
-  const [first] = countedParagraphs(text, page).filter(({ start, end }) => !isLabel(text.slice(start, end)));
-  const headings = blocks.filter(({ start, words }) => (!first || start < first.start) && words.split(/\s+/).length <= 25 && !TASK.test(words) && !SERIES.test(words) && isLabel(words) && words.split(/\s+/).some((word) => word.length > 1));
+  const counted = countedParagraphs(text, page), count = ({ start, end }) => text.slice(start, end).split(/\s+/).length;
   const size = ({ start, end }) => Math.max(0, ...pieces.filter((piece) => piece.start < end && piece.end > start).map((piece) => piece.height));
-  const best = headings.reduce((top, block) => (!top || size(block) >= size(top) * 0.97 ? block : top), null);
+  const first = counted.find(({ start, end }) => !isLabel(text.slice(start, end)));
+  const headings = blocks.filter(({ start, words }) => (!first || start < first.start) && words.split(/\s+/).length <= 25 && !TASK.test(words) && !SERIES.test(words) && isLabel(words, first && text.slice(first.start, first.end)) && !isSpaced(words) && words.split(/\s+/).some((word) => word.length > 1));
+  // A blue label in capitals can be a little larger than the title under it. Without a passage, the top label names the page.
+  const largest = Math.max(0, ...headings.map(size));
+  const titles = headings.filter((block) => !isCapitals(block.words) && size(block) >= largest * 0.85);
+  const passage = counted.some((block) => count(block) > 25);
+  const best = (titles.length ? titles : headings).reduce((top, block) => (!top || size(block) >= size(top) * (titles.length || passage ? 0.97 : 1.03) ? block : top), null);
   return best && withPunctuation(text, { start: best.start, end: best.end });
 }

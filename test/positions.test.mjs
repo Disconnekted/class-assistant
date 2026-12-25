@@ -72,3 +72,26 @@ test('notes: where they go, and what is only talk', () => {
   assert.equal(note('Go back to the page, the first page.'), 'page');
   assert.equal(parseInstruction('Go back to page 12, the first page of the unit.', { spoken: true }).commands[0].page, 12);
 });
+
+test('the title under a larger blue label, and worksheets', () => {
+  const make = (...blocks) => { const text = blocks.map(([words]) => words).join('\n\n'); let at = 0; const pieces = blocks.map(([words, height]) => { const piece = { start: at, end: at + words.length, height }; at += words.length + 2; return piece; }); return { text, pieces, page: { start: 0, end: text.length } }; };
+  const title = (read) => { const at = titleOf(read, read.page); return at && read.text.slice(at.start, at.end); };
+  const counted = ({ text, page }) => countedParagraphs(text, page).map(({ start, end }) => text.slice(start, end));
+  const body = 'Many children like to spend the evening with a screen. Others would rather sit down with a good story. Which one is better for them, and why do people disagree so much about it?';
+  for (const name of ['Trains or Planes?', 'Walking to School or Taking the Bus?', 'Will Robots Teach Our Classes']) {
+    const read = make(['D SET A (LEVEL 1) · TRAINS OR PLANES', 16.5], ['Underline main ideas. Circle transition words.', 10], [name, 15], [body, 12], ['E S S A Y W R I T I N G 2', 8]);
+    assert.equal(title(read), name);
+    assert.deepEqual(counted(read), [body]);
+  }
+  assert.equal(title(make(['Student Book', 8], ['THE LOST DOG', 22], ['By Maria Lopez', 11], [body, 12])), 'THE LOST DOG');
+  assert.equal(title(make(['UNIT 3 READING', 14], ['THE WATER CYCLE', 14], [body, 12])), 'THE WATER CYCLE');
+  assert.equal(title(make(['Trains and Planes', 20], ['Some people love trains.', 12], ['Fast Food Facts', 20], [body, 12])), 'Trains and Planes');
+  assert.deepEqual(counted(make([body, 12], ['1. The boy in the story was sad because his dog had run away from home.', 11])), [body]);
+  assert.equal(counted(make(['Good Morning Grandma Rose!', 12], [body, 12])).length, 2);
+  assert.match(title(make(['R SET C · PASSAGE ORGANIZER', 16], ['S SET C · COMPREHENSION', 16], ['1. What is it about?', 11])), /^R SET C/);
+  assert.deepEqual(counted(make(['E S S A Y W R I T I N G S E S S I O N 2', 8])), []);
+  const numbered = ['1. Many pupils carry heavy bags every day. Their backs begin to hurt after a while.', '2. Some pupils buy sweets after school. They are not hungry for dinner later on.'];
+  const mixed = [numbered[0], '2. What can schools do about it? They can give every pupil a locker near the classroom.', numbered[1].replace('2.', '3.')];
+  assert.deepEqual(counted(make(...mixed.map((words) => [words, 11]))), mixed);
+  assert.deepEqual(counted(make(...numbered.map((words) => [words, 11]), ['3. What does the writer think?', 11], ['a ) yes it is good b ) no it is not good', 11])), numbered);
+});
