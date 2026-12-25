@@ -1,0 +1,31 @@
+{
+  "name": "class-assistant",
+  "version": "0.7.0",
+  "description": "Opens PDFs and marks them from typed or spoken instructions",
+  "main": "src/boot.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/understanding.test.mjs test/lookup.test.mjs test/voice-match.test.mjs test/asking.test.mjs test/updates.test.mjs",
+    "test:app": "node test/app-check.mjs",
+    "package": "node tools/package.mjs",
+    "update": "node tools/update.mjs",
+    "test:listen": "node test/listen-check.mjs"
+  },
+  "devDependencies": {
+    "@electron/asar": "^4.3.4",
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.8.2",
+    "playwright-core": "^1.66.1"
+  },
+  "dependencies": {
+    "compromise": "^14.22.0",
+    "onnxruntime-web": "^1.31.1",
+    "pdfjs-dist": "^6.5.438",
+    "sherpa-onnx-node": "^2.0.4",
+    "tar-stream": "^3.3.0",
+    "tesseract.js": "^7.0.0",
+    "unbzip2-stream": "^1.4.3"
+  },
+  "productName": "Class Assistant",
+  "private": true
+}

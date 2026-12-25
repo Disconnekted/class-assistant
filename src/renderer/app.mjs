@@ -1,0 +1,1221 @@
+import { answerNotes, choiceIn, drawn, FINE, findQuestion } from './answers.mjs';
+import { createClasses } from './classes.mjs';
+import { COLORS, parseInstruction } from './command.mjs';
+import { History } from './history.mjs';
+import { findGrammar, wordForms } from './language.mjs';
+import { Listener } from './listening.mjs';
+import { exportRecords, INKS, pagesOf } from './marks.mjs';
+import { findBestReading, findPlace, findText, mostOfSentence, normalize, wholeSentence, withPunctuation } from './match.mjs';
+import { MeaningFinder } from './meaning.mjs';
+import { readVocabulary } from './vocabulary.mjs';
+import { boxesFor, nameOfPage, pagesNamed, readText, textRightEdge } from './pdf-text.mjs';
+import { neighbour, titleOf, unitsOf } from './places.mjs';
+import { openReader, pagesWithoutText, readScan } from './scans.mjs';
+import { createTaskList } from './task-list.mjs';
+import { addTools, placeAbove, placeNote } from './tools.mjs';
+import { loadPdf, Viewer } from './viewer.mjs';
+import { define, findSynonyms, grammar, keyWords, rareWords } from './words.mjs';
+
+const $ = (id) => document.getElementById(id);
+const { desktop } = window;
+const viewer = new Viewer($('viewer'), $('pages'));
+const meanings = new MeaningFinder();
+
+let current = null;  // the open PDF: {id, name, pdf, reading: Promise, read, known: Map, unread: Set of scanned pages}
+let marks = [];
+let choice = null;   // the other places the last mark could go
+let asks = [];       // deletions waiting for a yes: {marks, question}
+let found = null;    // what Find is showing: {places, index}
+let tool = 'move';
+const colors = { highlight: 'yellow', underline: 'red', pen: 'blue', note: 'blue' };
+const palette = () => (tool === 'highlight' ? COLORS : INKS);
+
+const history = new History(({ next, nextRedo }) => {
+  $('undo').disabled = $('class-undo').disabled = !next;
+  $('redo').disabled = !nextRedo;
+  $('undo').title = next ? `Undo ${next.what}` : '';
+  $('redo').title = nextRedo ? `Redo ${nextRedo.what}` : '';
+});
+
+const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+const shorten = (text) => {
+  const line = text.replace(/\s+/g, ' ').trim();
+  return line.length > 90 ? `${line.slice(0, 88).trim()}…` : line;
+};
+
+// ---------- Messages ----------
+
+let classMessage;
+function say(text) {
+  $('class-message').textContent = text;
+  $('class-bar').classList.toggle('new', Boolean(text));
+  clearTimeout(classMessage);
+  classMessage = setTimeout(() => $('class-bar').classList.remove('new'), 5000);
+  $('class-another').hidden = true;
+  $('message').textContent = text;
+  $('result').classList.remove('warn');
+  $('next').hidden = $('all').hidden = true;
+}
+function warn(text) { say(text); $('result').classList.add('warn'); }
+
+// ---------- My PDFs ----------
+
+async function showHome() {
+  listener.stop();
+  current = null;
+  viewer.close();
+  meanings.forget();
+  leaveClassView();
+  history.closePdf();
+  marks = []; choice = null; asks = []; closeFind();
+  showAsk();
+  showPdfControls(false);
+  await (await classes).draw();
+}
+
+function showPdfControls(open) {
+  for (const element of document.querySelectorAll('[data-needs-pdf]')) element.hidden = !open;
+  $('home').hidden = !open;
+  $('welcome').hidden = open;
+  if (!open) { $('heard').hidden = $('lookup').hidden = true; $('word').hidden = $('marks').hidden = true; $('panel').hidden = $('tasks').hidden; $('file-name').textContent = ''; }
+}
+
+const classes = createClasses({
+  openPdf: async (id) => openPdf(await desktop.library.open(id)),
+  remember: (change) => history.add(change),
+});
+
+/** Adds PDFs to the class that is open. One PDF is shown straight away; several are only added. */
+async function addPdfs(files) {
+  const several = files.length > 1;
+  for (const { name, read } of files) await addPdf({ name, bytes: await read(), show: !several });
+  if (several) current ? say(`Added ${files.length} PDFs. They are under My PDFs.`) : (await classes).draw();
+}
+
+async function addPdf({ name, bytes, show = true }) {
+  let pdf;
+  try { pdf = await loadPdf(bytes.slice(0)); } catch (error) { // reading a PDF uses its bytes up
+    return showProblem(error?.name === 'PasswordException' ? `${name} needs a password, and I can't open those yet.` : `I couldn't open ${name}. It may be damaged, or not a PDF.`);
+  }
+  const added = await desktop.library.add({ name, bytes: new Uint8Array(bytes), classId: (await classes).shown });
+  if (show) return openPdf(added, pdf);
+  pdf.loadingTask.destroy();
+}
+
+function showProblem(text) {
+  if (current) return warn(text);
+  $('problem').textContent = text;
+  $('problem').hidden = false;
+}
+
+async function openPdf({ id, name, bytes, classId, marks: saved = [], page = 1 }, loaded) {
+  let pdf = loaded;
+  try { pdf ??= await loadPdf(bytes); } catch { return showProblem(`I couldn't open ${name}. It may be damaged.`); }
+  $('problem').hidden = true;
+  const doc = { id, name, classId, pdf, known: new Map(), unread: new Set() };
+  current = doc;
+  meanings.forget();
+  history.closePdf();
+  marks = saved; choice = null; asks = []; closeFind();
+  showAsk();
+  showPdfControls(true);
+  $('lookup').hidden = $('word').hidden = $('marks').hidden = true;
+  if (listener.state === 'off') { $('heard').hidden = true; $('heard-list').replaceChildren(); }
+  $('panel').hidden = $('tasks').hidden && $('heard').hidden;
+  $('file-name').textContent = name;
+  document.title = `${name} - Class Assistant`;
+  chooseTool('move');
+  say('Reading the text…');
+  doc.reading = readDocument(doc);
+  doc.reading.catch(() => {});
+  if (!(await viewer.show(pdf)) || current !== doc) return;
+  refresh();
+  if (page > 1) viewer.goTo(page, false);
+  showPageNumber();
+  $('command').focus();
+  try {
+    await doc.reading;
+    if (current !== doc) return;
+    showPageNumber();
+    if (doc.unread.size) await readScans(doc);
+    if (current !== doc) return;
+    if (/^Reading /.test($('message').textContent)) doc.read.normalized.codes.length ? say('Ready. Type an instruction, or press Listen.') : warn(SCAN);
+    keepVocabulary(doc);
+    warmUp();
+    await meanings.prepare(doc.read, viewer.pageInView());
+  } catch (error) {
+    console.error(error);
+    if (current === doc) warn("I can show this PDF, but I couldn't read its text.");
+  }
+}
+
+/** Loads the word tools ahead of time, so that the first instruction in class isn't slower than the rest. */
+let warm = false;
+function warmUp() {
+  if (warm) return;
+  warm = true;
+  Promise.all([grammar(), desktop.words.look(['word']), meanings.warm()]).catch((error) => console.error(error));
+}
+
+const SCAN = "I couldn't read any words in this PDF. It may be handwritten or blurry. You can still mark it by hand.";
+const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+async function readDocument(doc) {
+  const read = await readText(doc.pdf, doc.known);
+  doc.read = { ...read, normalized: normalize(read.text) };
+  if (!doc.looked) {
+    doc.looked = true;
+    for (const page of pagesWithoutText(read)) doc.unread.add(page);
+    const kept = doc.unread.size ? await desktop.scans.read(doc.id) : [];
+    if (kept.length) {
+      for (const [page, items] of kept) { doc.known.set(page, { items }); doc.unread.delete(page); }
+      return readDocument(doc);
+    }
+  }
+  return doc.read;
+}
+
+/** Reads pages that are pictures, starting with the one being looked at. */
+async function readScans(doc) {
+  const total = doc.unread.size;
+  const kept = [...doc.known].filter(([, { styles }]) => !styles).map(([page, { items }]) => [page, items]);
+  let reader;
+  try {
+    reader = await openReader();
+    while (doc.unread.size && current === doc) {
+      const text = $('message').textContent;
+      if (/^(Reading|Ready)/.test(text)) say(`Reading scanned page ${total - doc.unread.size + 1} of ${total}…`);
+      const here = viewer.pageInView();
+      const page = [...doc.unread].reduce((a, b) => (Math.abs(b - here) < Math.abs(a - here) ? b : a));
+      const items = await readScan(reader, viewer.pages[page - 1].proxy);
+      if (current !== doc) break;
+      doc.known.set(page, { items });
+      kept.push([page, items]);
+      await readDocument(doc);
+      doc.unread.delete(page);
+      await desktop.scans.write({ id: doc.id, scans: kept });
+    }
+  } catch (error) {
+    console.error(error);
+    doc.unread.clear();
+    if (current === doc) warn("I couldn't read the scanned pages. You can still mark them by hand.");
+  } finally { reader?.terminate(); }
+}
+
+function showPageNumber() {
+  if (!viewer.pages.length) return;
+  const page = viewer.pageInView(), count = viewer.pages.length;
+  const name = current?.read ? nameOfPage(current.read, page) : String(page);
+  $('page-number').textContent = name === String(page) ? `Page ${page} of ${count}` : `Page ${name} (${page} of ${count})`;
+}
+
+// ---------- Changing marks ----------
+
+/** Every change to the marks goes through here, so that it can be undone. */
+function change(next, message, what = 'the last mark') {
+  const doc = current, before = marks;
+  const put = (list) => { if (current === doc) { marks = list; choice = null; refresh(); store(); } };
+  const made = { what, pdf: doc.id, before, after: next, undo: () => put(before), redo: () => put(made.after) };
+  put(next);
+  history.add(made);
+  if (message) say(message);
+  return made;
+}
+
+function refresh(shown = marks) {
+  const going = new Set(asks.flatMap((ask) => ask.marks));
+  const finding = found ? found.places.map((place, i) => ({ type: 'highlight', color: '#ff9632', found: i === found.index ? 'now' : 'yes', boxes: found.boxes[i] })) : [];
+  viewer.showMarks([...shown.map((mark) => (going.has(mark) ? { ...mark, asking: true } : mark)), ...finding]);
+  if (!$('marks').hidden) listMarks();
+}
+
+function store() {
+  if (current) desktop.library.save({ id: current.id, marks, page: viewer.pageInView() }).catch(() => warn("I couldn't keep that change. The disk may be full."));
+}
+
+function undo() {
+  const undone = history.undo();
+  if (undone) say(`Undid ${undone.what}.`);
+  return undone;
+}
+function redo() {
+  const redone = history.redo();
+  if (redone) say(`Did ${redone.what} again.`);
+  return redone;
+}
+const newId = () => crypto.randomUUID();
+
+// ---------- Carrying out an instruction ----------
+
+/** The marks that highlight, underline or circle a place. */
+function marksFor(style, place, color) {
+  const { read } = current;
+  const boxes = boxesFor(read, place);
+  const words = { start: place.start, end: place.end, text: read.text.slice(place.start, place.end) };
+  if (style === 'strike') return [{ id: newId(), type: 'underline', strike: true, color, ...words, boxes }];
+  if (style !== 'circle') return [{ id: newId(), type: style, color, ...words, boxes }];
+  return boxes.map(({ page, corners: [tl, tr, bl] }) => {
+    const across = [(tr[0] - tl[0]) / 2, (tr[1] - tl[1]) / 2], down = [(bl[0] - tl[0]) / 2, (bl[1] - tl[1]) / 2];
+    const middle = [tl[0] + across[0] + down[0], tl[1] + across[1] + down[1]];
+    const tall = Math.hypot(...down), wide = Math.hypot(...across) || 1;
+    const points = Array.from({ length: 49 }, (_, i) => {
+      const [x, y] = [Math.cos((i / 48) * 2 * Math.PI) * (1 + (tall * 0.55) / wide), Math.sin((i / 48) * 2 * Math.PI) * 1.25];
+      return [0, 1].map((k) => Math.round((middle[k] + across[k] * x + down[k] * y) * 100) / 100);
+    });
+    return { id: newId(), type: 'pen', shape: 'circle', color, page, points, ...words };
+  });
+}
+const DONE = { highlight: 'Highlighted', underline: 'Underlined', circle: 'Circled', strike: 'Crossed out' };
+const colorFor = (style, name) => (style === 'highlight' ? COLORS : INKS)[name ?? colors[style] ?? 'red'];
+
+/** The text a mark is on now. Positions move when scanned pages are read, so the words are checked. */
+function rangeOf(mark) {
+  const { read } = current;
+  if (!mark?.text) return null;
+  if (read.text.slice(mark.start, mark.end) === mark.text) return { start: mark.start, end: mark.end };
+  const page = read.pages[pagesOf(mark)[0] - 1];
+  return findText(read.normalized, mark.text, (hit) => hit.start >= page.start && hit.start < page.end, 0)?.ranges[0] ?? null;
+}
+const lastMarked = () => marks.findLast((mark) => mark.text && mark.type !== 'note');
+
+/** What each instruction does. Each returns {done?, message, ignore?}. */
+const actions = {
+  async mark(command) {
+    const { read, unread } = current;
+    if (command.incomplete) return { message: 'Tell me which words to mark.' };
+    if (!read.normalized.codes.length) return { message: unread.size ? "I'm still reading these scanned pages. Try again in a moment." : SCAN };
+    const located = command.place ? await locatePlace(read, command.place) : await locate(read, command);
+    if (command.attend && !(located.sure && located.exact)) return { ignore: true, message: '' };
+    if (command.loose && !(located.sure || command.about?.named)) return { ignore: command.spoken, message: located.message };
+    if (!located.places) return { message: `${located.message}${unread.size ? ` I still have ${plural(unread.size, 'scanned page')} to read.` : ''}` };
+    const { places, options, sure } = located;
+    const { style } = command, word = DONE[style];
+    const color = colorFor(style, options.color);
+    const all = places.map((place) => ({ box: boxesFor(read, place)[0], page: nameOfPage(read, pageOf(read, place)), marks: marksFor(style, place, color) }));
+    const isMarked = (option) => option.marks.every((mark) => mark.boxes && marks.some((m) => m.boxes && m.type === mark.type && !m.strike === !mark.strike && m.color === mark.color && mark.boxes.every((box) => m.boxes.some((other) => covers(other, box)))));
+    const chosen = options.all ? (sure ? all : all.filter((_, i) => i === 0 || places[i].score >= 0.45)) : [all[sure ? places.indexOf(nearest(read, places)) : 0]];
+    const fresh = chosen.filter((option) => !isMarked(option));
+    const { page, box } = chosen[0];
+    viewer.reveal(box);
+    if (!fresh.length) return { done: true, message: `That is already ${word.toLowerCase()} on page ${page}.` };
+    const before = marks;
+    const made = change([...marks, ...fresh.flatMap((option) => option.marks)], '', { highlight: 'the highlight', underline: 'the underline', circle: 'the circle', strike: 'the crossing out' }[style]);
+    const text = chosen[0].marks[0].text;
+    let message = `${word} on page ${page}.`;
+    if (chosen.length > 1) message = `${word} ${plural(chosen.length, 'place')}.`;
+    else if (!sure || located.closest) message = `${word} the closest match on page ${page}: “${shorten(text)}”`;
+    else if (all.length > 1) message = `${word} on page ${page}. Those words appear ${all.length} times.`;
+    if (chosen.length === 1 && all.length > 1) choice = { options: all.slice(0, sure ? undefined : 5), index: all.indexOf(chosen[0]), before, made, word, all: sure };
+    return { done: true, message };
+  },
+
+  /** Shows a place without marking it: "look at paragraph two". */
+  async show(command) {
+    const { read } = current;
+    const located = command.place ? await locatePlace(read, command.place) : await locate(read, { ...command, about: null });
+    if (!located.places || !located.sure) return { ignore: command.spoken, message: located.message ?? '' };
+    const place = nearest(read, located.places);
+    const boxes = boxesFor(read, place);
+    viewer.reveal(boxes[0]);
+    pointAt([boxes]);
+    return { done: true, message: `Here, on page ${nameOfPage(read, pageOf(read, place))}.` };
+  },
+  async ignore() { return { ignore: true, message: '' }; },
+  async zoom({ closer }) { viewer.zoom(closer ? 1.25 : 1 / 1.25); return { done: true, message: closer ? 'Zoomed in.' : 'Zoomed out.' }; },
+  async scroll({ down }) { viewer.scroller.scrollBy({ top: viewer.scroller.clientHeight * (down ? 0.7 : -0.7), behavior: 'smooth' }); return { done: true, message: down ? 'Scrolled down.' : 'Scrolled up.' }; },
+
+  /** Marks every verb, say, or the words that mean something. */
+  async markWords({ style, grammar: rule, synonymOf, every, scope, color }) {
+    const { read } = current;
+    const range = scopeRange(read, scope);
+    if (!range) return { message: `I couldn't find that ${scope.kind ?? 'page'}.` };
+    let places, name;
+    if (synonymOf) {
+      places = await findSynonyms(read.text, range, synonymOf, meanings);
+      name = `word that means “${synonymOf}”`;
+      if (!places.length) return { message: `I couldn't find a ${name} there.` };
+      if (!every) {
+        const options = places.slice(0, 5).map((place) => ({ box: boxesFor(read, place)[0], page: nameOfPage(read, pageOf(read, place)), marks: marksFor(style, place, colorFor(style, color)) }));
+        const before = marks;
+        const made = change([...marks, ...options[0].marks], '', 'the last mark');
+        viewer.reveal(options[0].box);
+        if (options.length > 1) choice = { options, index: 0, before, made, word: DONE[style] };
+        return { done: true, message: `${DONE[style]} “${options[0].marks[0].text}” for “${synonymOf}”.` };
+      }
+      places = places.filter((place) => place.sure || place.score >= 0.6).concat(places.slice(0, 1)).filter((place, i, all) => all.indexOf(place) === i);
+    } else {
+      places = rule.rare ? await rareWords(read.text, range) : rule.key ? await keyWords(read.text, range, meanings) : findGrammar(await grammar(), read.text, range, rule);
+      name = rule.name;
+      if (!places.length) return { message: `I found no ${name} there.` };
+    }
+    change([...marks, ...places.flatMap((place) => marksFor(style, place, colorFor(style, color)))], '', synonymOf ? 'those words' : `the ${name}`);
+    viewer.reveal(boxesFor(read, places[0])[0]);
+    return { done: true, message: synonymOf ? `${DONE[style]} ${plural(places.length, 'word')} for “${synonymOf}”.` : `${DONE[style]} ${places.length} ${name}.` };
+  },
+
+  async recolor({ color }) {
+    const last = marks.at(-1);
+    if (!last) return { message: 'There is no mark to change yet.' };
+    // "Make them green" is about everything the last instruction marked.
+    const recent = history.next?.after === marks ? marks.filter((mark) => !history.next.before.includes(mark) && mark.type === last.type) : [];
+    const group = recent.length ? recent : [last];
+    const value = (last.type === 'highlight' ? COLORS : INKS)[color];
+    change(marks.map((mark) => (group.includes(mark) ? { ...mark, color: value } : mark)), '', 'the colour');
+    return { done: true, message: `Made it ${color}.` };
+  },
+
+  async erase({ types, page, about, last, first }) {
+    const { read } = current;
+    const kindOf = (mark) => (mark.strike ? 'strike' : mark.type);
+    let going = marks.filter((mark) => !types.length || types.includes(kindOf(mark)));
+    if (page) {
+      const [number] = page === 'here' ? [viewer.pageInView()] : pagesNamed(read, page);
+      going = going.filter((mark) => pagesOf(mark).includes(number));
+    }
+    if (about) {
+      // "the title" and "paragraph two" are places; anything else is words in the PDF or in a note.
+      const { place } = parseInstruction(`highlight ${about}`).commands[0] ?? {};
+      const ranges = (place && (await locatePlace(read, place)).places) || findBestReading(read.normalized, [{ target: about }], () => [])?.ranges || [];
+      const says = about.toLowerCase();
+      going = going.filter((mark) => { const range = rangeOf(mark); return (range && ranges.some((r) => r.start < range.end && range.start < r.end)) || (mark.type === 'note' && mark.text.toLowerCase().includes(says)); });
+    }
+    if (last) going = going.slice(-1);
+    if (first) going = going.sort((a, b) => pagesOf(a)[0] - pagesOf(b)[0] || (a.start ?? 0) - (b.start ?? 0)).slice(0, 1);
+    if (!going.length) return { message: marks.length ? 'There is nothing like that to delete.' : 'There are no marks in this PDF to delete.' };
+    const one = going.length === 1 && going[0].text ? `the ${{ pen: 'circle', strike: 'crossing out of' }[kindOf(going[0])] ?? going[0].type} “${shorten(going[0].text)}”` : null;
+    const kinds = new Set(going.map(kindOf));
+    const what = one ?? (kinds.size === 1 ? plural(going.length, { pen: 'drawing', strike: 'crossing-out' }[[...kinds][0]] ?? [...kinds][0]) : plural(going.length, 'mark'));
+    asks = [{ marks: going, question: `Delete ${what}?`, what, time: Date.now() }];
+    refresh();
+    showAsk();
+    viewer.goToMark(going.at(-1));
+    return { done: true, message: '' };
+  },
+
+  /** Writes what a word means just above it. */
+  async meaning({ word, text, sign, spoken }) {
+    const { read } = current;
+    const { places, sure } = locateWords(read, { readings: [{ target: word }] });
+    const here = places && sure ? nearest(read, places) : null;
+    if (!here || (spoken && Math.abs(pageOf(read, here) - viewer.pageInView()) > 1)) return { ignore: spoken, message: `I couldn't find “${shorten(word)}”.` };
+    const page = await noteByWord(here, `${sign} ${text}`.trim(), `${word}${sign ? ` ${sign}` : ':'} ${text}`);
+    return { done: true, message: `Wrote “${`${sign} ${shorten(text)}`.trim()}” by “${word}” on page ${page}.` };
+  },
+
+  async define({ word, opposite }) { return showWord(word, opposite); },
+
+  async mainIdea({ text, scope }) {
+    const { read } = current;
+    const range = scopeRange(read, scope);
+    if (!range) return { message: "I couldn't find that paragraph." };
+    addNote(`Main idea: ${text}`, boxesFor(read, range)[0]);
+    return { done: true, message: `Wrote the main idea on page ${nameOfPage(read, pageOf(read, range))}.` };
+  },
+
+  async open({ name, spoken }) {
+    const wanted = keyOf(name);
+    const pdfs = (await desktop.library.list()).filter((pdf) => pdf.id !== current.id);
+    const scored = pdfs.map((pdf) => {
+      const has = keyOf(pdf.name);
+      const share = wanted.filter((key) => has.some((other) => other === key || (key.length > 3 && other.startsWith(key)))).length / (wanted.length || 1);
+      return { pdf, score: share + (pdf.classId === current.classId ? 0.2 : 0) };
+    }).filter(({ score }) => score >= 0.6).sort((a, b) => b.score - a.score);
+    if (!scored.length || !wanted.length) return { ignore: spoken, message: `I have no PDF called “${shorten(name)}”.` };
+    const { id, name: title } = scored[0].pdf;
+    await openPdf(await desktop.library.open(id));
+    return { done: true, message: `Opened ${title}.` };
+  },
+
+  async another() { return choice ? (useNext(), { done: true, again: true, message: $('message').textContent }) : { ignore: true, message: '' }; },
+
+  async answer({ number, part, text, page, said, guess, called, before: earlier }) {
+    const { read } = current;
+    if (said) text = earlier;
+    if (!text) return { message: "I didn't catch what to write." };
+    const name = `question ${number}${part ?? ''}`;
+    const allowed = page && pagesNamed(read, page);
+    const here = viewer.pageInView();
+    const found = findQuestion(read, { number, part }).filter((question) => !allowed || allowed.includes(question.page))
+      .sort((a, b) => Math.abs(a.page - here) - Math.abs(b.page - here)).slice(0, 4);
+    // "Number four, Mina" calls on a student; "number four, theory" is an answer if theory is a word on the page.
+    if (guess && (!found.length || found[0].page !== here || (called && !findText(read.normalized, text, (hit) => pageOf(read, hit) === here, 0)))) return { ignore: true, message: '' };
+    if (!found.length) return { message: `I couldn't find ${name}${page ? ` on page ${page}` : ''}.` };
+    const options = [];
+    for (const question of found) {
+      const key = `${question.page}:${number}${part ?? ''}`;
+      const shown = viewer.pages[question.page - 1];
+      const [box] = boxesFor(read, question);
+      const picked = choiceIn(read, question, text);
+      let made;
+      if (picked) made = [{ type: 'highlight', color: COLORS[colors.highlight], ...picked, boxes: boxesFor(read, picked) }];
+      else {
+        const taken = marks.filter((mark) => mark.type === 'note' && mark.page === question.page && mark.answer !== key);
+        const notes = await answerNotes(read, shown, question, text, taken) ?? [placeNote(shown, taken, text, box, textRightEdge(read, question.page, shown.viewport))];
+        made = notes.map((note) => ({ ...note, color: INKS[colors.note] }));
+      }
+      options.push({ box, page: nameOfPage(read, question.page), picked, replaces: key, marks: made.map((mark) => ({ ...mark, id: newId(), answer: key })) });
+    }
+    const written = (option) => (option.picked ? `Marked choice ${text.toUpperCase()} for ${name} on page ${option.page}.` : `Wrote “${shorten(text)}” for ${name} on page ${option.page}.`);
+    const before = marks;
+    const made = change(apply(marks, options[0]), '', 'the answer');
+    viewer.reveal(options[0].box);
+    if (options.length > 1) choice = { options, index: 0, before, made, word: 'Answered' };
+    return { done: true, message: `${written(options[0])}${options.length > 1 ? ` There are ${options.length} questions with that number.` : ''}` };
+  },
+
+  async task(task) {
+    if (task.incomplete) return { message: 'Tell me what the homework is.' };
+    const message = await (await taskList).add(task, [(await classes).nameOf(current.classId), current.name].filter(Boolean).join(', '));
+    return { done: true, message };
+  },
+
+  async note({ anchor, text, incomplete, said, before, symbol }) {
+    if (said) text = before;
+    if (incomplete || !text) return { message: said ? "I didn't catch what to write." : 'Tell me what the note should say.' };
+    const { read } = current;
+    let box = null;
+    if (anchor) {
+      const place = await anchorPlace(read, anchor);
+      if (!place) return { message: `I couldn't find “${shorten(anchor)}” to put the note beside.` };
+      [box] = boxesFor(read, place);
+      if (symbol) return { done: true, message: `Put ${text} on page ${await noteByWord(place, text, text)}.` };
+    }
+    return { done: true, message: `Note added on page ${nameOfPage(read, addNote(text[0].toUpperCase() + text.slice(1), box))}.` };
+  },
+
+  async page({ page, step: by }) {
+    const [number] = by ? [viewer.pageInView() + by] : pagesNamed(current.read, page);
+    if (!viewer.pages[number - 1]) return { message: by ? 'There are no more pages that way.' : `I couldn't find page ${page}.` };
+    viewer.goTo(number);
+    return { done: true, message: `Went to page ${nameOfPage(current.read, number)}.` };
+  },
+
+  async lookup({ topic, incomplete }) {
+    if (incomplete) return { message: 'Tell me what to look up.' };
+    return lookUp(topic);
+  },
+
+  async undo({ times = 1, all }) {
+    // "Undo" while the app is asking "Delete ...?" means no.
+    if (asks.length) { answerAsk(false); return { done: true, message: 'Nothing was deleted.' }; }
+    const undone = [];
+    while (undone.length < (all ? Infinity : times) && (!all || history.next?.pdf === current?.id)) {
+      const one = history.undo();
+      if (!one) break;
+      undone.push(one);
+    }
+    if (!undone.length) return { message: 'There is nothing to undo.' };
+    return { done: true, message: undone.length === 1 ? `Undid ${undone[0].what}.` : `Undid the last ${undone.length} changes.` };
+  },
+  async redo() { const redone = redo(); return redone ? { done: true, message: `Did ${redone.what} again.` } : { message: 'There is nothing to redo.' }; },
+};
+
+/** Puts a note in the margin, beside a box if there is one. @returns the page number */
+function addNote(text, box) {
+  const page = box?.page ?? viewer.pageInView();
+  const shown = viewer.pages[page - 1];
+  const note = { id: newId(), color: INKS[colors.note], ...placeNote(shown, marks, text, box, textRightEdge(current.read, page, shown.viewport)) };
+  change([...marks, note], '', 'the note');
+  box ? viewer.reveal(box) : viewer.goTo(page);
+  return page;
+}
+
+/** Writes a few words just above a word, or in the margin when there is no room. @returns the page's name */
+async function noteByWord(place, short, long) {
+  const { read } = current;
+  const [box] = boxesFor(read, place);
+  const shown = viewer.pages[box.page - 1];
+  const inkAt = await drawn(shown);
+  const above = placeAbove(shown, (x, y) => inkAt(x * FINE, y * FINE), box, short, marks.filter((mark) => mark.type === 'note' && mark.page === box.page));
+  if (above) {
+    change([...marks, { ...above, id: newId(), color: INKS[colors.note] }], '', 'the meaning');
+    viewer.reveal(box);
+  } else addNote(long, box);
+  return nameOfPage(read, box.page);
+}
+
+/** Where a note goes: by some words, "paragraph two", "that". */
+async function anchorPlace(read, anchor) {
+  const [{ place }] = parseInstruction(`highlight ${anchor}`).commands;
+  const located = place ? await locatePlace(read, place) : locateWords(read, { readings: [{ target: anchor }] });
+  return located.places ? nearest(read, located.places) : null;
+}
+
+/** Points something out for a few seconds. */
+let pointing;
+function pointAt(boxes) {
+  found = { places: boxes, boxes, index: 0 };
+  refresh();
+  clearTimeout(pointing);
+  const mine = found;
+  pointing = setTimeout(() => { if (found === mine) { found = null; refresh(); } }, 4000);
+}
+
+const GENERAL = new Set(['the', 'your', 'our', 'pdf', 'book', 'worksheet', 'sheet', 'page', 'file', 'please', 'about', 'and', 'of', 'on', 'to', 'for', 'now', 'a']);
+const keyOf = (name) => (name.toLowerCase().replace(/\.pdf$/, '').match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => !GENERAL.has(word)).map((word) => word.replace(/s$/, ''));
+
+/** The stretch of text that "in the second paragraph" means. Without one, the page being looked at. */
+function scopeRange(read, { kind, index, next, page }) {
+  const [number] = page ? pagesNamed(read, page) : [viewer.pageInView()];
+  if (!number) return null;
+  const whole = read.pages[number - 1];
+  if (!kind) return whole;
+  const units = unitsOf(read.text, whole, kind);
+  if (index !== undefined) return units.at(index) ?? null;
+  const last = rangeOf(lastMarked());
+  if (last && pageOf(read, last) === number) return neighbour(read, last, next ? 1 : 0, kind);
+  return units[0] ?? null;
+}
+
+async function locatePlace(read, place) {
+  const [page] = place.page ? pagesNamed(read, place.page) : [viewer.pageInView()];
+  if (!page) return { message: `I couldn't find page ${place.page}.` };
+  const range = read.pages[page - 1];
+  const at = (found, message) => (found ? { places: [{ start: found.start, end: found.end }], options: place, sure: true } : { message });
+  if (place.question) {
+    const near = findQuestion(read, place.question).sort((a, b) => Math.abs(a.page - page) - Math.abs(b.page - page))[0];
+    return at(near && { start: near.start, end: near.start + read.text.slice(near.start, near.stop).split(/\n\n\n/)[0].trimEnd().length }, `I couldn't find question ${place.question.number}.`);
+  }
+  if (place.from) {
+    const start = locateWords(read, { readings: [{ target: place.from }] });
+    if (!start.places) return { message: `I couldn't find “${shorten(place.from)}”.` };
+    const from = nearest(read, start.places);
+    const end = place.to ? findText(read.normalized, place.to, (hit) => hit.start >= from.start && hit.start < from.start + 4000)?.ranges[0] : neighbour(read, from, 0, place.unit);
+    return at(end && { start: from.start, end: end.end }, `I couldn't find “${shorten(place.to ?? place.unit)}” after “${shorten(place.from)}”.`);
+  }
+  if (place.count || place.paragraph === 'here') {
+    const part = place.paragraph === null ? range : place.paragraph === 'here' ? scopeRange(read, { kind: 'paragraph' }) : unitsOf(read.text, range, 'paragraph').at(place.paragraph);
+    const units = part && unitsOf(read.text, part, place.kind);
+    const first = units?.at(place.index), last = units?.at(place.count ? (place.index < 0 ? -1 : place.index + place.count - 1) : place.index);
+    return at(first && last && { start: first.start, end: last.end }, `I couldn't find that ${place.kind}.`);
+  }
+  if (place.gist) {
+    const part = place.paragraph !== null ? unitsOf(read.text, range, 'paragraph').at(place.paragraph) : scopeRange(read, { ...place, kind: 'paragraph' });
+    return at(part && await meanings.gist(read.text, part), "I couldn't find that paragraph.");
+  }
+  if (place.kind === 'title') return at(titleOf(read.text, range), "I couldn't find a title on this page.");
+  if (place.relative !== undefined) {
+    const last = rangeOf(lastMarked());
+    if (!last) return { message: 'Mark something first, so I know where to go from.' };
+    return at(place.kind ? neighbour(read, last, place.relative, place.kind) : last, 'There is nothing there.');
+  }
+  return at(findPlace(read.text, range, place), `I couldn't find that ${place.kind} on page ${nameOfPage(read, page)}.`);
+}
+
+/** Finds the words that were said, or if they aren't there, the sentences that mean the same. */
+async function locate(read, command) {
+  const { about } = command;
+  const words = locateWords(read, command);
+  if (words.sure && (!about?.named || words.exact)) return words;
+  if (!about || command.unsure || (command.loose && !about.named)) return words;
+  let found;
+  try { found = await meanings.find(read, about.topic, { kind: about.kind, from: viewer.pageInView(), ...(about.page && { pages: pagesNamed(read, about.page).map((page) => read.pages[page - 1]) }) }); } catch (error) {
+    console.error(error);
+    return words;
+  }
+  const places = found.places.filter(({ score }) => about.named || score >= 0.45).map(({ start, end, score }) => ({ start, end, score }));
+  if (words.places && !about.named) places.unshift(...words.places.filter((place) => !places.some((p) => p.start < place.end && place.start < p.end)).slice(0, 2));
+  if (places.length) return { places, options: { color: about.color, all: about.all }, sure: false };
+  const partly = found.unread ? ` I only had time to check the ${plural(read.pages.length - found.unread, 'nearest page')}. Try again, or say which page.` : '';
+  return { message: about.named ? `I couldn't find anything about “${shorten(about.topic)}”${about.page ? ` on page ${about.page}` : ' in this PDF'}.${partly}` : words.message ?? notFound(read, command.readings) };
+}
+
+function locateWords(read, { readings, unsure }) {
+  const rangesOfPage = (number) => pagesNamed(read, number).map((page) => read.pages[page - 1]);
+  const found = findBestReading(read.normalized, readings, rangesOfPage);
+  if (!found || (unsure && (found.letters < 12 || found.mistakes > found.letters * 0.15))) return { message: notFound(read, readings) };
+  const { reading, mistakes, letters } = found;
+  const grow = reading.wholeSentence ? wholeSentence : mistakes || reading.skipped ? mostOfSentence : withPunctuation;
+  return {
+    places: found.ranges.map((range) => grow(read.text, range)), options: reading, closest: mistakes > 0,
+    exact: !mistakes && !reading.partial && !reading.skipped, sure: mistakes <= letters * (unsure ? 0.1 : 0.12) && (!unsure || letters >= 20) || unsure,
+  };
+}
+
+/** True when one box lies within another. */
+function covers(outer, inner) {
+  if (outer.page !== inner.page) return false;
+  const edges = ({ corners }) => { const xs = corners.map(([x]) => x), ys = corners.map(([, y]) => y); return [Math.min(...xs), Math.min(...ys), -Math.max(...xs), -Math.max(...ys)]; };
+  const [a, b] = [edges(outer), edges(inner)];
+  return a.every((edge, i) => edge <= b[i] + 1.5);
+}
+
+function notFound(read, readings) {
+  const whole = readings.filter((reading) => !reading.partial);
+  const { target, page } = whole.at(-1) ?? readings[0];
+  if (page && !pagesNamed(read, page).length) return `I couldn't find page ${page}. This PDF has ${plural(read.pages.length, 'page')}.`;
+  return `I couldn't find “${shorten(target)}”${page ? ` on page ${page}` : ' in this PDF'}.`;
+}
+
+const pageOf = (read, { start }) => read.pages.findIndex((page) => start < page.end) + 1;
+
+function nearest(read, places) {
+  const here = viewer.pageInView();
+  const distance = (place) => Math.abs(pageOf(read, place) - here);
+  return places.reduce((best, place) => (distance(place) < distance(best) ? place : best));
+}
+
+const YES = /^(?:(?:yes|yeah|yep|yup|sure|okay|ok)[\s,.!]*(?:please|do\s+it|go\s+ahead)?|do\s+it|go\s+ahead|confirm)[\s.!]*$/i;
+const YES_DELETE = /^(?:(?:yes|yeah|yep|okay|ok|sure)[\s,.!]*)?(?:please\s+)?(?:yes[\s,]+)?delete(?:\s+(?:it|them|that|those))?[\s.!]*$/i;
+const NO = /^(?:no|nope|cancel|never\s?mind)[\s,.!]*(?:thanks|thank\s+you)?[\s.!]*$/i;
+const KEEP = /^(?:no[\s,.!]+)?(?:keep|leave|don['’]?t\s+delete)(?:\s+(?:it|them|that|those))?[\s.!]*$/i;
+
+/** Carries out every instruction in some words. @returns {{done: number, messages: string[], heard: number}} */
+async function carryOut(input, options) {
+  const doc = current;
+  if (asks.length) {
+    // A spoken "yes" soon after the question is the answer to it; later it is probably for a student.
+    const reply = input.trim(), soon = !options?.spoken || Date.now() - asks[0].time < 12000;
+    const yes = YES_DELETE.test(reply) || (soon && YES.test(reply)), no = KEEP.test(reply) || (soon && NO.test(reply));
+    if (yes || no) { answerAsk(yes); return { done: 1, heard: 1, messages: [$('message').textContent] }; }
+  }
+  const { commands, message } = parseInstruction(input, options);
+  if (!commands.length) return { done: 0, heard: 0, messages: message ? [message] : [] };
+  if (commands.some(({ action }) => action !== 'another')) choice = null;
+  if (commands.some(({ action }) => action !== 'task' && action !== 'lookup' && action !== 'define')) {
+    try { await doc.reading; } catch { return { done: 0, heard: commands.length, messages: ["I couldn't read the text in this PDF."] }; }
+    for (const until = Date.now() + 25000; doc.unread.has(viewer.pageInView()) && Date.now() < until && doc === current;) await sleep(150);
+  }
+  if (doc !== current) return { done: 0, heard: 0, messages: [] };
+  const results = [];
+  for (const command of commands) {
+    const result = await actions[command.action]({ ...command, spoken: options?.spoken, before: options?.before });
+    if (!result.ignore) results.push(result);
+  }
+  return { done: results.filter((r) => r.done).length, heard: results.length, messages: results.map((r) => r.message).filter(Boolean) };
+}
+
+function show({ done, messages }) {
+  const picking = choice;
+  done ? say(messages.join(' ')) : warn(messages.join(' '));
+  if (picking && messages.length === 1) { choice = picking; $('next').hidden = $('class-another').hidden = false; $('all').hidden = !picking.all; }
+}
+
+/** The marks once an option is carried out. An answer takes the place of an earlier one. */
+const apply = (before, { marks: added, replaces }) => [...before.filter((mark) => !replaces || mark.answer !== replaces), ...added];
+
+function useNext() {
+  const { options, before, word } = choice;
+  choice.index = (choice.index + 1) % options.length;
+  const option = options[choice.index];
+  marks = choice.made.after = apply(before, option);
+  refresh();
+  store();
+  viewer.reveal(option.box);
+  $('message').textContent = $('class-message').textContent = `${word} number ${choice.index + 1} of ${options.length}, on page ${option.page}.`;
+}
+
+function useAll() {
+  const { options, before, made, word } = choice;
+  marks = made.after = options.reduce(apply, before);
+  refresh();
+  store();
+  choice = null;
+  say(`${word} all ${options.length} places.`);
+}
+
+// ---------- Asking before deleting ----------
+
+function showAsk() {
+  $('ask').hidden = !asks.length;
+  if (asks.length) $('ask-text').textContent = asks[0].question;
+}
+function answerAsk(yes) {
+  const { marks: going, what } = asks.shift();
+  yes ? change(marks.filter((mark) => !going.includes(mark)), `Deleted ${what}. You can undo this.`, `deleting ${what}`) : (refresh(), say('Kept.'));
+  showAsk();
+}
+$('yes').onclick = () => answerAsk(true);
+$('no').onclick = () => answerAsk(false);
+
+// ---------- Meanings and synonyms ----------
+
+/** A noun's nearest words are only what kind of thing it is, so they are left out. */
+const synonymsOf = ({ part, same, near }) => [...new Set([...same, ...(part === 'adjective' ? near : [])])];
+
+let vocabulary = []; // the lists found in opened PDFs: [{id, name, classId, words}]
+desktop.vocabulary.read().then((saved) => { vocabulary = saved; });
+
+function keepVocabulary(doc) {
+  const words = readVocabulary(doc.read.text);
+  if (!words.length) return;
+  vocabulary = [...vocabulary.filter((list) => list.id !== doc.id), { id: doc.id, name: doc.name, classId: doc.classId, words }];
+  desktop.vocabulary.write(vocabulary);
+}
+
+/** What the class's own vocabulary lists say about a word. */
+async function listedMeaning(word) {
+  const forms = wordForms(await grammar(), word);
+  const lists = [...vocabulary].sort((a, b) => (b.classId === current?.classId) - (a.classId === current?.classId));
+  for (const list of lists) {
+    const entry = list.words.find((item) => forms.includes(item.word.toLowerCase()));
+    if (entry) return { ...entry, list: list.name };
+  }
+  return null;
+}
+
+async function showWord(word, wantsOpposite) {
+  let place = null;
+  if (current?.read) { const { places, sure } = locateWords(current.read, { readings: [{ target: word }] }); if (places && sure) place = nearest(current.read, places); }
+  const sentence = place && neighbour(current.read, place, 0, 'sentence');
+  const senses = await define(word, sentence ? current.read.text.slice(sentence.start, sentence.end).replace(/\s+/g, ' ') : '', meanings);
+  const listed = await listedMeaning(word);
+  if (!senses.length && !listed) return lookUp(word);
+  $('panel').hidden = $('word').hidden = false;
+  viewer.fit();
+  $('word-title').textContent = word;
+  const write = (sign, text) => async () => {
+    if (!place) return warn(`“${word}” isn't in this PDF.`);
+    say(`Wrote “${sign} ${text}” on page ${await noteByWord(place, `${sign} ${text}`, `${word} ${sign} ${text}`)}.`);
+  };
+  $('word-senses').replaceChildren(...senses.slice(0, 4).map(({ part, meaning, same, near, opposite }) => {
+    const block = document.createElement('div');
+    const text = document.createElement('p');
+    text.append(Object.assign(document.createElement('span'), { className: 'part', textContent: `${part} ` }), meaning);
+    const chips = document.createElement('div');
+    chips.className = 'chips';
+    const chip = (sign, other) => { const button = document.createElement('button'); button.textContent = `${sign} ${other}`; button.title = place ? 'Write this by the word' : ''; button.onclick = write(sign, other); return button; };
+    chips.append(...synonymsOf({ part, same, near }).slice(0, 6).map((other) => chip('=', other)), ...opposite.slice(0, 2).map((other) => chip('≠', other)));
+    block.append(text, chips);
+    return block;
+  }));
+  const against = senses.flatMap((sense) => sense.opposite)[0];
+  if (wantsOpposite) return { done: true, message: against ? `The opposite of ${word} is ${against}.` : `I don't know an opposite of ${word}.` };
+  if (listed) {
+    const block = document.createElement('div');
+    const text = document.createElement('p');
+    text.append(Object.assign(document.createElement('span'), { className: 'part', textContent: `${listed.list} ` }), listed.english);
+    const chips = document.createElement('div');
+    chips.className = 'chips';
+    const button = document.createElement('button');
+    button.textContent = `= ${listed.korean}`;
+    button.onclick = write('=', listed.korean);
+    chips.append(button);
+    block.append(text, chips);
+    $('word-senses').prepend(block);
+    return { done: true, message: `${word}: ${listed.english || listed.korean}` };
+  }
+  const [best] = senses;
+  const others = synonymsOf(best).slice(0, 3);
+  return { done: true, message: others.length ? `${word}: ${others.join(', ')}.` : `${word}: ${best.meaning}.` };
+}
+
+// ---------- The list of marks ----------
+
+function listMarks() {
+  const names = { highlight: 'Highlight', underline: 'Underline', note: 'Note', pen: 'Drawing' };
+  const sorted = [...marks].sort((a, b) => pagesOf(a)[0] - pagesOf(b)[0] || (a.start ?? 1e12) - (b.start ?? 1e12));
+  $('marks-list').replaceChildren(...sorted.map((mark) => {
+    const button = document.createElement('button');
+    button.style.setProperty('--mark', mark.color);
+    button.append(mark.text ? shorten(mark.text) : names[mark.type], Object.assign(document.createElement('span'), { className: 'detail', textContent: `${mark.shape === 'circle' ? 'Circle' : names[mark.type]}, page ${current.read ? nameOfPage(current.read, pagesOf(mark)[0]) : pagesOf(mark)[0]}` }));
+    button.onclick = () => viewer.goToMark(mark);
+    const item = document.createElement('li');
+    item.append(button);
+    return item;
+  }));
+  if (!sorted.length) $('marks-list').textContent = 'No marks yet.';
+  $('marks-copy').disabled = !sorted.length;
+}
+$('show-marks').onclick = () => {
+  if (!$('marks').hidden) return closePanel('marks')();
+  $('panel').hidden = $('marks').hidden = false;
+  viewer.fit();
+  listMarks();
+};
+$('marks-copy').onclick = async () => {
+  const lines = [...marks].filter((mark) => mark.text).sort((a, b) => pagesOf(a)[0] - pagesOf(b)[0]).map((mark) => `Page ${nameOfPage(current.read, pagesOf(mark)[0])}: ${mark.text.replace(/\s+/g, ' ')}`);
+  await desktop.copy(lines.join('\n'));
+  say(`Copied ${plural(lines.length, 'mark')}.`);
+};
+
+// ---------- Find ----------
+
+function closeFind() {
+  if ($('find').hidden) return;
+  $('find').hidden = true;
+  found = null;
+  refresh();
+}
+function openFind() { if (current) { $('find').hidden = false; $('find-text').select(); search(); } }
+function search() {
+  const text = $('find-text').value.trim();
+  const words = text.split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
+  const places = text && current.read ? [...current.read.text.matchAll(new RegExp(words, 'giu'))].slice(0, 500).map((match) => ({ start: match.index, end: match.index + match[0].length })) : [];
+  const here = viewer.pageInView();
+  found = places.length ? { text, places, boxes: places.map((place) => boxesFor(current.read, place)), index: Math.max(0, places.findIndex((place) => pageOf(current.read, place) >= here)) } : null;
+  $('find-count').textContent = !text ? '' : places.length ? `${found.index + 1} of ${places.length}` : 'Not found';
+  refresh();
+  if (found) viewer.reveal(found.boxes[found.index][0]);
+}
+function findStep(by) {
+  if (!found || found.text !== $('find-text').value.trim()) return search();
+  found.index = (found.index + by + found.places.length) % found.places.length;
+  $('find-count').textContent = `${found.index + 1} of ${found.places.length}`;
+  refresh();
+  viewer.reveal(found.boxes[found.index][0]);
+}
+$('find-text').oninput = search;
+$('find').onsubmit = (event) => { event.preventDefault(); findStep(1); };
+$('find-back').onclick = () => findStep(-1);
+$('find-close').onclick = closeFind;
+$('show-find').onclick = openFind;
+
+// ---------- Class view: only the page, for the class to see ----------
+
+async function enterClassView() {
+  if (!current || document.body.classList.contains('class-view')) return;
+  document.body.classList.add('class-view');
+  $('class-bar').hidden = false;
+  await desktop.fullScreen(true);
+  await sleep(300);
+  viewer.fillWidth();
+  $('class-leave').focus({ preventScroll: true });
+}
+function leaveClassView() {
+  if (!document.body.classList.contains('class-view')) return;
+  document.body.classList.remove('class-view');
+  $('class-bar').hidden = true;
+  desktop.fullScreen(false);
+  setTimeout(() => current && viewer.fit(), 300);
+}
+$('class-view').onclick = enterClassView;
+$('class-leave').onclick = leaveClassView;
+$('class-undo').onclick = () => undo();
+$('class-another').onclick = () => useNext();
+desktop.onLeftFullScreen(leaveClassView);
+
+// ---------- Homework and tasks ----------
+
+const taskList = createTaskList({
+  remember: (added) => history.add(added),
+  show() {
+    if (!$('tasks').hidden) return closePanel('tasks')();
+    $('panel').hidden = $('tasks').hidden = false;
+    if (current) viewer.fit();
+  },
+});
+
+// ---------- Looking things up ----------
+
+async function lookUp(topic) {
+  $('panel').hidden = $('lookup').hidden = false;
+  viewer.fit();
+  $('lookup-title').textContent = topic[0].toUpperCase() + topic.slice(1);
+  $('lookup-results').textContent = 'Looking…';
+  const link = (text, url) => {
+    const button = document.createElement('button');
+    button.className = 'link';
+    button.textContent = text;
+    button.onclick = () => desktop.openLink(url);
+    return button;
+  };
+  const search = link('Search the web in my browser', `https://www.google.com/search?q=${encodeURIComponent(topic)}`);
+  let results;
+  try { results = await desktop.lookup(topic); } catch {
+    $('lookup-results').replaceChildren("I couldn't reach Wikipedia. Check the internet connection. ", search);
+    return { message: `I couldn't look up “${shorten(topic)}”.` };
+  }
+  $('lookup-results').replaceChildren(...results.slice(0, 3).map(({ title, text, url, picture }) => {
+    const article = document.createElement('article');
+    if (picture) { const image = document.createElement('img'); image.src = picture; image.alt = title; article.append(image); }
+    const heading = document.createElement('h3');
+    heading.textContent = title;
+    const body = document.createElement('p');
+    body.textContent = text;
+    article.append(heading, body, link('Read on Wikipedia', url));
+    return article;
+  }), Object.assign(document.createElement('p'), { textContent: results.length ? '' : 'Wikipedia has nothing on that. ' }), search);
+  return results.length ? { done: true, message: `Looked up “${shorten(topic)}”.` } : { message: `I found nothing on “${shorten(topic)}”.` };
+}
+
+// ---------- Listening ----------
+
+let unfinished = null; // an instruction that may carry on after a pause: {text, time, item}
+let turn = Promise.resolve();
+
+const listener = new Listener({
+  onState(state) {
+    $('listen').setAttribute('aria-pressed', state === 'on');
+    $('listen').disabled = state === 'starting';
+    $('class-dot').classList.toggle('on', state === 'on');
+    $('listen-label').textContent = { off: 'Listen', starting: 'Starting…', on: 'Listening' }[state];
+    if (state === 'starting') desktop.speech.teacher(chosenTeacher()?.voice ?? null); // before any sound arrives
+    if (state === 'on') { unfinished = null; showMicrophones(); say('Listening. I act when I hear an instruction.'); }
+  },
+  onLevel(level) { $('level').style.setProperty('--loud', level.toFixed(2)); },
+  onSpeaking() {},
+  onHeard(heard) { turn = turn.then(() => respond(heard)).catch((error) => console.error(error)); },
+  onProgress({ step: stage, part }) {
+    $('speech-progress').value = stage === 'download' ? part * 0.8 : 0.8 + part * 0.2;
+    $('speech-setup-text').textContent = stage === 'download' ? `Downloading… ${Math.round(part * 100)}%` : 'Unpacking. This takes a minute or two.';
+  },
+  onFetched() { $('speech-setup').close(); listener.start($('microphone').value); },
+  onFetchFailed(message) {
+    $('speech-setup-text').textContent = `That didn't work. ${message}`;
+    $('speech-progress').hidden = true;
+    $('speech-download').disabled = false;
+  },
+  onLearning(part) { $('learn-progress').value = part; },
+  onLearned(voice) {
+    const added = { id: newId(), name: $('learn-name').value.trim(), voice };
+    learning = false;
+    teachers = { chosen: added.id, list: [...teachers.list, added] };
+    keepTeachers();
+    $('learn-voice').close();
+    say(`I know your voice now, ${added.name}, and will only act on it.`);
+  },
+  onCorrected(voice) {
+    teachers.list = teachers.list.map((t) => (t.id === teachers.chosen ? { ...t, voice } : t));
+    desktop.teachers.write(teachers);
+  },
+  onProblem(text) {
+    if ($('learn-voice').open) $('learn-voice').close();
+    warn(text);
+  },
+});
+
+// ---------- Whose voice to act on ----------
+
+let teachers = { chosen: null, list: [] };
+let learning = false;
+const chosenTeacher = () => teachers.list.find((t) => t.id === teachers.chosen);
+
+function keepTeachers() {
+  desktop.teachers.write(teachers);
+  showTeachers();
+}
+
+function showTeachers() {
+  desktop.speech.teacher(chosenTeacher()?.voice ?? null);
+  $('teacher').replaceChildren(
+    new Option("Anyone's voice", ''), ...teachers.list.map(({ id, name }) => new Option(`Only ${name}`, id)), new Option('Learn my voice…', 'learn'));
+  $('teacher').value = teachers.chosen ?? '';
+  $('forget-teacher').hidden = !chosenTeacher();
+}
+
+$('teacher').onchange = () => {
+  if ($('teacher').value !== 'learn') { teachers.chosen = $('teacher').value || null; return keepTeachers(); }
+  showTeachers();
+  $('learn-text').textContent = 'Press Start, then talk as you do in class, with other people as quiet as possible. It takes about 20 seconds of speech. Your voice is kept only on this computer.';
+  $('learn-name').value = '';
+  $('learn-name-row').hidden = $('learn-start').hidden = false;
+  $('learn-progress').hidden = true;
+  $('learn-voice').showModal();
+};
+$('learn-form').onsubmit = (event) => {
+  event.preventDefault();
+  if (!$('learn-name').value.trim()) return;
+  learning = true;
+  $('learn-text').textContent = 'Listening. Keep talking until the bar is full.';
+  $('learn-name-row').hidden = $('learn-start').hidden = true;
+  $('learn-progress').value = 0;
+  $('learn-progress').hidden = false;
+  desktop.speech.learn(true);
+  listener.start($('microphone').value);
+};
+$('learn-cancel').onclick = () => $('learn-voice').close();
+$('learn-voice').onclose = () => { if (learning) { learning = false; desktop.speech.learn(false); } };
+$('forget-teacher').onclick = () => {
+  const { name } = chosenTeacher();
+  teachers = { chosen: null, list: teachers.list.filter((t) => t.id !== teachers.chosen) };
+  keepTeachers();
+  say(`Forgot ${name}'s voice. I act on anyone's voice now.`);
+};
+desktop.teachers.read().then((saved) => { teachers = saved; showTeachers(); });
+
+let lastSaid = null; // {text, time}: what anyone said before this, for "write that down"
+
+async function respond({ id, text, teacher }) {
+  if (!current) return;
+  const before = lastSaid && Date.now() - lastSaid.time < 60000 ? lastSaid.text : null;
+  if (!teacher || text.split(/\s+/).length > 2) lastSaid = { text: tidyAnswer(text), time: Date.now() };
+  const item = document.createElement('li');
+  const outcome = document.createElement('span');
+  outcome.className = 'outcome';
+  item.append(text, outcome);
+  $('heard-list').prepend(item);
+  while ($('heard-list').children.length > 200) $('heard-list').lastChild.remove();
+  if (teacher) return follow(text, item, outcome, before);
+  item.className = 'other';
+  outcome.textContent = 'Someone else. ';
+  const fix = document.createElement('button');
+  fix.className = 'link';
+  fix.textContent = `That was ${chosenTeacher()?.name ?? 'the teacher'}`;
+  fix.onclick = () => {
+    desktop.speech.correct(id);
+    item.className = '';
+    outcome.textContent = '';
+    follow(text, item, outcome, before);
+  };
+  outcome.append(fix);
+}
+
+/** "Um, I think it's the back legs?" is written down as "the back legs". */
+const tidyAnswer = (text) => text.trim().replace(/^(?:(?:um+|uh+|er+|well|so|teacher|maybe|i think|i guess|is it|it['’]?s|it is|because it['’]?s|the answer is)[\s,]+)+/i, '').replace(/[?.!,\s]+$/, '');
+
+async function follow(text, item, outcome, before) {
+  let result = await carryOut(text, { spoken: true, before });
+  // Teachers pause: "Highlight the sentence..." and then the sentence. Try both parts together.
+  if (!result.done && unfinished && Date.now() - unfinished.time < 12000) {
+    const joined = await carryOut(`${unfinished.text.replace(/[.,!?\s]+$/, '')} ${text}`, { spoken: true });
+    if (joined.done) { unfinished.item.classList.add('done'); unfinished.item.lastChild.textContent = 'Continued above'; result = joined; }
+  }
+  unfinished = result.heard && !result.done ? { text, time: Date.now(), item } : null;
+  if (result.done) { item.classList.add('done'); show(result); }
+  outcome.textContent = result.heard || result.done ? result.messages.join(' ') : '';
+}
+
+async function toggleListening() {
+  if (listener.state === 'on') { listener.stop(); say('Stopped listening.'); return; }
+  const { ready, megabytes } = await desktop.speech.status();
+  if (!ready) {
+    $('speech-setup-text').textContent = `Listening needs a free speech recogniser (${megabytes} MB). It downloads once, then works on this computer without the internet. It is Parakeet, made by NVIDIA. What it hears is never recorded or sent anywhere.`;
+    $('speech-progress').hidden = true;
+    $('speech-download').disabled = false;
+    $('speech-setup').showModal();
+    return;
+  }
+  listener.start($('microphone').value);
+}
+
+async function showMicrophones() {
+  $('panel').hidden = $('heard').hidden = false;
+  viewer.fit();
+  const chosen = $('microphone').value;
+  $('microphone').replaceChildren(...(await Listener.microphones()).map(({ deviceId, label }) => new Option(label || 'Microphone', deviceId)));
+  if (chosen) $('microphone').value = chosen;
+}
+
+// ---------- Saving a PDF with the marks in it ----------
+
+async function saveCopy() {
+  if (!current) return;
+  const { pdf, name, id } = current;
+  try {
+    const storage = pdf.annotationStorage;
+    for (const [key] of [...storage]) storage.remove(key);
+    (await exportRecords(marks, viewer.pages)).forEach((record, i) => storage.setValue(`pdfjs_internal_editor_${i}`, record));
+    const bytes = marks.length ? await pdf.saveDocument() : await pdf.getData();
+    const saved = await desktop.exportPdf({ suggestedName: name.replace(/\.pdf$/i, '') + ' (marked).pdf', bytes });
+    if (saved && current?.id === id) say(`Saved as ${saved}.`);
+  } catch (error) {
+    console.error(error);
+    warn("I couldn't save the file. If it is open in another program, close it there and try again.");
+  }
+}
+
+// ---------- Tools, buttons and keys ----------
+
+function chooseTool(name) {
+  tool = name;
+  $('pages').dataset.tool = name;
+  for (const button of $('tools').children) button.setAttribute('aria-checked', button.dataset.tool === name);
+  $('colors').hidden = !(name in colors);
+  $('colors').replaceChildren(...(name in colors ? Object.entries(palette()) : []).map(([color, value]) => {
+    const button = document.createElement('button');
+    button.style.background = value;
+    button.title = color[0].toUpperCase() + color.slice(1);
+    button.setAttribute('role', 'radio');
+    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-checked', colors[name] === color);
+    button.onclick = () => { colors[name] = color; chooseTool(name); };
+    return button;
+  }));
+}
+
+addTools({
+  viewer, change, newId, preview: refresh, tool: () => tool, color: () => palette()[colors[tool]],
+  marks: () => marks, read: () => current?.read,
+});
+
+async function chooseFile() {
+  addPdfs((await desktop.choosePdf()).map(({ name, path }) => ({ name, read: () => desktop.readPdf(path) })));
+}
+
+$('home').onclick = showHome;
+$('open').onclick = $('welcome-open').onclick = chooseFile;
+$('sample').onclick = async () => addPdf({ name: 'Sample worksheet.pdf', bytes: new Uint8Array(await (await fetch('/sample/Sample worksheet.pdf')).arrayBuffer()) });
+$('zoom-in').onclick = () => viewer.zoom(1.2);
+$('zoom-out').onclick = () => viewer.zoom(1 / 1.2);
+$('undo').onclick = () => undo();
+$('redo').onclick = () => redo();
+$('save').onclick = saveCopy;
+$('next').onclick = useNext;
+$('all').onclick = useAll;
+$('listen').onclick = toggleListening;
+$('microphone').onchange = () => { listener.stop(); listener.start($('microphone').value); };
+for (const button of $('tools').children) button.onclick = () => chooseTool(button.dataset.tool);
+const closePanel = (section) => () => { $(section).hidden = true; $('panel').hidden = $('heard').hidden && $('lookup').hidden && $('tasks').hidden && $('word').hidden && $('marks').hidden; };
+$('lookup-close').onclick = closePanel('lookup');
+$('heard-close').onclick = closePanel('heard');
+$('tasks-close').onclick = closePanel('tasks');
+$('word-close').onclick = closePanel('word');
+$('marks-close').onclick = closePanel('marks');
+$('heard-copy').onclick = async () => {
+  await desktop.copy([...$('heard-list').children].reverse().map((item) => item.firstChild.textContent).join('\n'));
+  say('Copied what I heard.');
+};
+$('speech-later').onclick = () => $('speech-setup').close();
+$('speech-download').onclick = () => {
+  $('speech-download').disabled = true;
+  $('speech-progress').hidden = false;
+  $('speech-setup-text').textContent = 'Starting the download…';
+  desktop.speech.fetch();
+};
+$('command-form').onsubmit = async (event) => {
+  event.preventDefault();
+  const text = $('command').value.trim();
+  if (!text || !current) return;
+  $('command').select();
+  show(await carryOut(text));
+};
+let pageTimer;
+viewer.scroller.onscroll = () => {
+  showPageNumber();
+  clearTimeout(pageTimer);
+  pageTimer = setTimeout(() => current && store(), 800); // so that the PDF opens at the same page next time
+};
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'F11') { event.preventDefault(); return document.body.classList.contains('class-view') ? leaveClassView() : enterClassView(); }
+  if (event.key === 'Escape') { closeFind(); return leaveClassView(); }
+  if (!event.ctrlKey && !event.metaKey) return;
+  const key = event.key.toLowerCase();
+  const typing = event.target.matches('textarea') || (event.target === $('command') && $('command').value);
+  if (typing && (key === 'z' || key === 'y')) return;
+  const action = {
+    o: chooseFile, s: saveCopy, f: openFind, z: event.shiftKey ? redo : undo, y: redo,
+    '=': () => viewer.zoom(1.2), '+': () => viewer.zoom(1.2), '-': () => viewer.zoom(1 / 1.2),
+  }[key];
+  if (action) { event.preventDefault(); if (current || 'ozy'.includes(key)) action(); }
+});
+
+document.addEventListener('dragover', (event) => { event.preventDefault(); $('viewer').classList.add('dropping'); });
+document.addEventListener('dragleave', (event) => { if (!event.relatedTarget) $('viewer').classList.remove('dropping'); });
+document.addEventListener('drop', async (event) => {
+  event.preventDefault();
+  $('viewer').classList.remove('dropping');
+  addPdfs([...event.dataTransfer.files].map((file) => ({ name: file.name, read: async () => new Uint8Array(await file.arrayBuffer()) })));
+});
+
+// ---------- Updates ----------
+
+/** Looks for a newer version. Quiet unless there is one, or the user asked. */
+async function checkUpdates(asked) {
+  const { current: version, found: update, problem } = await desktop.updates.check();
+  $('version-text').textContent = `Version ${version}.${asked && !update ? (problem ? " I couldn't reach the updates page. Check the internet and try again." : ' This is the newest version.') : ''}`;
+  $('update').hidden = !update;
+  if (!update) return;
+  $('update-text').textContent = `Version ${update.version} is ${update.big ? 'out. It needs the full download this time.' : `ready.${update.notes ? ` ${update.notes}` : ''}`}`;
+  $('update-now').hidden = Boolean(update.big);
+}
+$('update-check').onclick = () => checkUpdates(true);
+$('update-now').onclick = async () => {
+  $('update-now').disabled = true;
+  $('update-text').textContent = 'Updating. Class Assistant will close and open again.';
+  const { problem } = await desktop.updates.install();
+  if (problem) { $('update-text').textContent = `That didn't work. ${problem}`; $('update-now').disabled = false; }
+};
+checkUpdates();
+desktop.ready();

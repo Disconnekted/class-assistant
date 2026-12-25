@@ -1,0 +1,172 @@
+// Shows the pages of a PDF, drawing only the ones near the part being looked at.
+
+import * as pdfjs from '/node_modules/pdfjs-dist/build/pdf.min.mjs';
+import { drawMarks } from './marks.mjs';
+
+const PDFJS = '/node_modules/pdfjs-dist';
+pdfjs.GlobalWorkerOptions.workerSrc = `${PDFJS}/build/pdf.worker.min.mjs`;
+
+export const loadPdf = (bytes) => pdfjs.getDocument({
+  data: bytes, // a Uint8Array, which can't be used again afterwards
+  cMapUrl: `${PDFJS}/cmaps/`, standardFontDataUrl: `${PDFJS}/standard_fonts/`, wasmUrl: `${PDFJS}/wasm/`, iccUrl: `${PDFJS}/iccs/`,
+}).promise;
+
+export class Viewer {
+  constructor(scroller, holder) {
+    this.scroller = scroller;
+    this.holder = holder;
+    this.pages = [];
+    this.scale = 1;
+  }
+
+  async show(pdf) {
+    this.close();
+    this.pdf = pdf;
+    this.observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const page = this.pages[entry.target.dataset.number - 1];
+        if (!page) continue;
+        page.near = entry.isIntersecting;
+        page.near ? this.#draw(page) : this.#clear(page);
+      }
+    }, { root: this.scroller, rootMargin: '800px 0px' });
+    const pages = [];
+    for (let number = 1; number <= pdf.numPages; number++) {
+      const proxy = await pdf.getPage(number);
+      if (this.pdf !== pdf) return false;
+      const viewport = proxy.getViewport({ scale: 1 });
+      const element = document.createElement('div');
+      element.className = 'page';
+      element.dataset.number = number;
+      const layers = ['under', 'over'].map((name) => {
+        const layer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        layer.setAttribute('viewBox', `0 0 ${viewport.width} ${viewport.height}`);
+        layer.classList.add(name);
+        return layer;
+      });
+      element.append(...layers);
+      pages.push({ number, proxy, viewport, element, under: layers[0], over: layers[1] });
+    }
+    this.pages = pages;
+    const widest = Math.max(...pages.map((page) => page.viewport.width));
+    this.scale = Math.min(1.6, Math.max(0.5, (this.scroller.clientWidth - 50) / widest));
+    this.#layOut();
+    this.holder.replaceChildren(...pages.map((page) => page.element));
+    for (const page of pages) this.observer.observe(page.element);
+    this.scroller.scrollTo(0, 0);
+    return true;
+  }
+
+  close() {
+    this.observer?.disconnect();
+    this.pdf?.loadingTask.destroy();
+    this.pdf = null;
+    this.pages = [];
+    this.holder.replaceChildren();
+  }
+
+  showMarks(marks) {
+    const used = new Map();
+    for (const mark of marks) for (const number of mark.boxes ? new Set(mark.boxes.map((b) => b.page)) : [mark.page]) {
+      used.has(number) ? used.get(number).push(mark) : used.set(number, [mark]);
+    }
+    for (const page of this.pages) {
+      if (!used.has(page.number) && !page.under.firstChild && !page.over.firstChild) continue;
+      const { under, over } = drawMarks(used.get(page.number) ?? [], page);
+      page.under.replaceChildren(...under);
+      page.over.replaceChildren(...over);
+    }
+  }
+
+  zoom(factor) {
+    const { scroller } = this;
+    const middle = (scroller.scrollTop + scroller.clientHeight / 2) / scroller.scrollHeight;
+    this.scale = Math.min(4, Math.max(0.4, this.scale * factor));
+    this.#layOut();
+    scroller.scrollTop = middle * scroller.scrollHeight - scroller.clientHeight / 2;
+    for (const page of this.pages) if (page.near) this.#draw(page);
+  }
+
+  goToMark(mark) {
+    if (mark.boxes) return this.reveal(mark.boxes[0]);
+    const page = this.pages[mark.page - 1];
+    const corner = mark.points ? mark.points[0] : page.viewport.convertToPdfPoint(mark.x, mark.y);
+    this.reveal({ page: mark.page, corners: [corner] });
+  }
+
+  /** Makes the pages as wide as the screen allows, for reading from the back of a room. */
+  fillWidth() {
+    const widest = Math.max(...this.pages.map((page) => page.viewport.width));
+    this.zoom((this.scroller.clientWidth - 40) / widest / this.scale);
+  }
+
+  /** Makes the pages narrower if they no longer fit beside the panel. */
+  fit() {
+    const widest = Math.max(...this.pages.map((page) => page.viewport.width)) * this.scale;
+    const room = this.scroller.clientWidth - 40;
+    if (widest > room) this.zoom(room / widest);
+  }
+
+  pageInView() {
+    const middle = this.scroller.getBoundingClientRect().top + this.scroller.clientHeight / 2;
+    const page = this.pages.find(({ element }) => element.getBoundingClientRect().bottom >= middle);
+    return page?.number ?? this.pages.length;
+  }
+
+  goTo(number, smooth = true) {
+    const page = this.pages[number - 1];
+    if (page) this.scroller.scrollTo({ top: page.element.offsetTop - 12, behavior: smooth ? 'smooth' : 'instant' });
+  }
+
+  reveal({ page: number, corners }) {
+    const page = this.pages[number - 1];
+    const top = page.element.offsetTop + page.viewport.convertToViewportPoint(...corners[0])[1] * this.scale;
+    const { scroller } = this;
+    const visible = top > scroller.scrollTop + 40 && top < scroller.scrollTop + scroller.clientHeight - 80;
+    if (!visible) scroller.scrollTo({ top: top - scroller.clientHeight / 3, behavior: 'smooth' });
+  }
+
+  /** The page under the pointer, with the point as shown (`shown`) and in PDF units (`point`). */
+  locate(event, page = this.pages[event.target.closest?.('.page')?.dataset.number - 1]) {
+    if (!page) return null;
+    const box = page.element.getBoundingClientRect();
+    const shown = [(event.clientX - box.left) / this.scale, (event.clientY - box.top) / this.scale];
+    return { page, shown, point: page.viewport.convertToPdfPoint(...shown) };
+  }
+
+  #layOut() {
+    for (const { element, viewport } of this.pages) {
+      element.style.width = `${Math.floor(viewport.width * this.scale)}px`;
+      element.style.height = `${Math.floor(viewport.height * this.scale)}px`;
+    }
+  }
+
+  async #draw(page) {
+    // Very large pages are drawn less finely, because a canvas can only be so big.
+    const { width, height } = page.viewport;
+    const pixels = Math.min(this.scale * window.devicePixelRatio, 4, Math.sqrt(3e7 / (width * height)));
+    if (page.drawnAt === pixels) return;
+    page.task?.cancel();
+    page.drawnAt = pixels;
+    const viewport = page.proxy.getViewport({ scale: pixels });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.floor(viewport.width);
+    canvas.height = Math.floor(viewport.height);
+    const task = page.task = page.proxy.render({ canvas, viewport });
+    try {
+      await task.promise;
+      if (page.task !== task) return;
+      page.canvas?.remove();
+      page.canvas = canvas;
+      page.element.prepend(canvas);
+    } catch (error) {
+      if (error?.name !== 'RenderingCancelledException') console.warn(`Page ${page.number} could not be drawn`, error);
+    }
+  }
+
+  #clear(page) {
+    page.task?.cancel();
+    page.canvas?.remove();
+    page.task = page.canvas = page.drawnAt = null;
+  }
+}

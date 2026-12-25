@@ -1,0 +1,276 @@
+// Opens the real app and uses it as a person would. Usage: npm run test:app
+import { _electron } from 'playwright-core';
+import assert from 'node:assert/strict';
+import { mkdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const root = path.join(import.meta.dirname, '..');
+export const out = path.join(tmpdir(), 'class-assistant-check');
+export const errors = [];
+
+export async function launch({ profile, extra = [], executablePath } = {}) {
+  const args = [...(process.platform === 'linux' && process.getuid() === 0 ? ['--no-sandbox', '--disable-gpu'] : []), `--user-data-dir=${profile}`, ...extra];
+  const app = await _electron.launch(executablePath ? { executablePath, args } : { args: [...args, root] });
+  const page = await app.firstWindow();
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.waitForSelector('#welcome');
+  await page.waitForFunction(() => document.querySelector('#classes').children.length);
+  return {
+    app, page,
+    message: () => page.textContent('#message'),
+    shot: (name) => page.screenshot({ path: path.join(out, `${name}.png`) }),
+    count: (selector) => page.locator(selector).count(),
+    async say(text, expected) {
+      await page.evaluate(() => { document.querySelector('#message').textContent = ''; });
+      await page.fill('#command', text);
+      await page.press('#command', 'Enter');
+      await page.waitForFunction(() => document.querySelector('#message').textContent, null, { timeout: 15000 });
+      await page.waitForTimeout(450);
+      const got = await page.textContent('#message');
+      console.log(`> ${text}\n  ${got}`);
+      if (expected) assert.match(got, expected);
+    },
+    async ready() { await page.waitForFunction(() => /^(Ready|This PDF is made)/.test(document.querySelector('#message').textContent), null, { timeout: 30000 }); },
+    async openFile(file) {
+      await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }); }, file);
+      await page.click('#open');
+      await page.waitForFunction((name) => document.querySelector('#file-name').textContent === name, path.basename(file), { timeout: 15000 });
+      await this.ready();
+      await page.waitForTimeout(500);
+    },
+    async saveAs(file) {
+      await app.evaluate(({ dialog }, f) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: f }); }, file);
+      await page.click('#save');
+      await page.waitForFunction(() => document.querySelector('#message').textContent.startsWith('Saved as'), null, { timeout: 15000 });
+    },
+    async drag(from, to, steps = 8) { await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(...to, { steps }); await page.mouse.up(); await page.waitForTimeout(100); },
+  };
+}
+
+const printPage = (app, html, file) => app.evaluate(async ({ BrowserWindow }, [page, to]) => {
+  const hidden = new BrowserWindow({ show: false });
+  await hidden.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(page)}`);
+  process.getBuiltinModule('node:fs').writeFileSync(to, await hidden.webContents.printToPDF({}));
+  hidden.destroy();
+}, [html, file]);
+
+/** Prints the question sheet, and then a PDF that is only a picture of it. */
+async function makeSheets(app, folder) {
+  const files = ['Questions.pdf', 'Scan.pdf'].map((name) => path.join(folder, name));
+  await app.evaluate(async ({ BrowserWindow }, [source, sheet, scan]) => {
+    const fs = process.getBuiltinModule('node:fs');
+    const hidden = new BrowserWindow({ show: false, width: 816, height: 1056, webPreferences: { offscreen: true } });
+    const print = async (file) => fs.writeFileSync(file, await hidden.webContents.printToPDF({ preferCSSPageSize: true }));
+    await hidden.loadFile(source);
+    await print(sheet);
+    await hidden.webContents.insertCSS('body{margin:96px!important}');
+    hidden.webContents.setZoomFactor(1);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const picture = (await hidden.webContents.capturePage()).toDataURL();
+    await hidden.loadURL(`data:text/html,${encodeURIComponent('<style>@page{size:Letter;margin:0}body{margin:0}img{width:8.5in;height:10.9in;display:block}</style><img>')}`);
+    await hidden.webContents.executeJavaScript(`new Promise((done) => { const i = document.querySelector('img'); i.onload = done; i.src = ${JSON.stringify(picture)}; })`);
+    await print(scan);
+    hidden.destroy();
+  }, [path.join(root, 'tools', 'questions.html'), ...files]);
+  return files;
+}
+
+if (process.argv[1] === import.meta.filename) {
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  const profile = path.join(out, 'profile');
+  let t = await launch({ profile });
+  const { page } = t;
+  await t.shot('1-home');
+  await page.click('#sample');
+  await t.ready();
+  await t.say("Everyone highlight the sentence 'The frog leapt above the water'", /Highlighted on page 1\. Those words appear 2 times/);
+  assert.equal(await t.count('polygon'), 1);
+  await page.click('#next');
+  assert.match(await t.message(), /number 2 of 2, on page 2/);
+  await page.click('#undo');
+  assert.equal(await t.count('polygon'), 0);
+  await page.click('#redo');
+  assert.equal(await t.count('polygon'), 1);
+  await t.say('go back to page 1', /Went to page 1/);
+  await t.say('highlight a dragonfly turned away just in thyme in blue', /closest match/);
+  await t.say('underline the first sentence of the third paragraph', /Underlined on page 1/);
+  assert.ok(await t.count('line') >= 1);
+  await t.say('Write a note next to amphibians that says, lives on land and in water', /Note added on page 1/);
+  await t.say('highlight every metamorphosis in pink', /2 places/);
+  await t.say('highlight the volcano erupted', /couldn't find/);
+  await t.say('go to page 9', /couldn't find page 9/);
+
+  // Acting on a guess, and choosing another place
+  await t.say('underline the part about how frogs breathe', /Underlined the closest match/);
+  assert.equal(await page.locator('#next').isVisible(), true);
+  await page.click('#next');
+  assert.match(await t.message(), /number 2 of/);
+  await t.say('undo', /Undid the underline/);
+
+  // Passages
+  await t.say('go to page 1');
+  await page.waitForTimeout(700);
+  await t.say('underline the verbs in the second paragraph', /Underlined \d+ verbs/);
+  await t.say('make them green', /Made it green/);
+  await t.say('highlight a word that means jumped', /Highlighted “leapt” for “jumped”/);
+  await t.say('A synonym for damp is moist', /Wrote “= moist” by “damp” on page 1/);
+  await t.say('What does amphibians mean?', /amphibians?: /);
+  assert.ok(await t.count('#word-senses .chips button') > 0);
+  await t.shot('2-passages');
+  await page.click('#word-close');
+  await t.say('The main idea of the third paragraph is that frogs live in water and on land', /Wrote the main idea on page 1/);
+  await t.say('highlight the main idea of the first paragraph', /Highlighted/);
+  await t.say('underline the next sentence', /Underlined on page 1/);
+  await t.say('circle the word dragonfly', /Circled/);
+  await t.say('highlight the title', /Highlighted on page 1/);
+
+  await t.say('Look at paragraph two', /Here, on page 1/);
+  assert.ok(await t.count('.found') > 0);
+  await t.say('Amphibians is a noun', /Wrote “noun” by “amphibians”/);
+  await t.say('Cross out the word insects', /Crossed out/);
+  await t.say('highlight from frogs are to in water', /Highlighted/);
+  await t.say('put a star next to paragraph three', /Put ★/);
+
+  // Deleting asks first, and can be undone
+  const all = await t.count('polygon:not(.found)');
+  await page.fill('#command', 'delete all my highlights');
+  await page.press('#command', 'Enter');
+  await page.waitForSelector('#ask:not([hidden])');
+  assert.match(await page.textContent('#ask-text'), /Delete \d+ highlights\?/);
+  assert.equal(await t.count('polygon:not(.found)'), all);
+  await page.click('#yes');
+  assert.equal(await t.count('polygon:not(.found)'), 0);
+  await page.click('#undo');
+  assert.equal(await t.count('polygon:not(.found)'), all);
+
+  // Deleting and undoing by typing
+  const askFor = async (text) => { await t.page.fill('#command', text); await t.page.press('#command', 'Enter'); await t.page.waitForSelector('#ask:not([hidden])'); };
+  const onPage = () => t.count('.mark:not(.found), polygon:not(.found)');
+  await t.say('underline the title');
+  const shown = await onPage();
+  await askFor('Delete all annotations');
+  assert.match(await t.page.textContent('#ask-text'), /^Delete \d+ marks\?/);
+  assert.equal(await onPage(), shown);
+  await t.say('no', /Kept/);
+  await askFor('Delete all annotations');
+  await t.say('yes', /^Deleted \d+ marks/);
+  assert.equal(await onPage(), 0);
+  await t.say('delete everything', /no marks/);
+  await t.say('undo', /^Undid deleting \d+ marks/);
+  assert.equal(await onPage(), shown);
+  await askFor('delete the underline on the title');
+  await t.say('undo', /Nothing was deleted/);
+  await t.say('undo that', /^Undid/);
+
+  // Find, and the list of marks
+  await page.keyboard.press('Control+f');
+  await page.fill('#find-text', 'frog');
+  assert.match(await page.textContent('#find-count'), /1 of \d+/);
+  await page.keyboard.press('Escape');
+  assert.equal(await t.count('.found'), 0);
+  await page.click('#show-marks');
+  assert.ok(await t.count('#marks-list li') > 5);
+  await page.click('#marks-close');
+  await page.click('#class-view');
+  await page.waitForTimeout(700);
+  await t.shot('2-class-view');
+  assert.equal(await page.locator('header').isVisible(), false);
+  await page.click('#class-leave');
+  await page.waitForTimeout(600);
+  await t.say('highlight the part about cooking pasta', /couldn't find anything about/);
+  await t.say('Finish page 12 for Friday', /Added to your tasks: Finish page 12\. Due/);
+  assert.equal(await page.textContent('#show-tasks'), 'Tasks (1)');
+
+  await page.click('#undo');
+  assert.equal(await page.textContent('#show-tasks'), 'Tasks');
+  await page.click('#redo');
+
+  // By hand, on page 1
+  await t.say('go to page 1');
+  await page.waitForTimeout(700);
+  for (let i = 0; i < 4; i++) await page.click('#zoom-out'); // so that the whole page fits
+  await page.waitForTimeout(500);
+  const box = await page.locator('.page').first().boundingBox();
+  const at = (x, y) => [box.x + box.width * x, box.y + box.height * y];
+  const before = await t.count('polygon');
+  await page.click('[data-tool="highlight"]');
+  await t.drag(at(0.2, 0.225), at(0.6, 0.225));
+  assert.ok(await t.count('polygon') > before, 'highlighter by hand');
+  const drawn = await t.count('polyline');
+  await page.click('[data-tool="pen"]');
+  await t.drag(at(0.3, 0.6), at(0.5, 0.65));
+  assert.equal(await t.count('polyline'), drawn + 1);
+  await page.click('[data-tool="note"]');
+  await page.mouse.click(...at(0.2, 0.7));
+  await page.keyboard.type('Check this with a partner before the lesson on Friday');
+  await page.click('[data-tool="move"]');
+  const notes = await t.count('text');
+  assert.ok(notes >= 3);
+  await t.drag(at(0.25, 0.705), at(0.35, 0.8));
+  await t.shot('2-marks');
+  await page.click('[data-tool="eraser"]');
+  await page.mouse.click(...at(0.4, 0.625));
+  assert.equal(await t.count('polyline'), drawn, 'eraser');
+  await page.click('#undo');
+  assert.equal(await t.count('polyline'), drawn + 1);
+  await t.saveAs(path.join(out, 'saved.pdf'));
+  const kept = [await t.count('polygon'), await t.count('text'), await t.count('polyline'), await t.count('line')];
+  await t.app.close();
+
+  // Everything is still there after closing
+  t = await launch({ profile });
+  await t.page.waitForSelector('#library .entry');
+  // Classes
+  await t.page.click('#new-class');
+  await t.page.fill('#ask-value', 'Reading O2');
+  await t.page.click('#ask-done');
+  await t.page.waitForFunction(() => document.querySelector('#class-name').textContent === 'Reading O2');
+  assert.equal(await t.count('#library li'), 0);
+  await t.page.click('#add-link');
+  await t.page.fill('#ask-value', 'drive.google.com/drive');
+  await t.page.fill('#ask-second-value', 'Books');
+  await t.page.click('#ask-done');
+  await t.page.waitForSelector('#files li');
+  await t.page.click('#classes button >> nth=0');
+  await t.page.selectOption('#library select', { label: 'Reading O2' });
+  await t.page.waitForTimeout(200);
+  await t.page.click('#classes button >> nth=1');
+  await t.page.waitForSelector('#library .entry');
+  await t.shot('3-home-again');
+  await t.page.click('#library .entry');
+  await t.ready();
+  assert.deepEqual([await t.count('polygon'), await t.count('text'), await t.count('polyline'), await t.count('line')], kept);
+  assert.equal(await t.page.textContent('#show-tasks'), 'Tasks (1)');
+  await t.openFile(path.join(out, 'saved.pdf'));
+  await t.shot('4-saved-copy');
+
+  // A vocabulary list explains its own words
+  const list = path.join(out, 'Word list.pdf');
+  await printPage(t.app, `<h1>Voca List</h1><table><tr><th>No.<th>Word<th>Korean Meaning<th>English Definition</tr>${[['research', '[명] 연구, 조사', 'a careful look at something'], ['victim', '[명] 피해자, 희생자', 'a hurt person'], ['definitely', '[부] 분명히, 틀림없이', 'surely'], ['explore', '[동] 탐험하다, 조사하다', 'to look around a place'], ['layer', '[명] 층, 겹', 'one sheet of something on another'], ['amphibian', '[명] 양서류', 'an animal that lives in water and on land']].map((row, i) => `<tr><td>${i + 1}<td>${row.join('<td>')}</tr>`).join('')}</table>`, list);
+  await t.openFile(list);
+  await t.page.click('#home');
+  await t.page.click('#library .entry >> text=Sample');
+  await t.ready();
+  await t.say('What does amphibians mean?', /amphibians: an animal that lives in water and on land/);
+  await t.shot('4-word-list');
+
+  // Answers, and the same sheet as a scan
+  const sheets = await makeSheets(t.app, out);
+  for (const sheet of sheets) {
+    await t.openFile(sheet);
+    await t.say('Write metamorphosis in question 1', /Wrote “metamorphosis” for question 1/);
+    await t.say('The answer to question 2 is B', /Marked choice B/);
+    await t.say('Number five a is gills', /question 5a on page 1/);
+    await t.say('Write gills in question 5a', /question 5a on page 1/);
+    await t.say('Write lungs in question 5a', /question 5a on page 1/);
+    assert.equal(await t.count('text'), 2, 'a new answer replaces the old one');
+    await t.say('highlight is a frog an amphibian', /Highlighted (on|the closest match on) page 1/);
+    await t.shot(`5-${path.basename(sheet, '.pdf')}`);
+  }
+  assert.deepEqual(errors, []);
+  await t.app.close();
+  console.log(`Passed. Screenshots: ${out}`);
+}

@@ -1,0 +1,33 @@
+# Class Assistant
+
+A Windows app that keeps PDFs, marks them by hand, and carries out typed or spoken instructions
+("Everyone highlight the sentence..."). Free, and works without claude.ai. Only looking things up needs the internet.
+
+- `src/boot.js`: starts the newest working version, and goes back if an update doesn't start. `src/files.js`: finds files in an update or the program folder.
+- `src/updates.js`: finds and installs small updates (Downloads folder, or `updates/latest.json` in the GitHub repository).
+- `src/main.js`: window, file dialogs, and what the page may ask for (`preload.js` is the only bridge).
+- `src/library.js`: the PDFs and their marks, kept in the user's app data. `src/lookup.js`: Wikipedia search.
+- `src/speech-model.js`: downloads the recogniser once. `src/speech-worker.js`: sound to text, in its own process.
+- `src/voice-match.js`: tells the teacher's voice from others. `src/models/`: small models that ship with the app.
+- `src/renderer/command.mjs`: words to instructions. `match.mjs`: finds the words in the PDF, allowing mistakes.
+- `src/renderer/pdf-text.mjs`: PDF text, where it sits, page numbers. `marks.mjs`: drawing and saving marks.
+- `meaning.mjs`, `meaning-worker.mjs`, `word-pieces.mjs`: finds the sentence about a topic, on this computer.
+- `scans.mjs`: reads scanned pages (kept in the library as `scans.json`). `answers.mjs`: finds a question and the space for its answer.
+- `tasks.mjs`: hears homework and dates. `task-list.mjs`: the list. Marks are made at once with "Show another"; only deleting asks first (`app.mjs`).
+- `language.mjs`: grammar requests and talk about words. `words.mjs`: meanings, synonyms, key words. `places.mjs`: sentences and paragraphs by position.
+- `src/thesaurus.js`: looks words up in `src/models/words.json.gz`, which `tools/thesaurus.mjs` builds from WordNet. `vocabulary.mjs`: reads word lists in the PDFs.
+- `classes.mjs`: the start screen, classes, their files and links. `history.mjs`: the one undo list for marks, tasks and classes.
+- `src/renderer/tools.mjs`: highlighter, underline, pen, note, eraser. `viewer.mjs`: pages. `app.mjs`: the window.
+- Saving uses pdf.js's own editor records (internal format), so rerun `npm run test:app` after updating pdfjs-dist.
+
+`npm install`, then `npm start`, `npm test`, `npm run test:app`, `npm run test:listen` (see the file for its arguments),
+`npm run package` (Windows build in `dist/`). The sample PDF is printed from `tools/sample.html`.
+
+To publish an update: raise `version` in package.json, run the tests and `node tools/update.mjs updates`, then put version, needs, notes,
+url and sha256 in `updates/latest.json`. If the toolkit, libraries, models or `boot.js` changed, raise `NEEDS` in `src/updates.js` and
+give out the full Windows build instead.
+
+Speech: Parakeet TDT 0.6B v2 by NVIDIA (CC BY 4.0), run with sherpa-onnx (Apache 2.0). Speech detection: Silero VAD (MIT).
+Voice matching: WeSpeaker ResNet34-LM trained on VoxCeleb (CC BY 4.0).
+Meaning: all-MiniLM-L6-v2 and ms-marco-MiniLM-L-6-v2 (Apache 2.0), run with ONNX Runtime Web (MIT). Scanned pages: Tesseract with its English data (Apache 2.0).
+Grammar: compromise (MIT). Meanings and synonyms: WordNet, Princeton University (WordNet licence).

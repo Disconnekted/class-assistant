@@ -1,0 +1,209 @@
+const { app, BrowserWindow, clipboard, dialog, ipcMain, net, protocol, session, shell, utilityProcess } = require('electron');
+const path = require('node:path');
+const fs = require('node:fs/promises');
+const { readFileSync } = require('node:fs');
+const { randomUUID } = require('node:crypto');
+const { pathToFileURL } = require('node:url');
+const { createLibrary, replaceFile } = require('./library');
+const { createLookup } = require('./lookup');
+const { lookUpWord, howCommon } = require('./thesaurus');
+const { MODEL, isReady } = require('./speech-model');
+const { ROOT, fileOf } = require('./files');
+const { createUpdates } = require('./updates');
+
+const PDF_FILTER = [{ name: 'PDF files', extensions: ['pdf'] }];
+const MIME = {
+  '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
+  '.wasm': 'application/wasm', '.pdf': 'application/pdf',
+};
+const PAGE = 'app://main/src/renderer/index.html';
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+]);
+
+let win = null;
+let library = null;
+const modelRoot = () => path.join(app.getPath('userData'), 'speech');
+
+function serveAppFiles() {
+  protocol.handle('app', async (request) => {
+    const name = path.normalize(decodeURIComponent(new URL(request.url).pathname)).replace(/^[\\/]+/, '');
+    if (name.split(path.sep).includes('..') || path.isAbsolute(name)) return new Response('Not found', { status: 404 });
+    const file = fileOf(name);
+    try {
+      const response = await net.fetch(pathToFileURL(file).toString());
+      const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
+      return new Response(response.body, { headers: { 'content-type': type } });
+    } catch {
+      return new Response('Not found', { status: 404 });
+    }
+  });
+}
+
+function createWindow() {
+  // The window may use the microphone, and nothing else.
+  const mayUse = (contents, permission, details) => contents === win?.webContents && permission === 'media'
+    && !details.mediaTypes?.includes('video') && details.mediaType !== 'video';
+  session.defaultSession.setPermissionRequestHandler((contents, permission, answer, details) => answer(mayUse(contents, permission, details)));
+  session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => mayUse(contents, permission, details));
+
+  win = new BrowserWindow({
+    width: 1200, height: 880, minWidth: 760, minHeight: 520,
+    title: 'Class Assistant',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false },
+  });
+  win.removeMenu();
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
+  win.on('leave-full-screen', () => win?.webContents.send('left-full-screen'));
+  win.on('closed', () => { win = null; });
+  win.loadURL(PAGE);
+}
+
+// ---------- PDFs ----------
+
+ipcMain.handle('choose-pdf', async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, { filters: PDF_FILTER, properties: ['openFile', 'multiSelections'] });
+  if (canceled) return [];
+  return filePaths.map((file) => ({ name: path.basename(file), path: file }));
+});
+ipcMain.handle('read-pdf', (_event, file) => {
+  if (path.extname(file).toLowerCase() !== '.pdf') throw new Error('Not a PDF');
+  return fs.readFile(file);
+});
+ipcMain.handle('library-list', () => library.list());
+ipcMain.handle('library-add', (_event, { name, bytes, classId }) => library.add(String(name), Buffer.from(bytes), classId));
+ipcMain.handle('library-open', (_event, id) => library.open(id));
+ipcMain.handle('library-save', (_event, { id, marks, page }) => library.save(id, { marks, page }));
+ipcMain.handle('scans-read', (_event, id) => library.readScans(id));
+ipcMain.handle('scans-write', (_event, { id, scans }) => library.writeScans(id, scans));
+ipcMain.handle('library-move', (_event, { id, classId }) => library.move(id, classId));
+ipcMain.handle('library-remove', async (_event, { id, name }) => {
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'question', message: `Remove “${name}” and its marks from Class Assistant?`,
+    detail: 'The original file on your computer stays where it is.',
+    buttons: ['Remove', 'Keep'], defaultId: 1, cancelId: 1,
+  });
+  if (response !== 0) return false;
+  await library.remove(id);
+  return true;
+});
+ipcMain.handle('export-pdf', async (_event, { suggestedName, bytes }) => {
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    defaultPath: path.join(app.getPath('documents'), suggestedName), filters: PDF_FILTER,
+  });
+  if (canceled) return null;
+  await fs.writeFile(filePath, bytes);
+  return path.basename(filePath);
+});
+
+// ---------- Classes ----------
+
+// Classes: [{id, name, files: [{id, name}], links: [{id, name, url}]}]
+keepList('classes', []);
+
+// Other files a class uses are copied, so that they are still there when the original moves.
+const CLASS_FILES = ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'hwp', 'hwpx', 'txt', 'rtf', 'odt', 'odp', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'mp3', 'm4a', 'wav', 'mp4', 'mov'];
+const classFile = ({ id, name }) => {
+  if (!/^[0-9a-f-]{36}$/.test(id) || path.basename(name) !== name || !CLASS_FILES.includes(path.extname(name).slice(1).toLowerCase())) throw new Error('Unknown file');
+  return path.join(app.getPath('userData'), 'class-files', id, name);
+};
+ipcMain.handle('files-choose', async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, { filters: [{ name: 'Class material', extensions: CLASS_FILES }], properties: ['openFile', 'multiSelections'] });
+  if (canceled) return [];
+  return Promise.all(filePaths.map(async (from) => {
+    const file = { id: randomUUID(), name: path.basename(from) };
+    await fs.mkdir(path.dirname(classFile(file)), { recursive: true });
+    await fs.copyFile(from, classFile(file));
+    return file;
+  }));
+});
+ipcMain.handle('files-open', (_event, file) => shell.openPath(classFile(file)));
+ipcMain.handle('confirm', async (_event, { message, detail, yes }) => {
+  const { response } = await dialog.showMessageBox(win, { type: 'question', message, detail, buttons: [yes, 'Keep'], defaultId: 1, cancelId: 1 });
+  return response === 0;
+});
+ipcMain.handle('full-screen', (_event, on) => win?.setFullScreen(Boolean(on)));
+ipcMain.handle('copy', (_event, text) => clipboard.writeText(String(text)));
+
+// ---------- Looking things up ----------
+
+ipcMain.handle('words-look', (_event, forms) => lookUpWord(forms));
+ipcMain.handle('words-look-all', (_event, lists) => Promise.all(lists.map(lookUpWord)));
+ipcMain.handle('words-common', (_event, lists) => howCommon(lists));
+
+const lookup = createLookup((url, options) => net.fetch(url, options));
+ipcMain.handle('lookup', (_event, topic) => lookup(String(topic)));
+ipcMain.handle('open-link', (_event, url) => {
+  if (new URL(url).protocol === 'https:') return shell.openExternal(url);
+});
+
+// ---------- Listening ----------
+
+let worker = null;
+function speechWorker() {
+  if (worker) return worker;
+  worker = utilityProcess.fork(path.join(__dirname, 'speech-worker.js'), [], { serviceName: 'Class Assistant speech' });
+  worker.on('message', (message) => win?.webContents.send('speech', message));
+  worker.on('exit', () => { worker = null; win?.webContents.send('speech', { type: 'failed', during: 'run', message: 'The speech recogniser stopped.' }); });
+  return worker;
+}
+ipcMain.handle('speech-status', () => ({ ready: isReady(modelRoot()), megabytes: Math.round(MODEL.size / 1e6) }));
+ipcMain.on('speech-fetch', () => speechWorker().postMessage({ type: 'fetch', root: modelRoot() }));
+ipcMain.on('speech-start', () => speechWorker().postMessage({ type: 'start', root: modelRoot() }));
+ipcMain.on('speech-audio', (_event, samples) => worker?.postMessage({ type: 'audio', samples }));
+ipcMain.on('speech-teacher', (_event, voice) => speechWorker().postMessage({ type: 'teacher', voice }));
+ipcMain.on('speech-learn', (_event, on) => speechWorker().postMessage({ type: 'learn', on }));
+ipcMain.on('speech-correct', (_event, id) => worker?.postMessage({ type: 'correct', id }));
+ipcMain.on('speech-stop', () => worker?.postMessage({ type: 'stop' }));
+
+// The teachers whose voices the app has learned: {chosen: id or null, list: [{id, name, voice}]}. Kept only on this computer.
+keepList('teachers', { chosen: null, list: [] });
+
+// Homework and other tasks: [{id, text, due: 'YYYY-MM-DD' or null, said?, from?, done}]
+keepList('tasks', []);
+
+// Words from vocabulary lists: [{id, name, classId, words: [{word, part, korean, english}]}]
+keepList('vocabulary', []);
+
+function keepList(name, empty) {
+  const file = () => path.join(app.getPath('userData'), `${name}.json`);
+  let queue = Promise.resolve();
+  ipcMain.handle(`${name}-read`, async () => {
+    try { return JSON.parse(await fs.readFile(file(), 'utf8')); } catch { return empty; }
+  });
+  ipcMain.handle(`${name}-write`, (_event, value) => (queue = queue.catch(() => {}).then(() => replaceFile(file(), JSON.stringify(value)))));
+}
+
+// ---------- Updates ----------
+
+let updates = null;
+ipcMain.handle('updates-check', () => updates.check());
+ipcMain.handle('updates-install', async () => {
+  try { await updates.install(); } catch (error) { return { problem: error.message }; }
+  await library.settled();
+  app.relaunch();
+  app.quit();
+  return {};
+});
+
+// ---------- Starting and stopping ----------
+
+// boot.js has made sure that this is the only copy running.
+app.on('second-instance', () => { if (win?.isMinimized()) win.restore(); win?.focus(); });
+app.whenReady().then(() => {
+  library = createLibrary(path.join(app.getPath('userData'), 'library'));
+  updates = createUpdates({
+    version: JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version,
+    downloads: app.getPath('downloads'), folder: path.join(app.getPath('userData'), 'updates'),
+    fetch: (url, options) => net.fetch(url, options), feed: app.isPackaged ? undefined : process.env.CLASS_ASSISTANT_FEED,
+  });
+  updates.tidy().catch(() => {});
+  serveAppFiles();
+  createWindow();
+});
+app.on('window-all-closed', async () => {
+  await library?.settled();
+  app.quit();
+});

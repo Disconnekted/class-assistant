@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' data: blob:">
+<title>Class Assistant</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <button id="home" hidden>My PDFs</button>
+  <button id="open">Open PDF</button>
+  <button id="undo" disabled>Undo</button>
+  <button id="redo" disabled>Redo</button>
+  <span id="file-name"></span>
+  <button id="class-view" data-needs-pdf hidden title="Fill the screen with the page, for the class to see (F11)">Class view</button>
+  <button id="show-tasks">Tasks</button>
+  <span class="group" data-needs-pdf hidden>
+    <span id="page-number"></span>
+    <button id="zoom-out" aria-label="Zoom out">−</button>
+    <button id="zoom-in" aria-label="Zoom in">+</button>
+    <button id="save">Save a copy</button>
+  </span>
+</header>
+
+<div id="toolbar" data-needs-pdf hidden>
+  <div class="group" id="tools" role="radiogroup" aria-label="Tools">
+    <button data-tool="move" role="radio" title="Scroll the PDF, and drag or double-click notes">Move</button>
+    <button data-tool="highlight" role="radio" title="Drag over text">Highlighter</button>
+    <button data-tool="underline" role="radio" title="Drag over text">Underline</button>
+    <button data-tool="pen" role="radio" title="Draw or write by hand">Pen</button>
+    <button data-tool="note" role="radio" title="Click where the note should go">Note</button>
+    <button data-tool="eraser" role="radio" title="Click or drag over a mark to remove it">Eraser</button>
+  </div>
+  <div class="group" id="colors" role="radiogroup" aria-label="Colour"></div>
+  <div class="group">
+    <button id="show-find">Find</button>
+    <button id="show-marks">My marks</button>
+  </div>
+</div>
+
+<div id="middle">
+  <form id="find" hidden>
+    <input id="find-text" autocomplete="off" aria-label="Find in this PDF" placeholder="Find in this PDF">
+    <span id="find-count" role="status"></span>
+    <button type="button" id="find-back" aria-label="Previous">↑</button>
+    <button id="find-next" aria-label="Next">↓</button>
+    <button type="button" id="find-close">Close</button>
+  </form>
+  <main id="viewer" tabindex="-1">
+    <section id="welcome">
+      <nav aria-label="Classes">
+        <div id="classes"></div>
+        <button id="new-class">New class</button>
+      </nav>
+      <div id="class-page">
+        <div class="class-title">
+          <h1 id="class-name">All PDFs</h1>
+          <span id="class-buttons" class="group" hidden><button id="rename-class">Rename</button><button id="delete-class">Delete</button></span>
+        </div>
+        <p id="problem" role="alert" hidden></p>
+        <div id="update" class="group" role="status" hidden><span id="update-text"></span><button id="update-now" class="primary">Update</button></div>
+        <ul id="library" class="rows" aria-label="PDFs"></ul>
+        <p id="no-pdfs"></p>
+        <div class="group"><button id="welcome-open" class="primary">Open PDF</button><button id="sample">Try the sample worksheet</button></div>
+        <section id="material" hidden>
+          <h2>Other material</h2>
+          <ul id="files" class="rows"></ul>
+          <div class="group"><button id="add-file">Add files</button><button id="add-link">Add a link</button></div>
+        </section>
+        <p id="version"><span id="version-text"></span> <button id="update-check">Check for updates</button></p>
+      </div>
+    </section>
+    <div id="pages"></div>
+  </main>
+  <aside id="panel" hidden>
+    <section id="lookup" hidden>
+      <div class="panel-title"><h2 id="lookup-title"></h2><button id="lookup-close">Close</button></div>
+      <div id="lookup-results"></div>
+    </section>
+    <section id="word" hidden>
+      <div class="panel-title"><h2 id="word-title"></h2><button id="word-close">Close</button></div>
+      <div id="word-senses"></div>
+    </section>
+    <section id="marks" hidden>
+      <div class="panel-title"><h2>My marks</h2><button id="marks-copy">Copy all</button><button id="marks-close">Close</button></div>
+      <ul id="marks-list"></ul>
+    </section>
+    <section id="tasks" hidden>
+      <div class="panel-title"><h2>Homework and tasks</h2><button id="tasks-close">Close</button></div>
+      <form id="task-form">
+        <input id="task-new" autocomplete="off" aria-label="New task" placeholder="Finish page 12 for Friday">
+        <button>Add</button>
+      </form>
+      <ul id="task-list"></ul>
+      <button id="tasks-clear" class="link" hidden>Remove finished tasks</button>
+    </section>
+    <section id="heard" hidden>
+      <div class="panel-title"><h2>What I heard</h2><button id="heard-copy">Copy</button><button id="heard-close">Close</button></div>
+      <label class="setting">Act on <select id="teacher"></select></label>
+      <button id="forget-teacher" class="link" hidden>Forget this voice</button>
+      <label class="setting">Microphone <select id="microphone"></select></label>
+      <ol id="heard-list"></ol>
+    </section>
+  </aside>
+</div>
+
+<footer data-needs-pdf hidden>
+  <div id="ask" role="status" aria-live="polite" hidden>
+    <span id="ask-text"></span>
+    <button id="yes" class="primary">Delete</button>
+    <button id="no">Keep</button>
+  </div>
+  <div id="result" role="status" aria-live="polite">
+    <span id="message"></span>
+    <button id="next" hidden>Show another</button>
+    <button id="all" hidden>Mark all</button>
+  </div>
+  <form id="command-form">
+    <button type="button" id="listen" aria-pressed="false"><span id="level"></span><span id="listen-label">Listen</span></button>
+    <input id="command" autocomplete="off" spellcheck="false" aria-label="Instruction" placeholder="Type an instruction, such as: highlight the first sentence on page 2">
+    <button class="primary">Do it</button>
+  </form>
+</footer>
+
+<dialog id="speech-setup">
+  <h2>Set up listening</h2>
+  <p id="speech-setup-text"></p>
+  <progress id="speech-progress" max="1" value="0" hidden></progress>
+  <div class="dialog-buttons">
+    <button id="speech-later">Not now</button>
+    <button id="speech-download" class="primary">Download</button>
+  </div>
+</dialog>
+
+<dialog id="ask-window">
+  <form id="ask-form">
+    <h2 id="ask-title"></h2>
+    <label class="setting" id="ask-label"> <input id="ask-value" required maxlength="300" autocomplete="off"></label>
+    <label class="setting" id="ask-second"> <input id="ask-second-value" maxlength="100" autocomplete="off"></label>
+    <div class="dialog-buttons">
+      <button type="button" id="ask-cancel">Cancel</button>
+      <button id="ask-done" class="primary"></button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="learn-voice">
+  <form id="learn-form">
+    <h2>Learn my voice</h2>
+    <p id="learn-text"></p>
+    <label class="setting" id="learn-name-row">Your name <input id="learn-name" required maxlength="40" autocomplete="off"></label>
+    <progress id="learn-progress" max="1" value="0" hidden></progress>
+    <div class="dialog-buttons">
+      <button type="button" id="learn-cancel">Cancel</button>
+      <button id="learn-start" class="primary">Start</button>
+    </div>
+  </form>
+</dialog>
+<script type="module" src="app.mjs"></script>
+<div id="class-bar" hidden>
+  <span id="class-dot" title="Listening"></span>
+  <span id="class-message" role="status"></span>
+  <button id="class-undo">Undo</button>
+  <button id="class-another" hidden>Show another</button>
+  <button id="class-leave">Leave class view</button>
+</div>
+</body>
+</html>

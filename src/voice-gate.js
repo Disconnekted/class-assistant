@@ -1,0 +1,36 @@
+// Silences chatter that is much quieter than the person talking. Without this, a room that is never
+// quite silent looks like one endless sentence, and nothing happens until it ends.
+
+const FRAME = 512;          // samples, 32 ms at 16 kHz
+const BELOW = 10;           // this many dB under the current talker counts as background
+const FALL = 1 * 0.032;   // dB per frame that the level of the talker is forgotten
+const HOLD = 9;             // frames to stay open, so that soft endings and short gaps are kept
+const LEAD = 5;             // frames let through from just before the gate opened
+const SILENCE = new Float32Array(FRAME);
+
+class VoiceGate {
+  constructor() { this.reset(); }
+
+  reset() {
+    this.level = -60; // of the person talking, in dB
+    this.open = 0;
+    this.held = Array.from({ length: LEAD }, () => ({ frame: SILENCE, pass: false }));
+  }
+
+  /** Takes one frame and returns the one from LEAD frames ago, silenced if it was background. */
+  pass(frame) {
+    let sum = 0;
+    for (const sample of frame) sum += sample * sample;
+    const loud = 10 * Math.log10(sum / FRAME + 1e-9);
+    // Rises over a few frames, so that a dropped book does not make the app deaf.
+    this.level = Math.max(-60, loud > this.level ? this.level + (loud - this.level) * 0.12 : this.level - FALL);
+    if (loud > this.level - BELOW) this.open = HOLD;
+    else if (this.open) this.open--;
+    this.held.push({ frame, pass: this.open > 0 });
+    if (this.open === HOLD) for (const held of this.held) held.pass = true;
+    const { frame: oldest, pass } = this.held.shift();
+    return pass ? oldest : SILENCE;
+  }
+}
+
+module.exports = { FRAME, VoiceGate };
