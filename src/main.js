@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, net, protocol, session, shell, utilityProcess } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, net, protocol, session, shell, systemPreferences, utilityProcess } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { readFileSync } = require('node:fs');
@@ -153,6 +153,7 @@ function speechWorker() {
   worker.on('exit', () => { worker = null; win?.webContents.send('speech', { type: 'failed', during: 'run', message: 'The speech recogniser stopped.' }); });
   return worker;
 }
+ipcMain.handle('microphone-access', () => (process.platform === 'win32' ? systemPreferences.getMediaAccessStatus('microphone') : 'unknown'));
 ipcMain.handle('speech-status', () => ({ ready: isReady(modelRoot()), megabytes: Math.round(MODEL.size / 1e6) }));
 ipcMain.on('speech-fetch', () => speechWorker().postMessage({ type: 'fetch', root: modelRoot() }));
 ipcMain.on('speech-start', () => speechWorker().postMessage({ type: 'start', root: modelRoot() }));

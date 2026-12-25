@@ -16,8 +16,8 @@ title: the topic, at most 5 words.
 boxes: 3 to 8, in order. Each is a short simple sentence of at most 8 words that makes sense alone.
 For timeline, each box has a date or an age, and what happened then.
 For compare, first name thing A and thing B in one or two words, then for each box say if it is about A, B or both.`;
-const MEANING = `You are a picture dictionary for children who are learning English. Write what the word means in the sentence, in 2 to 8 very easy words, like a dictionary does. Do not use the word itself, and do not repeat the sentence.
-Examples: brave = not afraid. whisper = to speak very quietly. orchard = a place where fruit trees grow.`;
+const MEANING = `You are a picture dictionary for children who are learning English. Write what the word means in the sentence, in 2 to 8 very easy words, like a dictionary does. The meaning must be the same kind of word: a describing word for a describing word, a thing for a thing, an action for an action. Do not use the word itself, and do not repeat the sentence.
+Examples: brave = not afraid. heavy = hard to lift. leaped = jumped far. whisper = to speak very quietly. orchard = a place where fruit trees grow.`;
 
 let ai = null; // a promise of {llama, chat(system, user, schema, options)}
 
@@ -26,12 +26,13 @@ async function load(root, processor) {
   const start = async (gpu) => {
     const llama = await getLlama({ build: 'never', gpu, logLevel: 'error', progressLogs: false });
     const model = await llama.loadModel({ modelPath: modelFile(root) });
-    const context = await model.createContext({ contextSize: 2048 });
-    return { llama, sequence: context.getSequence(), grammars: new Map() };
+    const context = await model.createContext({ contextSize: 2048, sequences: 2 });
+    // Drawings and meanings each have their own place, so that their instructions are only read once.
+    return { llama, sequences: new Map([[EXPLAIN, context.getSequence()], [MEANING, context.getSequence()]]), grammars: new Map() };
   };
   // The graphics card if there is one. If that fails, the window asks again for the processor alone.
   const made = await start(processor ? false : 'auto');
-  const { llama, sequence, grammars } = made;
+  const { llama, sequences, grammars } = made;
   const grammarOf = async (schema) => {
     const key = JSON.stringify(schema);
     if (!grammars.has(key)) grammars.set(key, await llama.createGrammarForJsonSchema(schema));
@@ -40,7 +41,7 @@ async function load(root, processor) {
   return {
     on: llama.gpu || 'processor',
     async chat(system, user, schema, { maxTokens, signal }) {
-      const chat = new LlamaChatSession({ contextSequence: sequence, systemPrompt: system });
+      const chat = new LlamaChatSession({ contextSequence: sequences.get(system), systemPrompt: system });
       try {
         const text = await chat.prompt(user, { temperature: 0, grammar: await grammarOf(schema), maxTokens, signal, budgets: { thoughtTokens: 0 } });
         const from = text.indexOf('{');
@@ -66,12 +67,14 @@ function drawingSchema(kind) {
 /** Every box as one line: "1950: she was born", "Frog: smooth skin". */
 const asLines = (answer) => ({ ...answer, boxes: (answer.boxes ?? []).map((box) => (typeof box === 'string' ? box : [box.about ? { A: answer.A, B: answer.B }[box.about] ?? 'Both' : box.date, box.happened ?? box.says].filter(Boolean).join(': '))) });
 
+const meaningSchema = object({ meaning: text(60) });
+
 const jobs = {
   explain({ said, topic, kind }, signal) {
     return ai.then(({ chat }) => chat(EXPLAIN, `${topic ? `Topic: ${topic}\n` : ''}The teacher said: ${said.join(' ').slice(-3500)}`, drawingSchema(kind), { maxTokens: 700, signal })).then(asLines);
   },
   meaning({ word, sentence }, signal) {
-    return ai.then(({ chat }) => chat(MEANING, `Sentence: ${sentence.slice(0, 500) || word}\nWord: ${word}`, { type: 'object', properties: { meaning: { type: 'string', maxLength: 60 } } }, { maxTokens: 40, signal }));
+    return ai.then(({ chat }) => chat(MEANING, `Sentence: ${sentence.slice(0, 500) || word}\nWord: ${word}`, meaningSchema, { maxTokens: 40, signal }));
   },
 };
 
@@ -95,7 +98,12 @@ port.on('message', async ({ data: { type, id, root, processor, job, ask } }) => 
     } catch (error) { send({ type: 'fetch-failed', message: error.message }); }
   } else if (type === 'load') {
     ai ??= load(root, processor);
-    ai.then(({ on }) => send({ type: 'loaded', on }), (error) => { console.error(error); send({ type: 'load-failed', message: error.message }); });
+    ai.then(async ({ on, chat }) => {
+      // The first answers on a graphics card can take 8 seconds each, while its driver gets ready. That happens here, before anyone waits.
+      await chat(MEANING, 'Sentence: The sky is blue.\nWord: blue', meaningSchema, { maxTokens: 40 }).catch(() => {});
+      await chat(EXPLAIN, 'The teacher said: Rain falls. Plants grow.', drawingSchema(), { maxTokens: 60 }).catch(() => {}); // cut off, so not whole
+      return { on };
+    }).then(({ on }) => send({ type: 'loaded', on }), (error) => { console.error(error); send({ type: 'load-failed', message: error.message }); });
   } else if (type === 'cancel') running.get(id)?.abort();
   else if (type === 'ask') {
     const stop = new AbortController();

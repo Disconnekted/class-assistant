@@ -6,7 +6,11 @@ const { ai } = window.desktop;
 const waiting = new Map(); // id to {done, job}
 let state = 'off'; // 'off', 'loading' or 'on'
 let slow = false; // on a slow computer a drawing is only improved once the explanation is over
-let processor = localStorage.getItem('ai-on') === 'processor'; // when the graphics card can't run the model
+const NO_CARD = 'ai-without-card';
+const WEEK = 7 * 24 * 3600 * 1000;
+let processor = Date.now() - Number(localStorage.getItem(NO_CARD) ?? 0) < WEEK; // when the graphics card can't run the model. It is tried again after a week.
+let starting = null; // stops a start on the graphics card that takes too long
+localStorage.removeItem('ai-on'); // version 0.12.0 gave up on graphics cards that only needed a slow start
 let failed = false; // then it is not tried again until the app is opened again
 let silent = 0; // questions in a row without an answer in time
 let count = 0;
@@ -14,6 +18,7 @@ const watchers = [];
 
 /** The model stopped or never started. Tries once more, without the graphics card. */
 function giveUp() {
+  clearTimeout(starting);
   const was = state;
   state = 'off';
   silent = 0;
@@ -25,8 +30,9 @@ function giveUp() {
 }
 
 ai.onMessage((message) => {
-  if (message.type === 'loaded') { state = 'on'; if (processor) localStorage.setItem('ai-on', 'processor'); console.info(`AI model running on the ${message.on}`); }
-  if (message.type === 'load-failed') { ai.stop(); }
+  if (message.type === 'loaded') { clearTimeout(starting); state = 'on'; console.info(`AI model running on the ${message.on}`); }
+  // Remembered only if the card can't load the model at all. After a card that stopped answering, the next start tries it again.
+  if (message.type === 'load-failed') { if (!processor) localStorage.setItem(NO_CARD, String(Date.now())); ai.stop(); }
   if (message.type === 'stopped') giveUp();
   if (message.type === 'answer') { const asked = waiting.get(message.id); if (asked && message.took && asked.job === 'explain') slow = message.took > 6000; asked?.done(message.answer); if (message.answer) silent = 0; }
   for (const watch of watchers) watch(message);
@@ -41,6 +47,7 @@ export async function warmAi() {
   if (failed || state !== 'off' || !(await ai.status()).ready || state !== 'off') return;
   state = 'loading';
   ai.load({ processor });
+  if (!processor) starting = setTimeout(() => ai.stop(), 120000);
 }
 
 /** @returns {Promise<object|null>} null if there is no model, or no answer in time */

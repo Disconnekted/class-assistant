@@ -1,7 +1,7 @@
 {
-  "version": "0.12.0",
+  "version": "0.12.1",
   "needs": 1,
-  "notes": "New and optional: a free AI model that understands loose explanations and gives simple word meanings. Press Download on the start screen (3.1 GB, once). Without it, everything works as before.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.12.0.update",
-  "sha256": "0921d77761ff176314462ff1a1fcabba0ec0241a5f2697e03e248da349ba807f"
+  "notes": "The AI model now stays on a graphics card, so drawings and word meanings come much faster. Word meanings are simpler, and a synonym is no longer written twice.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.12.1.update",
+  "sha256": "1c03c019fb6e5dd88aeac70f6425f7c5c3c603bb6d952cec54f8fdf1249ff9b7"
 }

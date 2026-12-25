@@ -462,8 +462,8 @@ const actions = {
     const { places, sure } = locateWords(read, { readings: [{ target: word }] });
     const here = places && sure ? nearest(read, places) : null;
     if (!here || (spoken && Math.abs(pageOf(read, here) - viewer.pageInView()) > 1)) return { ignore: spoken, message: `I couldn't find “${shorten(word)}”.` };
-    const page = await noteByWord(here, `${sign} ${text}`.trim(), `${word}${sign ? ` ${sign}` : ':'} ${text}`);
-    return { done: true, message: `Wrote “${`${sign} ${shorten(text)}`.trim()}” by “${word}” on page ${page}.` };
+    const message = await noteByWord(here, `${sign} ${text}`.trim(), `${word}${sign ? ` ${sign}` : ':'} ${text}`, (page) => `Wrote “${`${sign} ${shorten(text)}`.trim()}” by “${word}” on page ${page}.`);
+    return { done: true, message };
   },
 
   async define({ word, opposite, write, spoken }) {
@@ -545,7 +545,7 @@ const actions = {
       const place = await holding(read, anchorPlace(read, anchor));
       if (!place) return { message: `I couldn't find “${shorten(anchor)}” to put the note beside.` };
       [box] = boxesFor(read, place);
-      if (symbol) return { done: true, message: `Put ${text} on page ${await noteByWord(place, text, text)}.` };
+      if (symbol) return { done: true, message: await noteByWord(place, text, text, (page) => `Put ${text} on page ${page}.`) };
     }
     return { done: true, message: `Note added on page ${nameOfPage(read, addNote(text[0].toUpperCase() + text.slice(1), box))}.` };
   },
@@ -628,28 +628,30 @@ const actions = {
 };
 
 /** Puts a note in the margin, beside a box if there is one. @returns the page number */
-function addNote(text, box) {
+function addNote(text, box, more) {
   const page = box?.page ?? viewer.pageInView();
   const shown = viewer.pages[page - 1];
-  const note = { id: newId(), color: INKS[colors.note], ...placeNote(shown, marks, text, box, textRightEdge(current.read, page, shown.viewport)) };
+  const note = { id: newId(), color: INKS[colors.note], ...placeNote(shown, marks, text, box, textRightEdge(current.read, page, shown.viewport)), ...more };
   change([...marks, note], '', 'the note');
   box ? viewer.reveal(box) : viewer.goTo(page);
   return page;
 }
 
-/** Writes a few words just above a word, or in the margin when there is no room. @returns the page's name */
-async function noteByWord(place, short, long) {
+/** Writes a few words just above a word, or in the margin when there is no room. @returns what `tell` says about the page */
+async function noteByWord(place, short, long, tell) {
   const { read } = current;
   const [box] = boxesFor(read, place);
   const shown = viewer.pages[box.page - 1];
+  const by = `${box.page}:${box.corners[0].map(Math.round).join()}`;
+  if (marks.some((mark) => mark.by === by && mark.short === short)) return `“${shorten(short)}” is already there, on page ${nameOfPage(read, box.page)}.`;
   const inkAt = await holding(read, drawn(shown));
   const above = placeAbove(shown, (x, y) => inkAt(x * FINE, y * FINE), box, short, marks.filter((mark) => mark.type === 'note' && mark.page === box.page),
     marks.flatMap((mark) => (mark.type === 'underline' ? mark.boxes.filter(({ page }) => page === box.page) : [])));
   if (above) {
-    change([...marks, { ...above, id: newId(), color: INKS[colors.note] }], '', 'the meaning');
+    change([...marks, { ...above, id: newId(), color: INKS[colors.note], by, short }], '', 'the meaning');
     viewer.reveal(box);
-  } else addNote(long, box);
-  return nameOfPage(read, box.page);
+  } else addNote(long, box, { by, short });
+  return tell(nameOfPage(read, box.page));
 }
 
 /** Where a note goes: by some words, "paragraph two", "that". */
@@ -954,7 +956,7 @@ async function showWord(word, wantsOpposite, writeIt) {
   const listed = await holding(read, listedMeaning(word));
   // The AI model's meaning is short and made for students. The dictionary is the backup.
   const asked = aiIsOn() && (senses.length || listed) ? askMeaning(word, around) : Promise.resolve(null);
-  const simple = await holding(read, Promise.race([asked, sleep(1500).then(() => null)])); // the lesson doesn't wait longer
+  const simple = await holding(read, Promise.race([asked, sleep(2500).then(() => null)])); // the lesson doesn't wait longer
   // Rare synonyms, such as "darning needle" for "dragonfly", only confuse students.
   const chipsFor = await holding(read, Promise.all(senses.slice(0, 4).map((sense) => everyday(synonymsOf(sense), word))));
   if (!senses.length && !listed) return lookUp(word);
@@ -965,7 +967,7 @@ async function showWord(word, wantsOpposite, writeIt) {
     for (let tries = 0; tries < 4; tries += 1) {
       const now = find();
       if (!now) return warn(`“${word}” isn't in this PDF.`);
-      try { return say(`Wrote “${sign} ${text}” on page ${await noteByWord(now, `${sign} ${text}`, `${word} ${sign} ${text}`)}.`); } catch (error) { if (error !== MOVED) throw error; }
+      try { return say(await noteByWord(now, `${sign} ${text}`, `${word} ${sign} ${text}`, (page) => `Wrote “${sign} ${text}” on page ${page}.`)); } catch (error) { if (error !== MOVED) throw error; }
     }
   };
   $('word-senses').replaceChildren(...senses.slice(0, 4).map(({ part, meaning, opposite }, i) => {
@@ -991,14 +993,14 @@ async function showWord(word, wantsOpposite, writeIt) {
   const against = senses.flatMap((sense) => sense.opposite)[0];
   if (writeIt === 'meaning' && place && senses.length) {
     const short = simple ?? senses[0].meaning.split(/;|\s\(/)[0].trim();
-    return { done: true, message: `Wrote what “${word}” means on page ${await noteByWord(place, `= ${short}`, `${word} = ${short}`)}.` };
+    return { done: true, message: await noteByWord(place, `= ${short}`, `${word} = ${short}`, (page) => `Wrote what “${word}” means on page ${page}.`) };
   }
   if (writeIt && place && senses.length) {
     // "Synonym for damp" while teaching: write the best one by the word. The others stay on the buttons.
     const best = wantsOpposite ? [against].filter(Boolean) : (await holding(read, Promise.all(senses.filter(({ part }) => part === senses[0].part).slice(0, 3).map((sense) => everyday(synonymsOf(sense), word))))).find((list) => list.length)?.slice(0, 2) ?? [];
     if (best.length) {
       const sign = wantsOpposite ? '≠' : '=', words = best.join(', ');
-      return { done: true, message: `Wrote “${sign} ${words}” by “${word}” on page ${await noteByWord(place, `${sign} ${words}`, `${word} ${sign} ${words}`)}.` };
+      return { done: true, message: await noteByWord(place, `${sign} ${words}`, `${word} ${sign} ${words}`, (page) => `Wrote “${sign} ${words}” by “${word}” on page ${page}.`) };
     }
   }
   if (writeIt && !wantsOpposite && senses.length) return { done: true, message: `I don't know an everyday synonym for “${word}”. It means ${simple ?? senses[0].meaning}.` };

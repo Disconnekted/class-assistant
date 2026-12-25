@@ -20,7 +20,8 @@ await t.app.evaluate(({ ipcMain, BrowserWindow }) => {
 });
 await t.page.click('#sample');
 await t.ready();
-await t.page.waitForTimeout(800);
+for (let i = 0; i < 40 && (await t.app.evaluate(() => pretend.loads.length)) < 2; i += 1) await t.page.waitForTimeout(200);
+await t.page.waitForTimeout(300);
 assert.deepEqual(await t.app.evaluate(() => pretend.loads), [false, true], 'the graphics card fails, so the processor is tried');
 
 const boxes = () => t.page.locator('#board .box .words > span:last-of-type').allTextContents();

@@ -58,7 +58,7 @@ export function addTools(app) {
       const text = box.value.trim();
       box.remove();
       const others = app.marks().filter((mark) => mark.id !== note.id);
-      if (keep && text && text !== note.text) app.change([...others, { ...note, text, lines: wrapNote(text, note.size, NOTE_WIDTH) }], 'Note added.');
+      if (keep && text && text !== note.text) app.change([...others, { ...note, by: undefined, short: undefined, text, lines: wrapNote(text, note.size, NOTE_WIDTH) }], 'Note added.');
       else if (keep && !text && others.length < app.marks().length) app.change(others, 'Note removed.');
     };
     box.onblur = () => finish(true);

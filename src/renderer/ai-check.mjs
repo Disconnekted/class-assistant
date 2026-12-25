@@ -3,6 +3,7 @@
 import { inFigures } from './figures.mjs';
 
 const SMALL = new Set('a an the and or but so then to of in on at for with by from up down out it its they them their he him his she her we us our you your i me my this that these those is are was were be been being has have had do does did will would can could may must very too also as if when than there here who which what all some more one 1 s t re ve ll'.split(' '));
+const HARMLESS = new Set('now just again well people person everyone everybody someone get gets got go goes'.split(' ')); // may be added, but still count when "not" is checked
 const NOT = /\b(?:no|not|never|nobody|nothing|none|without|cannot|\w+n['’]t)\b/i;
 const stem = (word) => (/\d/.test(word) ? word : word.replace(/['’]s$/, '').replace(/(?:ies|ied)$/, 'y').replace(/(?:ing|ed|es|s|ly|e)$/, '').replace(/([a-z])\1$/, '$1'));
 const wordsOf = (text) => (inFigures(text.toLowerCase()).match(/[\p{L}\p{N}'’]+/gu) ?? []).filter((word) => !SMALL.has(word) && !NOT.test(word));
@@ -22,7 +23,7 @@ export function checkDrawing(answer, said, { topic, chosen } = {}) {
   const supported = (text) => {
     const words = wordsOf(text);
     if (/[_{}<>[\]]/.test(text) || words.some((word) => /\d/.test(word) && !known(word))) return false; // a number that nobody said is never shown
-    const strange = words.filter((word) => !known(word)).length;
+    const strange = words.filter((word) => !HARMLESS.has(word) && !known(word)).length;
     return strange <= 1 && strange <= words.length / 2 && !turned(text, words);
   };
   // "Penguins can fly" is not what "penguins can't fly" says: the closest part of the explanation must agree about "not".
@@ -35,7 +36,7 @@ export function checkDrawing(answer, said, { topic, chosen } = {}) {
   };
   const boxes = answer.boxes.filter((text) => typeof text === 'string' && text.trim());
   const good = boxes.filter(supported);
-  if (!good.length || good.length < boxes.length * 0.7) return null; // too much of it is made up
+  if (!good.length || good.length < boxes.length * 0.6) return null; // too much of it is made up
   let { kind } = answer;
   let sides;
   const split = good.map((text) => { const [, name, rest] = text.match(/^([^:]{1,40}):\s+(.+)$/) ?? []; return { name, rest, text }; });

@@ -37,8 +37,9 @@ export class Listener {
       this.#set('on');
     } catch (error) {
       this.stop();
+      const blocked = error.name === 'NotAllowedError' && await speech.microphone().catch(() => 'unknown');
       this.events.onProblem({
-        NotAllowedError: 'Windows is blocking the microphone. Turn it on in Settings > Privacy > Microphone, including for desktop apps.',
+        NotAllowedError: blocked === 'granted' ? "The microphone didn't start, although Windows allows it. Close Class Assistant and open it again." : 'Windows is blocking the microphone. Turn it on in Settings > Privacy > Microphone, including for desktop apps.',
         NotFoundError: "I couldn't find a microphone. Plug one in and try again.",
         OverconstrainedError: 'That microphone is no longer connected. Choose another one.',
         NotReadableError: 'Another program is using the microphone. Close it there and try again.',

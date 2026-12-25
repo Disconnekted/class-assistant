@@ -95,3 +95,15 @@ test('one sentence about two things', () => {
   assert.deepEqual(sides(['Toads are bigger than frogs.', 'Frogs jump far.'], 'Toads: Bigger than frogs', 'Frogs: Jump far'), ['Toads', 'Frogs']);
   assert.deepEqual(sides(['Whales breathe air, while fish breathe under water.', 'They both live in the sea.'], 'Whales: Breathe air', 'Fish: Breathe under water', 'Both: Live in the sea'), ['Whales', 'Fish', 'both']);
 });
+
+test('small words that the model adds do no harm', () => {
+  const said = ['Imagine the king prints lots of new coins.', 'Everybody feels rich.', 'They all run to the market.'];
+  assert.equal(checkDrawing({ kind: 'cause', title: 'Coins', boxes: ['King prints many new coins.', 'Everybody feels very rich.', 'People run to the market now.'] }, said)?.items.length, 3);
+});
+
+test('small words still count when "not" is checked', () => {
+  const ok = (box, ...said) => Boolean(checkDrawing({ kind: 'map', title: '', boxes: [box] }, said));
+  assert.ok(!ok('The people got well', 'The people did not get well.'));
+  assert.ok(!ok('Everyone could go', 'Nobody could go.'));
+  assert.equal(checkMeaning('to go', 'go'), null);
+});

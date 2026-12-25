@@ -139,6 +139,7 @@ if (process.argv[1] === import.meta.filename) {
   await t.say('make them green', /Made it green/);
   await t.say('highlight a word that means jumped', /Highlighted “leapt” for “jumped”/);
   await t.say('A synonym for damp is moist', /Wrote “= moist” by “damp” on page 1/);
+  await t.say('A synonym for damp is moist', /already there/);
   await t.say('What does amphibians mean?', /amphibians?: /);
   assert.ok(await t.count('#word-senses .part') > 0);
   await t.shot('2-passages');
