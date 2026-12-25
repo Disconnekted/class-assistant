@@ -55,7 +55,10 @@ export function countedParagraphs(text, page) {
   const NUMBER = /^\s*\(?\d{1,2}\s*[.)]\s/;
   const numbered = all.some((range) => words(range).split(/\s+/).length > 25 && !TASK.test(words(range))) ? [] : all.filter((range) => NUMBER.test(words(range)) && !/\?["”’)]*\s*$/.test(words(range)));
   const told = numbered.filter((range) => { const said = words(range).replace(NUMBER, ''); return said.split(/\s+/).length >= 12 && !/_{3}|…|\s[a-e]\s?[.)]\s/i.test(said) && !TASK.test(said) && !/^(?:explain|describe|name|list|compare|why|how|what)\b/i.test(said); });
-  const isNumbered = (range) => told.length > numbered.length / 2 && numbered.includes(range);
+  // Each exercise starts at 1 again, and is judged on its own.
+  const runs = [];
+  for (const range of numbered) if (!runs.length || /^\s*\(?1\s*[.)]/.test(words(range))) runs.push([range]); else runs.at(-1).push(range);
+  const isNumbered = (range) => runs.some((run) => run.includes(range) && run.filter((one) => told.includes(one)).length > run.length / 2);
   const others = all.filter((range) => long(range) || isNumbered(range) || !TASK.test(words(range)));
   const isReal = (range, i) => !isLabel(words(range), others[i + 1] && words(others[i + 1]));
   const first = others.findIndex((range, i) => isReal(range, i) || words(range).trim().split('\n').length > 2);
@@ -70,6 +73,7 @@ export function countedParagraphs(text, page) {
  */
 export function placesAt(read, page, at, here) {
   const pick = (list, spans, name, where) => {
+    if (!list.length) return { message: "I couldn't find a passage on this page." };
     const ranges = [];
     for (const span of spans) {
       const [a, b] = span.map((i) => (i < 0 ? list.length + i : i)).sort((x, y) => x - y);

@@ -93,5 +93,7 @@ test('the title under a larger blue label, and worksheets', () => {
   const numbered = ['1. Many pupils carry heavy bags every day. Their backs begin to hurt after a while.', '2. Some pupils buy sweets after school. They are not hungry for dinner later on.'];
   const mixed = [numbered[0], '2. What can schools do about it? They can give every pupil a locker near the classroom.', numbered[1].replace('2.', '3.')];
   assert.deepEqual(counted(make(...mixed.map((words) => [words, 11]))), mixed);
+  const short = ['1. School uniforms save time in the morning.', '2. School lunches should be free for everyone.'];
+  assert.deepEqual(counted(make(...[...numbered, ...short].map((words) => [words, 11]))), numbered);
   assert.deepEqual(counted(make(...numbered.map((words) => [words, 11]), ['3. What does the writer think?', 11], ['a ) yes it is good b ) no it is not good', 11])), numbered);
 });

@@ -1,7 +1,7 @@
 {
-  "version": "0.13.1",
+  "version": "0.13.2",
   "needs": 1,
-  "notes": "The title of a passage is found under its label, and numbered paragraphs are counted.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.13.1.update",
-  "sha256": "24af306c45d87efac4cdf182ad52a5843470fce8bf739e6606cdf770576f9a06"
+  "notes": "Numbered paragraphs on worksheet pages are counted.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.13.2.update",
+  "sha256": "84310d6ed215e066a9ec9499c5f3f93f17ebbadfd90938800380a5a6f7315dca"
 }
