@@ -13,7 +13,7 @@ symlinkSync(path.resolve(model), path.join(profile, 'speech'));
 const t = await launch({ profile, extra: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${path.resolve(wav)}%noloop`] });
 if (pdf) await t.openFile(path.resolve(pdf)); else { await t.page.click('#sample'); await t.ready(); }
 const began = Date.now();
-await t.page.click('#listen');
+if (process.env.BY_HAND) { await t.page.click('#listen'); await t.page.waitForTimeout(500); await t.page.click('#listen'); } // it starts by itself
 await t.page.waitForFunction(() => document.querySelector('#listen').getAttribute('aria-pressed') === 'true', null, { timeout: 30000 });
 console.log(`listening after ${Date.now() - began} ms`);
 await t.page.waitForTimeout(Number(seconds) * 1000);

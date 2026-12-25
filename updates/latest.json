@@ -1,7 +1,7 @@
 {
-  "version": "0.7.0",
+  "version": "0.8.0",
   "needs": 1,
-  "notes": "",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.7.0.update",
-  "sha256": "c64b5b6476334dca66d2909cff8d29713b42bacf359ceedb427a96f2ae1a48eb"
+  "notes": "It listens by itself, and marks transition words, main ideas and supporting details.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.8.0.update",
+  "sha256": "28ed930b062f0753152478517bfdb8b438f91358c77632ef60cacc6cc83f5894"
 }

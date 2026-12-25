@@ -218,3 +218,17 @@ test('deleting marks and undoing, in many words', () => {
   assert.deepEqual(read('undo everything'), { action: 'undo', all: true });
   for (const said of ['Can you take the books back to the library?', 'Did you undo your seatbelt?', 'Clear your desks please.', 'Bring your books back tomorrow.']) assert.equal(parseInstruction(said, { now, spoken: true }).commands.some(({ action }) => ['undo', 'erase'].includes(action)), false, said);
 });
+
+test('the ways a teacher names what to mark', () => {
+  const read = (said, spoken = true) => { const { action, ideas, scope, grammar, word, write, opposite, incomplete } = parseInstruction(said, { now, spoken }).commands[0] ?? {}; return JSON.parse(JSON.stringify({ action, ideas, scope, name: grammar?.name, word, write, opposite, incomplete })); };
+  assert.deepEqual(read('Underline the transition words.'), { action: 'markWords', scope: {}, name: 'transition words' });
+  assert.deepEqual(read('Underline the main ideas.'), { action: 'markIdeas', ideas: ['main'], scope: {} });
+  assert.deepEqual(read('Highlight all the supporting details in paragraph two.'), { action: 'markIdeas', ideas: ['details'], scope: { kind: 'paragraph', index: 1 } });
+  assert.deepEqual(read('Underline the main idea and the supporting details'), { action: 'markIdeas', ideas: ['main', 'details'], scope: {} });
+  assert.deepEqual(read('Synonym for damp.'), { action: 'define', word: 'damp', write: true });
+  assert.deepEqual(read('Opposite of small'), { action: 'define', word: 'small', write: true, opposite: true });
+  assert.deepEqual(read('Underline here.'), { action: 'mark', incomplete: true });
+  assert.equal(parseInstruction('Highlight the frog leapt here', { now, spoken: true }).commands[0].readings.some(({ target }) => target === 'the frog leapt'), true);
+  assert.equal(parseInstruction('The key word here is amphibians', { now, spoken: true }).commands[0].attend, true);
+  assert.equal(parseInstruction('This sentence is important: the frog leapt above the water', { now, spoken: true }).commands[0].attend, true);
+});

@@ -137,6 +137,7 @@ async function openPdf({ id, name, bytes, classId, marks: saved = [], page = 1 }
     await doc.reading;
     if (current !== doc) return;
     showPageNumber();
+    startListening();
     if (doc.unread.size) await readScans(doc);
     if (current !== doc) return;
     if (/^Reading /.test($('message').textContent)) doc.read.normalized.codes.length ? say('Ready. Type an instruction, or press Listen.') : warn(SCAN);
@@ -286,7 +287,7 @@ const actions = {
     if (!read.normalized.codes.length) return { message: unread.size ? "I'm still reading these scanned pages. Try again in a moment." : SCAN };
     const located = command.place ? await locatePlace(read, command.place) : await locate(read, command);
     if (command.attend && !(located.sure && located.exact)) return { ignore: true, message: '' };
-    if (command.loose && !(located.sure || command.about?.named)) return { ignore: command.spoken, message: located.message };
+    if (command.loose && !(located.sure || located.idea || command.about?.named)) return { ignore: command.spoken, message: located.message };
     if (!located.places) return { message: `${located.message}${unread.size ? ` I still have ${plural(unread.size, 'scanned page')} to read.` : ''}` };
     const { places, options, sure } = located;
     const { style } = command, word = DONE[style];
@@ -303,6 +304,7 @@ const actions = {
     const text = chosen[0].marks[0].text;
     let message = `${word} on page ${page}.`;
     if (chosen.length > 1) message = `${word} ${plural(chosen.length, 'place')}.`;
+    else if (located.idea) message = `${word} the main idea on page ${page}.`;
     else if (!sure || located.closest) message = `${word} the closest match on page ${page}: “${shorten(text)}”`;
     else if (all.length > 1) message = `${word} on page ${page}. Those words appear ${all.length} times.`;
     if (chosen.length === 1 && all.length > 1) choice = { options: all.slice(0, sure ? undefined : 5), index: all.indexOf(chosen[0]), before, made, word, all: sure };
@@ -351,6 +353,30 @@ const actions = {
     change([...marks, ...places.flatMap((place) => marksFor(style, place, colorFor(style, color)))], '', synonymOf ? 'those words' : `the ${name}`);
     viewer.reveal(boxesFor(read, places[0])[0]);
     return { done: true, message: synonymOf ? `${DONE[style]} ${plural(places.length, 'word')} for “${synonymOf}”.` : `${DONE[style]} ${places.length} ${name}.` };
+  },
+
+  /** Main ideas and supporting details, paragraph by paragraph. */
+  async markIdeas({ style, ideas, scope, color }) {
+    const { read } = current;
+    const range = scopeRange(read, scope);
+    if (!range) return { message: `I couldn't find that ${scope.kind ?? 'page'}.` };
+    const parts = unitsOf(read.text, range, 'paragraph').filter((part) => !/^\s*\(?\d+\s*[.)]|_{3}/.test(read.text.slice(part.start, part.end)) && unitsOf(read.text, part, 'sentence').length >= 2);
+    if (!parts.length) return { message: 'I need a paragraph with a few sentences for that.' };
+    const own = colorFor(style, color), other = style === 'highlight' ? COLORS.green : INKS.blue;
+    const made = [], counts = { main: 0, details: 0 };
+    for (const part of parts) {
+      for (const idea of ideas) {
+        const places = idea === 'main' ? (await meanings.mainIdeas(read.text, part)).slice(0, 1) : await meanings.details(read.text, part);
+        counts[idea] += places.length;
+        for (const { start, end } of places) made.push(...marksFor(style, { start, end }, ideas.length > 1 && idea === 'details' ? other : own));
+      }
+    }
+    if (read !== current?.read) return { ignore: true, message: '' };
+    if (!made.length) return { message: `I found no ${ideas.includes('main') ? 'main ideas' : 'supporting details'} there.` };
+    const what = ideas.map((idea) => plural(counts[idea], idea === 'main' ? 'main idea' : 'supporting detail')).join(' and ');
+    change([...marks, ...made], '', `the ${ideas.length > 1 ? 'main ideas and details' : ideas[0] === 'main' ? 'main ideas' : 'supporting details'}`);
+    viewer.reveal(made[0].boxes?.[0] ?? boxesFor(read, parts[0])[0]);
+    return { done: true, message: `${DONE[style]} ${what}.` };
   },
 
   async recolor({ color }) {
@@ -402,7 +428,7 @@ const actions = {
     return { done: true, message: `Wrote “${`${sign} ${shorten(text)}`.trim()}” by “${word}” on page ${page}.` };
   },
 
-  async define({ word, opposite }) { return showWord(word, opposite); },
+  async define({ word, opposite, write }) { return showWord(word, opposite, write); },
 
   async mainIdea({ text, scope }) {
     const { read } = current;
@@ -591,7 +617,8 @@ async function locatePlace(read, place) {
   }
   if (place.gist) {
     const part = place.paragraph !== null ? unitsOf(read.text, range, 'paragraph').at(place.paragraph) : scopeRange(read, { ...place, kind: 'paragraph' });
-    return at(part && await meanings.gist(read.text, part), "I couldn't find that paragraph.");
+    const likely = part ? (await meanings.mainIdeas(read.text, part)).slice(0, 3) : [];
+    return likely.length ? { places: likely.map(({ start, end }) => ({ start, end })), options: place, sure: false, idea: true } : { message: "I couldn't find that paragraph." };
   }
   if (place.kind === 'title') return at(titleOf(read.text, range), "I couldn't find a title on this page.");
   if (place.relative !== undefined) {
@@ -754,7 +781,7 @@ async function listedMeaning(word) {
   return null;
 }
 
-async function showWord(word, wantsOpposite) {
+async function showWord(word, wantsOpposite, writeIt) {
   let place = null;
   if (current?.read) { const { places, sure } = locateWords(current.read, { readings: [{ target: word }] }); if (places && sure) place = nearest(current.read, places); }
   const sentence = place && neighbour(current.read, place, 0, 'sentence');
@@ -780,6 +807,14 @@ async function showWord(word, wantsOpposite) {
     return block;
   }));
   const against = senses.flatMap((sense) => sense.opposite)[0];
+  if (writeIt && place && senses.length) {
+    // "Synonym for damp" while teaching: write the best one by the word. The others stay on the buttons.
+    const best = wantsOpposite ? [against].filter(Boolean) : senses.map(synonymsOf).find((list) => list.length)?.slice(0, 2) ?? [];
+    if (best.length) {
+      const sign = wantsOpposite ? '≠' : '=', words = best.join(', ');
+      return { done: true, message: `Wrote “${sign} ${words}” by “${word}” on page ${await noteByWord(place, `${sign} ${words}`, `${word} ${sign} ${words}`)}.` };
+    }
+  }
   if (wantsOpposite) return { done: true, message: against ? `The opposite of ${word} is ${against}.` : `I don't know an opposite of ${word}.` };
   if (listed) {
     const block = document.createElement('div');
@@ -1065,6 +1100,15 @@ async function follow(text, item, outcome, before) {
   if (result.done) { item.classList.add('done'); show(result); }
   outcome.textContent = result.heard || result.done ? result.messages.join(' ') : '';
 }
+
+/** Listens as soon as a PDF is open, once listening has been set up. */
+const listensAlone = () => localStorage.getItem('listen') !== 'by hand';
+async function startListening() {
+  if (!listensAlone() || listener.state !== 'off') return;
+  if ((await desktop.speech.status()).ready && current && listener.state === 'off') listener.start($('microphone').value);
+}
+$('listen-alone').checked = listensAlone();
+$('listen-alone').onchange = () => { localStorage.setItem('listen', $('listen-alone').checked ? 'alone' : 'by hand'); };
 
 async function toggleListening() {
   if (listener.state === 'on') { listener.stop(); say('Stopped listening.'); return; }

@@ -146,6 +146,14 @@ if (process.argv[1] === import.meta.filename) {
   await page.click('#undo');
   assert.equal(await t.count('polygon:not(.found)'), all);
 
+  await t.say('underline the transition words', /Underlined \d+ transition words/);
+  await t.say('Underline the main ideas', /Underlined \d+ main ideas/);
+  await t.say('highlight the supporting details', /Highlighted \d+ supporting details/);
+  await t.say('highlight the main idea and supporting details in paragraph one', /1 main idea and \d+ supporting details/);
+  await t.shot('3-ideas');
+  await t.say('Synonym for damp', /Wrote “= moist, .+” by “damp”/);
+  await t.say('Opposite of small', /Wrote “≠ large” by “small”/);
+
   // Deleting and undoing by typing
   const askFor = async (text) => { await t.page.fill('#command', text); await t.page.press('#command', 'Enter'); await t.page.waitForSelector('#ask:not([hidden])'); };
   const onPage = () => t.count('.mark:not(.found), polygon:not(.found)');

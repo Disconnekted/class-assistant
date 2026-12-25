@@ -2,7 +2,7 @@
 // The same words can be read in more than one way ("...in green" may be a colour or part of the
 // sentence), so marking instructions carry every reading and the search picks the one in the PDF.
 
-import { readGrammar, readWordTalk } from './language.mjs';
+import { readGrammar, readIdeas, readWordTalk } from './language.mjs';
 import { readTask } from './tasks.mjs';
 
 export const COLORS = {
@@ -53,7 +53,7 @@ const VERBS = [
   { action: 'another', pattern: /^\W*(?:no[,.\s]+)?(?:not\s+that(?:\s+one)?|the\s+other\s+(?:one|place)|(?:that['’]?s\s+(?:the\s+)?)?wrong\s+(?:one|place|sentence|part)|(?:show|try)\s+(?:me\s+)?another(?:\s+one)?)\W*$/gi },
   { action: 'open', pattern: /\b(?:open|take\s+out|get\s+out|bring\s+up|switch\s+to)\s+(?:up\s+)?(?:your|the|our)\s+/gi },
   { action: 'highlight', pattern: new RegExp(`${NOT_A_NOUN}\\bhigh[\\s-]?light(?:s|ing)?\\b`, 'gi') },
-  { action: 'underline', pattern: new RegExp(`${NOT_A_NOUN}\\bunder[\\s-]?lin(?:e|es|ed|ing)\\b`, 'gi') },
+  { action: 'underline', pattern: new RegExp(`${NOT_A_NOUN}\\bunder[\\s-]?lin(?:e|es|ed|ing)\\b|^\\W*(?:(?:okay|now|and|please|everyone|everybody|so)[\\s,]+)*underlying\\b`, 'gi') }, // "underlying" is how it is often misheard
   { action: 'note', pattern: /\b(?:write|add|make|put|leave|jot(?:\s+down)?)\s+(?:(?:down|in|yourself)\s+)?(?:a\s+)?(?:quick\s+|short\s+|little\s+)?(?:note|comment)\b/gi },
   { action: 'note', pattern: /\bwrite(?:\s+down)?\s+(?=\S.*\b(?:next to|beside)\s)/gi },
   { action: 'answer', pattern: new RegExp(`\\b(?:for|in|on|under|to|at)?\\s*${QUESTION}[\\s,:]+(?:please\\s+|you\\s+(?:can|should)\\s+|just\\s+)?${WRITE}\\s+`, 'gi') },
@@ -265,6 +265,9 @@ function readMark(style, lead, rest, spoken) {
   const place = readPlace(rest);
   if (place) return [{ action: 'mark', style, place: { ...start, ...place } }];
 
+  if (/^[\s,]*(?:right\s+)?here[\s.,!…]*$/i.test(rest)) return [{ action: 'mark', style, incomplete: true }];
+  const ideas = readIdeas(rest);
+  if (ideas) return [{ action: 'markIdeas', style, ...ideas, ...colorIn(rest.match(/\b(?:in|with)\s+\w+[\s.!]*$/i)?.[0] ?? ''), ...(start.page && { scope: { ...ideas.scope, page: start.page } }) }];
   const grammar = readGrammar(rest);
   if (grammar) return [{ action: 'markWords', style, ...grammar, ...colorIn(rest.match(/\b(?:in|with)\s+\w+[\s.!]*$/i)?.[0] ?? ''), ...(start.page && { scope: { ...grammar.scope, page: start.page } }) }];
   const named = !/\b(?:find|see|look\s+at|read|take)\s/i.test(lead) && readNamedPlace(rest);

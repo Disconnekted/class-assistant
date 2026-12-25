@@ -19,10 +19,11 @@ const GRAMMAR = [
   [/^(?:action\s+(?:verbs?|words?)|verbs?|doing\s+words?)$/, { match: '#Verb', name: 'verbs' }],
   [/^comparatives?$/, { match: '#Comparative', name: 'comparatives' }],
   [/^superlatives?$/, { match: '#Superlative', name: 'superlatives' }],
-  [/^(?:adjectives?|describing\s+words?)$/, { match: '#Adjective', name: 'adjectives' }],
+  [/^(?:adjectives?|describing\s+words?)$/, { match: '#Adjective', extra: 'adjectives', name: 'adjectives' }],
   [/^adverbs?$/, { match: '#Adverb', name: 'adverbs' }],
   [/^prepositions?$/, { match: '#Preposition', name: 'prepositions' }],
-  [/^(?:conjunctions?|connectives?|connectors?|linking\s+words?|transition(?:al)?\s+words?)$/, { match: '#Conjunction', extra: 'linking', name: 'linking words' }],
+  [/^(?:transitions?|(?:transition(?:al)?|signal)\s+(?:words?|phrases?)(?:\s+and\s+phrases)?)$/, { transitions: true, name: 'transition words' }],
+  [/^(?:conjunctions?|connectives?|connectors?|linking\s+words?)$/, { match: '#Conjunction', extra: 'linking', name: 'linking words' }],
   [/^(?:contractions?)$/, { match: '@hasContraction', name: 'contractions' }],
   [/^(?:passives?|passive\s+(?:voice|verbs?))$/, { match: '#Copula #Adverb? #PastTense', whole: true, name: 'passive verbs' }],
   [/^subjects?$/, { subject: true, name: 'subjects' }],
@@ -31,8 +32,18 @@ const GRAMMAR = [
   [/^(?:difficult|hard|tricky|challenging|unfamiliar|new)\s+(?:words?|vocabulary)$/, { rare: true, name: 'less common words' }],
 ];
 const GRAMMAR_NAMES = '(?:proper\\s+nouns?|names?|nouns?|pronouns?|(?:past|present)\\s+tense(?:\\s+verbs?)?|(?:verbs?|words?)\\s+in\\s+(?:the\\s+)?(?:past|present)(?:\\s+tense)?|modals?(?:\\s+verbs?)?|gerunds?|-?ing\\s+(?:words?|verbs?|forms?)'
-  + '|(?:action|doing|describing|linking|transition(?:al)?)\\s+(?:words?|verbs?)|verbs?|comparatives?|superlatives?|adjectives?|adverbs?|prepositions?|conjunctions?|connectives?|connectors?|contractions?|passives?|passive\\s+(?:voice|verbs?)|numbers?|subjects?|(?:difficult|key|important|hard|tricky|challenging|unfamiliar|new)\\s+(?:words?|vocabulary|terms?))';
+  + '|(?:transition(?:al)?|signal)\\s+(?:words?|phrases?)(?:\\s+and\\s+phrases)?|transitions?|(?:action|doing|describing|linking)\\s+(?:words?|verbs?)|verbs?|comparatives?|superlatives?|adjectives?|adverbs?|prepositions?|conjunctions?|connectives?|connectors?|contractions?|passives?|passive\\s+(?:voice|verbs?)|numbers?|subjects?|(?:difficult|key|important|hard|tricky|challenging|unfamiliar|new)\\s+(?:words?|vocabulary|terms?))';
 const LINKING = /^(?:however|therefore|although|though|moreover|furthermore|because|since|unless|while|whereas|meanwhile|finally|firstly|secondly|then|also|instead|besides|consequently|thus|hence|nevertheless|if|when|after|before|until)$/i;
+
+// Words that lead from one idea to the next. Those in STARTING only do so at the start of a sentence.
+const TRANSITIONS = ['for example', 'for instance', 'such as', 'in addition', 'in addition to', 'additionally', 'furthermore', 'moreover', 'besides', 'as well as', 'not only', 'however', 'nevertheless', 'nonetheless', 'on the one hand', 'on the other hand',
+  'in contrast', 'by contrast', 'in comparison', 'by comparison', 'instead', 'instead of', 'rather than', 'although', 'even though', 'even so', 'despite', 'in spite of', 'whereas', 'similarly', 'likewise', 'in the same way',
+  'because', 'because of', 'since then', 'due to', 'as a result', 'as a result of', 'therefore', 'thus', 'hence', 'consequently', 'for this reason', 'for these reasons', 'that is why', 'this is why', 'so that', 'in order to',
+  'meanwhile', 'at the same time', 'at first', 'at last', 'in the end', 'after that', 'before that', 'later on', 'afterwards', 'eventually', 'finally', 'in fact', 'in reality', 'in particular', 'especially', 'above all', 'most importantly', 'more importantly',
+  'in other words', 'in short', 'in conclusion', 'in summary', 'to sum up', 'to conclude', 'overall', 'in general', 'unless', 'otherwise', 'even if', 'as long as', 'according to'];
+const STARTING = ['first', 'firstly', 'first of all', 'to begin with', 'second', 'secondly', 'third', 'thirdly', 'next', 'then', 'later', 'last', 'lastly', 'also', 'but', 'yet', 'so', 'still', 'while', 'since', 'when', 'after', 'before', 'until', 'once', 'if', 'unlike', 'like', 'another', 'today', 'now', 'soon', 'suddenly', 'clearly', 'of course', 'as'];
+const phrases = (list) => [...list].sort((a, b) => b.length - a.length).map((words) => words.replaceAll(' ', '\\s+')).join('|');
+const TRANSITION = new RegExp(`(?<=^|[.!?:;]["”’)]*\\s+|\\n\\s*["“]?)(?:${phrases([...STARTING, ...TRANSITIONS])})(?![\\p{L}’'-])|(?<![\\p{L}’'-])(?:${phrases(TRANSITIONS)})(?![\\p{L}’'-])`, 'giu');
 
 /** "In the second paragraph", "in this sentence", "on page 3". */
 const SCOPE = `(?:\\s+(?:in|on|of|from|for)\\s+(?:(?:the|this|that)\\s+)?(?:(?:whole\\s+)?(?<nth>${ORDINAL}|next)?\\s*(?<unit>sentence|paragraph)(?:\\s+(?<count>${NUMBER}))?|(?:text|passage|story|page|worksheet|reading)))?(?:\\s+(?:on|of|from)\\s+(?:page\\s+(?<page>\\d+|${NUMBERS.join('|')})|(?:the|this)\\s+page))?`;
@@ -46,6 +57,19 @@ function scopeOf({ nth, unit, count, page }) {
 }
 const clean = (text) => text.trim().replace(/^[\s"“”'‘’,:]+|[\s"“”'‘’.,:;!?]+$/g, '').replace(/^(?:the\s+)?(?:words?|phrase)\s+["“'‘]?(?=\S)/i, '').trim();
 const WORDS = '["“\'‘]?[\\w\'’-]+(?:\\s+[\\w\'’-]+){0,3}?["”\'’]?';
+
+/** "The main ideas", "all the supporting details in paragraph two", "the main idea and the supporting details". Null if it isn't about these. */
+export function readIdeas(rest) {
+  const text = rest.trim().replace(/[\s,.!]+$/, '').replace(/[\s,]+(?:please|everyone|everybody|now|for me|class|here)$/i, '').replace(/\s+(?:in|with)\s+(?:red|blue|green|yellow|pink|orange|purple)$/i, '');
+  const main = '(?:main|key|central|big|most\\s+important)\\s+(?:idea|point)s?|topic\\s+sentences?';
+  const details = '(?:the\\s+)?(?:supporting|supportive|key|important)\\s+(?:details?|sentences?|ideas?|points?|facts?|evidence|examples?|reasons?)|details|evidence';
+  const match = text.match(new RegExp(`^(?:all\\s+(?:of\\s+)?)?(?:(?:the|its|their|each|every)\\s+)?(?:(?<main>${main})(?:(?:,|\\s+and|\\s+with|\\s*/)\\s*(?:its\\s+|their\\s+)?(?<both>${details}))?|(?<details>${details}))${SCOPE}$`, 'i'));
+  if (!match) return null;
+  const { main: first, both, details: only } = match.groups;
+  // One main idea is looked for in one paragraph, elsewhere.
+  if (first && !both && !/s$/i.test(first) && !/^(?:each|every|all)\b/i.test(text)) return null;
+  return { ideas: [...(first ? ['main'] : []), ...(both || only ? ['details'] : [])], scope: scopeOf(match.groups) };
+}
 
 /** Which words to mark, when they are named by their grammar. `rest` is what follows "highlight". */
 export function readGrammar(rest) {
@@ -71,7 +95,7 @@ const NOT_WORDS = /^(?:it|that|this|which|what|he|she|they|we|you|i|there|here|t
 const PARTS = '(?:(?:proper\\s+)?noun|verb|adjective|adverb|pronoun|preposition|conjunction|phrasal\\s+verb|idiom|metaphor|simile|(?:past|present|future)\\s+tense|past\\s+participle|gerund|comparative|superlative|subject|object|plural|topic\\s+sentence|linking\\s+word|transition\\s+word)';
 // "The answer is a noun" and "the author is someone who..." are about the lesson, not about a word on the page.
 const NOT_PASSAGE = /^(?:(?:the|an?|this|that|our|your)\s+)?(?:answer|question|author|writer|homework|word|one|main\s+idea|test|lesson|topic|first|second|next|last)\b/i;
-const OPENING = '^[\\s,]*(?:(?:okay|ok|so|and|now|right|good|yes|remember|class|everyone|here)[\\s,]+)*';
+const OPENING = '^[\\s,]*(?:(?:okay|ok|so|and|now|right|good|yes|remember|class|everyone|everybody|here)[\\s,]+)*';
 
 /**
  * What a sentence says about words. @returns {object|null} A command:
@@ -95,6 +119,10 @@ export function readWordTalk(sentence, { spoken = false } = {}) {
     const words = readGrammar(match.groups.rest);
     if (words?.synonymOf && !/^(?:an?\s+|another\s+|the\s+)?(?:synonym|word)s?\s+for\b/i.test(match.groups.rest)) return { action: 'markWords', style: 'highlight', ...words };
   }
+  if ((match = say(`(?:an?\\s+|the\\s+|another\\s+|some\\s+)?(?<kind>synonyms?|antonyms?|opposites?|(?:an)?other\\s+words?|meaning|definition)\\s+(?:for|of)\\s+(?:the\\s+word\\s+)?(?<word>[\\w'’-]+(?:\\s+[\\w'’-]+)?)(?:\\s+here)?$`))) {
+    const opposite = /antonym|opposite/i.test(match.groups.kind);
+    return { action: 'define', word: clean(match.groups.word), ...(opposite && { opposite: true }), ...(!/meaning|definition/i.test(match.groups.kind) && { write: true }) };
+  }
   if ((match = say(`(?:(?:who\\s+)?(?:can|could|does|do|who|knows)\\s+(?:you|anyone|anybody|someone|somebody|knows?|us)?\\s*(?:please\\s+)?(?:know\\s+|tell\\s+us\\s+|tell\\s+me\\s+|give\\s+me\\s+|think\\s+of\\s+|find\\s+|say\\s+)?)?(?:(?:what(?:['’]?s|\\s+is|\\s+are|\\s+would\\s+be)|find|give\\s+(?:me|us)|show\\s+(?:me|us)|look\\s+up|think\\s+of|tell\\s+me)\\s+)?(?:an?|another|some|the)?\\s*(?:other\\s+)?(?<kind>synonyms?|antonyms?|opposites?|word|meaning|definition)\\s+(?:for|of)\\s+(?<word>${WORDS})(?:\\s+(?:in|on)\\s+(?:the|this)\\s+(?:text|passage|page|paragraph|sentence))?$`))
     && !/\s(?:is|would|could|might)\s/i.test(` ${match.groups.word} `) && (asks || /^\W*(?:\w+\s+){0,2}(?:what|find|give|show|look|think|tell|who|can|could)\b/i.test(text) || (!spoken && !/^the\b/i.test(text)))) return { action: 'define', word: clean(match.groups.word), ...(/antonym|opposite/i.test(match.groups.kind) && { opposite: true }) };
   if ((match = say(`(?:(?:and\\s+)?what\\s+(?:does|do)\\s+(?<word>${WORDS})\\s+mean(?:\\s+(?:here|in\\s+(?:this\\s+(?:sentence|context|paragraph)|korean|english)))?|define\\s+(?<word2>${WORDS}))$`))) {
@@ -104,6 +132,8 @@ export function readWordTalk(sentence, { spoken = false } = {}) {
   if (asks) return null;
 
   // Statements
+  if ((match = say(`(?:the\\s+)?(?:key|important|main)\\s+(?:(?<kind>word|phrase|expression)s?|sentence|line|part)(?:\\s+(?:here|in\\s+(?:this|the)\\s+\\w+))?\\s+(?:is|are)[\\s,:]+(?<what>.+)$`))) return { action: 'attend', what: `the ${match.groups.kind ?? 'sentence'} ${match.groups.what}` };
+  if ((match = say(`(?:(?:this|the\\s+next)\\s+(?:sentence|line|part)\\s+is\\s+(?:very\\s+|really\\s+|so\\s+)?(?:important|useful|key)|(?:remember|read)\\s+(?:this|the\\s+next)\\s+(?:sentence|line|part))[\\s,.:]+(?<what>\\S+\\s+\\S+\\s+\\S.*)$`))) return { action: 'attend', what: `the sentence ${match.groups.what}` };
   if ((match = say(`(?:an?|another|the|one)\\s+(?:good\\s+|possible\\s+)?(?<kind>synonym|antonym|opposite|word)\\s+(?:for|of)\\s+(?<word>${WORDS})\\s+(?:is|would\\s+be|could\\s+be|might\\s+be)\\s+(?<other>.+)$`))) return meaning(match.groups.word, match.groups.other, /antonym|opposite/i.test(match.groups.kind) ? '≠' : '=');
   if ((match = say(`(?<other>${WORDS})\\s+is\\s+(?:an?|another|the)\\s+(?:good\\s+)?(?<kind>synonym|antonym|opposite|word)\\s+(?:for|of)\\s+(?<word>${WORDS})$`))) return meaning(match.groups.word, match.groups.other, /antonym|opposite/i.test(match.groups.kind) ? '≠' : '=');
   if ((match = say(`(?<word>${WORDS})\\s+(?:here\\s+)?(?:just\\s+|basically\\s+|really\\s+)?means\\s+(?:the\\s+same\\s+(?:thing\\s+)?as\\s+|something\\s+like\\s+|that\\s+(?:something|someone|it)\\s+is\\s+)?(?<other>.+)$`))) return meaning(match.groups.word, match.groups.other);
@@ -142,6 +172,7 @@ function subjects(nlp, text, range) {
 export function findGrammar(nlp, text, range, rule) {
   if (rule.any) return rule.any.flatMap((one) => findGrammar(nlp, text, range, one)).sort((a, b) => a.start - b.start);
   if (rule.subject) return subjects(nlp, text, range);
+  if (rule.transitions) return [...text.slice(range.start, range.end).matchAll(TRANSITION)].map((match) => ({ start: range.start + match.index, end: range.start + match.index + match[0].length }));
   const doc = nlp(flat(text.slice(range.start, range.end)));
   let found = doc.match(rule.match);
   if (rule.not) found = found.not(rule.not);
@@ -155,6 +186,17 @@ export function findGrammar(nlp, text, range, rule) {
     for (const phrase of doc.terms().json({ offset: true })) for (const term of phrase.terms) {
       if (LINKING.test(term.text) && !words.some(({ start }) => start === spot(term).start)) words.push(spot(term));
     }
+  }
+  if (rule.extra === 'adjectives') {
+    // "Early in the morning" and "pushed hard against" say how or when, so they are adverbs there.
+    for (let i = words.length - 1; i >= 0; i--) {
+      const { start, end } = trimWord(text, words[i].start, words[i].end) ?? words[i];
+      if (/^(?:early|late|hard|fast)$/i.test(text.slice(start, end)) && /^(?:\s+(?:in|on|at|against|to|for|into)\b|[.,;!])/.test(text.slice(end, end + 12)) && !/\b(?:is|are|was|were|be|been|very|too|so)\s+$/i.test(text.slice(Math.max(0, start - 8), start))) words.splice(i, 1);
+    }
+    // the library calls "back" in "its back legs" a noun
+    for (const { terms } of doc.json({ offset: true })) terms.forEach((term, i) => {
+      if (/^(?:back|front|left|right)$/.test(term.normal) && terms[i + 1]?.tags.includes('Noun') && /\s$/.test(term.post) && !words.some(({ start }) => start === spot(term).start)) words.push(spot(term));
+    });
   }
   return words.map(({ start, end }) => trimWord(text, start, end)).filter(Boolean).sort((a, b) => a.start - b.start)
     .filter((word, i, all) => i === 0 || word.start >= all[i - 1].end);

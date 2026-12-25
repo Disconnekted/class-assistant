@@ -113,17 +113,41 @@ export class MeaningFinder {
     return others.map((other) => alike(this.#vectors.get(text), this.#vectors.get(other)));
   }
 
-  /** The sentence that says most of what a stretch of text says. */
-  async gist(text, range) {
+  /** The sentences of a paragraph, the one most likely to be its main idea first: right about four times in five. */
+  async mainIdeas(text, range) {
     const list = passages(text, range);
-    if (!list.length) return null;
+    if (!list.length) return [];
     await this.#learn(list.map((passage) => passage.text));
     const vectors = list.map((passage) => this.#vectors.get(passage.text));
-    const middle = vectors[0].map((_, d) => vectors.reduce((sum, vector) => sum + vector[d], 0));
-    // Writers often put the main idea first.
-    const worth = vectors.map((vector, i) => alike(vector, middle) / vectors.length + (i === 0 ? 0.05 : 0));
-    return list[worth.indexOf(Math.max(...worth))];
+    return list.map((passage, i) => {
+      const others = vectors.reduce((sum, vector, j) => sum + (i === j ? 0 : alike(vectors[i], vector)), 0) / Math.max(1, list.length - 1);
+      return { ...passage, worth: 0.5 * others + clues(passage.text, i, list) };
+    }).sort((a, b) => b.worth - a.worth);
   }
+
+  /** The sentences of a paragraph that support its main idea, in order. */
+  async details(text, range) {
+    const [main, ...rest] = await this.mainIdeas(text, range);
+    if (!main) return [];
+    const near = await this.alike(main.text, rest.map((passage) => passage.text));
+    return rest.filter((passage, i) => !passage.text.endsWith('?') && near[i] + (FACT.test(passage.text) ? 0.1 : 0) >= 0.15).sort((a, b) => a.start - b.start);
+  }
+}
+
+// How writers show which sentence is the main idea. Chosen on practice paragraphs and checked on others.
+const FACT = /\d|\b(?:two|three|four|five|six|seven|eight|nine|ten|dozen|hundred|thousand|million|half|third)s?\b|\b(?:also|such as|for example|for instance)\b/i;
+const CLUES = [
+  [0.2, /^(?:for (?:all )?these reasons|therefore|in (?:short|conclusion|summary|fact)|overall|as a result|clearly|so,|that is why|this (?:shows|means)|to sum up)\b/i],
+  [-0.05, /^(?:for (?:example|instance)|also|in addition|another|they also|on the (?:one|other) hand|some|others|one study|before|after|during|today|now|last \w+|in \d{4}|when)\b|\b(?:also|such as|for example)\b/i],
+  [-0.05, /\d|\b(?:two|three|four|five|six|seven|eight|nine|ten|dozen|hundred|thousand|million|half|third)s?\b/i],
+  [-0.05, /(?<=\s)(?!I\b)\p{Lu}\p{L}+/u], // a name
+  [0.05, /\b(?:important|should|must|many|several|both|useful|dangerous|not (?:as|always)|never|ways?|reasons?|helpful|well adapted|changed|most)\b/i],
+  [-0.5, /\?$/],
+];
+const TURN = /^(?:however|but|yet|in fact|in reality|actually|instead|these days|still)\b/i;
+function clues(sentence, i, list) {
+  return CLUES.reduce((sum, [worth, pattern]) => sum + (pattern.test(sentence) ? worth : 0), 0)
+    + (i === 0 ? 0.15 : 0) + (list[i - 1]?.text.endsWith('?') ? 0.2 : 0) + (i > 0 && i <= 2 && i < list.length - 1 && TURN.test(sentence) ? 0.25 : 0);
 }
 
 function nearestFirst(pages, from) {
