@@ -179,8 +179,7 @@ export function sentences(text, { start, end }) {
 }
 
 /** Finds "the second paragraph" or "the last sentence of paragraph one" on a page. */
-export function findPlace(text, page, { kind, index, paragraph }) {
-  const blocks = paragraphs(text, page);
+export function findPlace(text, page, { kind, index, paragraph }, blocks = paragraphs(text, page)) {
   const pick = (list, i) => list.at(i) ?? null;
   if (kind === 'paragraph') return pick(blocks, index);
   if (paragraph !== null && paragraph !== undefined) {

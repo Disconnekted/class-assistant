@@ -3,6 +3,8 @@
 // sentence), so marking instructions carry every reading and the search picks the one in the PDF.
 
 import { readGrammar, readIdeas, readWordTalk } from './language.mjs';
+import { NUMBER, ORDINAL, ORDINALS, toNumber } from './numbers.mjs';
+import { readPosition, splitPosition } from './positions.mjs';
 import { readTask } from './tasks.mjs';
 
 export const COLORS = {
@@ -10,24 +12,7 @@ export const COLORS = {
 };
 
 const COLOR_NAMES = Object.keys(COLORS).join('|');
-const ONES = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve',
-  'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
-const TENS = ['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
-const SMALL = `(?:(?:${TENS.join('|')})(?:[\\s-](?:${ONES.slice(1, 10).join('|')}))?|${ONES.slice(1).reverse().join('|')})`;
-const NUMBER = `(?:\\d+|(?:(?:a|${ONES.slice(1, 10).join('|')})\\s)?hundred(?:\\s(?:and\\s)?${SMALL})?|${SMALL})\\b`;
-const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
-const ORDINAL = `(?:${ORDINALS.join('|')}|last)`;
-
-export function toNumber(text) {
-  if (/^\d+$/.test(text)) return Number(text);
-  let total = 0;
-  for (const word of text.toLowerCase().split(/[\s-]+/)) {
-    if (word === 'hundred') total = (total || 1) * 100;
-    else if (ONES.includes(word)) total += ONES.indexOf(word);
-    else if (TENS.includes(word)) total += (TENS.indexOf(word) + 2) * 10;
-  }
-  return total;
-}
+export { toNumber };
 
 // ---------- Which words are instructions ----------
 
@@ -225,10 +210,11 @@ function readNamedPlace(text) {
   const find = (pattern) => (match = words.match(new RegExp(`^(?:${pattern})$`, 'i')));
   const unit = '(?<kind>sentence|paragraph|line)';
   const kindOf = () => (/paragraph/i.test(match.groups.kind) ? 'paragraph' : 'sentence');
+  const stepOf = () => match.groups.kind.toLowerCase(); // the next line is the next printed line
   if (find('it|that|this|them|those|(?:that|this|the same)\\s+(?:one|sentence|part|bit|word|again)')) return { ...options, relative: 0 };
   if (find(`(?:the\\s+|that\\s+|this\\s+)?whole\\s+${unit}|(?:that|this)\\s+(?<kind2>paragraph)`)) return { ...options, relative: 0, kind: match.groups.kind2 ? 'paragraph' : kindOf() };
-  if (find(`(?:the\\s+)?(?<way>next|following|previous)\\s+${unit}`)) return { ...options, relative: /previous/i.test(match.groups.way) ? -1 : 1, kind: kindOf() };
-  if (find(`(?:the\\s+)?(?:${unit}|one)\\s+(?:right\\s+|just\\s+)?(?<way>after|below|following|before|above)(?:\\s+(?:that|it|this)(?:\\s+one)?)?`)) return { ...options, relative: /before|above/i.test(match.groups.way) ? -1 : 1, kind: match.groups.kind ? kindOf() : 'sentence' };
+  if (find(`(?:the\\s+)?(?<way>next|following|previous)\\s+${unit}`)) return { ...options, relative: /previous/i.test(match.groups.way) ? -1 : 1, kind: stepOf() };
+  if (find(`(?:the\\s+)?(?:${unit}|one)\\s+(?:right\\s+|just\\s+)?(?<way>after|below|following|before|above)(?:\\s+(?:that|it|this)(?:\\s+one)?)?`)) return { ...options, relative: /before|above/i.test(match.groups.way) ? -1 : 1, kind: match.groups.kind ? stepOf() : 'sentence' };
   if (find(`(?:the\\s+)?(?:main|key|central|most\\s+important|topic)\\s+(?:idea|point|message|sentence|part)s?(?:\\s+(?:of|in|on)\\s+(?:(?:the|this)\\s+)?(?:(?<nth>${ORDINAL})\\s+paragraph|paragraph\\s+(?<number>${NUMBER})|page|text|passage|paragraph|story))?`)) {
     const { nth, number } = match.groups;
     return { ...options, gist: true, paragraph: nth ? (/last/i.test(nth) ? -1 : ORDINALS.indexOf(nth.toLowerCase())) : number ? toNumber(number) - 1 : null };
@@ -260,8 +246,35 @@ function readStretch(text) {
   return null;
 }
 
+/** Places given by counting, and words or kinds of words in them. Null if there are none. */
+function readCounted(style, lead, rest, start, spoken) {
+  const words = stripEnds(rest);
+  const color = colorIn(words.match(/\b(?:in|with)\s+(?:the\s+colou?r\s+)?\w+$/i)?.[0] ?? '');
+  const plain = words.replace(new RegExp(`[\\s,]+(?:in|with)\\s+(?:the\\s+colou?r\\s+)?(?:${COLOR_NAMES})$`, 'i'), '').replace(new RegExp(`[\\s,]+${FILLER}$`, 'i'), '');
+  if (/["“”]/.test(plain)) return null;
+  const marks = (places) => places.map((place) => ({ action: 'mark', style, place: { ...start, ...color, ...place } }));
+  const before = splitPosition(lead.replace(/[\s,.:]+$/, '').replace(/[\s,.]+(?:and|then|please|now|let['’]?s|(?:can|could)\s+you|I\s+want\s+you\s+to|you\s+should|everyone|everybody)$/i, ''))?.places;
+  // "In paragraph two, underline line three"
+  const own = readPosition(plain);
+  if (own) {
+    for (const place of own) if (before) { place.at.paragraph ??= before[0].at.paragraph; place.page ??= before[0].page; if (!place.at.paragraph) delete place.at.paragraph; if (!place.page) delete place.page; }
+    // Whole sentences and paragraphs without lines have been read elsewhere for longer; both ways agree.
+    return /\blines?\b/i.test(plain) || before || own.length > 1 || !(readPlace(rest) || readStretch(rest)) ? marks(own) : null;
+  }
+  // "Paragraph 2, line 3: underline it"
+  if (before && /^(?:it|that|this|them|those|here|that\s+(?:line|part|sentence|one))?$/i.test(plain)) return marks(before);
+  // "The word frog in paragraph 2, line 1", "the verbs in line 3"
+  const split = splitPosition(plain) ?? (before && { words: plain, places: before });
+  if (!split?.words || split.places.length > 1) return null;
+  const [within] = split.places;
+  if (!within.at.line && !(before && split.places === before)) return null; // paragraphs and sentences are read below
+  return readMark(style, '', split.words, spoken).map((command) => (command.place ? command : { ...command, ...color, within: { ...start, ...within } }));
+}
+
 function readMark(style, lead, rest, spoken) {
   const start = pageIn(lead);
+  const counted = readCounted(style, lead, rest, start, spoken);
+  if (counted) return counted;
   const place = readPlace(rest);
   if (place) return [{ action: 'mark', style, place: { ...start, ...place } }];
 
@@ -384,6 +397,25 @@ function mendAnswers(text) {
     .replace(new RegExp(`(^|[.!?]\\s+)right\\s+(?!(?:look|let|so|now|we|you|i|go|turn|everyone|everybody|open|who|what|that|this|then|move|read|if|and|the\\s+answer)\\b)(?=[^.!?]*\\b(?:in|for|on)\\s+(?:question|number)\\s+(?:${NUMBER}|\\d+[a-h]\\b))`, 'gi'), '$1write ');
 }
 
+/** "Pack of two, highlight line two": "paragraph" is easily misheard before a number. */
+const MISHEARD_PARAGRAPH = new RegExp(`(^|[.,!?]\\s+|\\b(?:in|of|highlight|underline|circle)\\s+)(?:pack|para|pair|parrot|barrack|pyro|perry|program|photograph|pair\\s+of\\s+graphs?)(?:\\s+(?:of|or|a|graph))?\\s+(${NUMBER})(?=[\\s,.]+(?:(?:please|now)[\\s,]+)?(?:highlight|underline|circle|lines?|sentences?)\\b)`, 'gi');
+
+/**
+ * What a few words on their own may be the start or the rest of, when a teacher pauses in the middle:
+ * "Highlight." and "Line 2.", or "Paragraph two." and "Highlight line one."
+ * @returns {{cue?: string, place?: string, inner?: boolean}|null} `inner` is true for a line or sentence with no paragraph given.
+ */
+export function readPiece(text) {
+  const words = text.replace(MISHEARD_PARAGRAPH, '$1paragraph $2').trim().replace(/[\s.,!?]+$/, '').replace(/^(?:(?:okay|ok|now|and|so|please|everyone|everybody|then)[\s,]+)+/i, '');
+  const cue = words.match(/^(?:(?<high>highly|high\s?lights?|highlighting|hi\s?light)|(?<under>under\s?lin(?:e|es|ing)|underlying))$/i)?.groups;
+  if (cue) return { cue: cue.high ? 'Highlight' : 'Underline' };
+  const marked = words.match(/^(?:highlight|underline|circle)\s+/i);
+  const places = readPosition(marked ? words.slice(marked[0].length) : words);
+  if (!places) return null;
+  const inner = places.every(({ at }) => !at.paragraph);
+  return marked ? (inner ? { inner, marked: true } : null) : { place: words, inner };
+}
+
 /** "Look at paragraph two" shows it; "look at the word theory" also marks it. */
 function attend(what) {
   const [command] = readMark('highlight', '', what, false);
@@ -414,7 +446,7 @@ function takeSentences(input, now, spoken) {
  * @returns {{commands: object[], message?: string}} `message` says why there is nothing to do.
  */
 export function parseInstruction(input, { spoken = false, now = new Date() } = {}) {
-  const mended = spoken ? mendAnswers(input) : input;
+  const mended = spoken ? mendAnswers(input).replace(MISHEARD_PARAGRAPH, '$1paragraph $2') : input;
   const { tasks, text } = takeSentences(mended.trim(), now, spoken);
   if (tasks.length && !findVerbs(text).length) return { commands: tasks };
   const verbs = findVerbs(text);

@@ -10,6 +10,7 @@ A Windows app that keeps PDFs, marks them by hand, and carries out typed or spok
 - `src/speech-model.js`: downloads the recogniser once. `src/speech-worker.js`: sound to text, in its own process.
 - `src/voice-match.js`: tells the teacher's voice from others. `src/models/`: small models that ship with the app.
 - `src/renderer/command.mjs`: words to instructions. `match.mjs`: finds the words in the PDF, allowing mistakes.
+- `positions.mjs`: "paragraph 2, line 3" to a place. `numbers.mjs`: spoken numbers. `columns.mjs`: reading order of scanned columns.
 - `src/renderer/pdf-text.mjs`: PDF text, where it sits, page numbers. `marks.mjs`: drawing and saving marks.
 - `meaning.mjs`, `meaning-worker.mjs`, `word-pieces.mjs`: finds the sentence about a topic, on this computer.
 - `scans.mjs`: reads scanned pages (kept in the library as `scans.json`). `answers.mjs`: finds a question and the space for its answer.

@@ -1,7 +1,7 @@
 // Opens the real app and uses it as a person would. Usage: npm run test:app
 import { _electron } from 'playwright-core';
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -45,6 +45,18 @@ export async function launch({ profile, extra = [], executablePath } = {}) {
       await page.click('#save');
       await page.waitForFunction(() => document.querySelector('#message').textContent.startsWith('Saved as'), null, { timeout: 15000 });
     },
+    /** The marks saved for the PDF opened last. */
+    async marks() {
+      const library = path.join(profile, 'library');
+      const infos = readdirSync(library, { recursive: true }).filter((file) => String(file).endsWith('info.json')).map((file) => path.join(library, file));
+      const newest = infos.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+      return JSON.parse(readFileSync(newest, 'utf8')).marks ?? [];
+    },
+    /** As if the speech recogniser had written these words. */
+    async hear(text) {
+      await app.evaluate(({ BrowserWindow }, message) => BrowserWindow.getAllWindows()[0].webContents.send('speech', message), { type: 'heard', id: Date.now(), text, teacher: true });
+      await page.waitForTimeout(500);
+    },
     async drag(from, to, steps = 8) { await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(...to, { steps }); await page.mouse.up(); await page.waitForTimeout(100); },
   };
 }
@@ -55,6 +67,13 @@ const printPage = (app, html, file) => app.evaluate(async ({ BrowserWindow }, [p
   process.getBuiltinModule('node:fs').writeFileSync(to, await hidden.webContents.printToPDF({}));
   hidden.destroy();
 }, [html, file]);
+
+const printFile = (app, from, to) => app.evaluate(async ({ BrowserWindow }, [source, file]) => {
+  const hidden = new BrowserWindow({ show: false });
+  await hidden.loadFile(source);
+  process.getBuiltinModule('node:fs').writeFileSync(file, await hidden.webContents.printToPDF({ preferCSSPageSize: true }));
+  hidden.destroy();
+}, [from, to]);
 
 /** Prints the question sheet, and then a PDF that is only a picture of it. */
 async function makeSheets(app, folder) {
@@ -278,6 +297,25 @@ if (process.argv[1] === import.meta.filename) {
     await t.say('highlight is a frog an amphibian', /Highlighted (on|the closest match on) page 1/);
     await t.shot(`5-${path.basename(sheet, '.pdf')}`);
   }
+  // Lines counted inside a paragraph, on a printed page and in two scanned columns
+  const passage = path.join(out, 'Passage.pdf');
+  const crooked = path.join(root, 'test', 'passage-scan.pdf');
+  await printFile(t.app, path.join(root, 'tools', 'passage.html'), passage);
+  for (const file of [passage, crooked]) {
+    await t.openFile(file);
+    await t.say('Underline paragraph 2, line 3', /^Underlined line 3 of paragraph 2 on page 1/);
+    await t.say('Highlight the last line of paragraph one', /^Highlighted the last line of paragraph 1 on page 1/);
+    await t.say('Underline paragraph 1 line 9', /has only 3 lines/);
+    await t.say('Underline paragraph 3 line 1 on page 2', /^Underlined line 1 of paragraph 3 on page 2/);
+    await t.page.waitForTimeout(400);
+    assert.deepEqual((await t.marks()).map(({ text }) => text.trim().slice(0, 24)), ['wings. The oldest bees f', 'depends on their quiet a', 'Maps became better too. ']);
+    await t.shot(`6-${path.basename(file, '.pdf')}`);
+  }
+  // What a teacher says in pieces
+  await t.openFile(passage);
+  for (const text of ['Highly', 'Paragraph two.', 'Line one.']) await t.hear(text);
+  await t.page.waitForTimeout(400);
+  assert.match((await t.marks()).at(-1).text, /^Inside the hive, every bee has a job.*Older\s*$/);
   assert.deepEqual(errors, []);
   await t.app.close();
   console.log(`Passed. Screenshots: ${out}`);

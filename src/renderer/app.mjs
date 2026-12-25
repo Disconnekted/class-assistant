@@ -1,15 +1,16 @@
 import { answerNotes, choiceIn, drawn, FINE, findQuestion } from './answers.mjs';
 import { createClasses } from './classes.mjs';
-import { COLORS, parseInstruction } from './command.mjs';
+import { COLORS, parseInstruction, readPiece } from './command.mjs';
 import { History } from './history.mjs';
 import { findGrammar, wordForms } from './language.mjs';
 import { Listener } from './listening.mjs';
+import { sayPosition } from './positions.mjs';
 import { exportRecords, INKS, pagesOf } from './marks.mjs';
 import { findBestReading, findPlace, findText, mostOfSentence, normalize, wholeSentence, withPunctuation } from './match.mjs';
 import { MeaningFinder } from './meaning.mjs';
 import { readVocabulary } from './vocabulary.mjs';
 import { boxesFor, nameOfPage, pagesNamed, readText, textRightEdge } from './pdf-text.mjs';
-import { neighbour, titleOf, unitsOf } from './places.mjs';
+import { countedParagraphs, placesAt, neighbour, titleOf, unitsOf } from './places.mjs';
 import { openReader, pagesWithoutText, readScan } from './scans.mjs';
 import { createTaskList } from './task-list.mjs';
 import { addTools, placeAbove, placeNote } from './tools.mjs';
@@ -285,7 +286,7 @@ const actions = {
     const { read, unread } = current;
     if (command.incomplete) return { message: 'Tell me which words to mark.' };
     if (!read.normalized.codes.length) return { message: unread.size ? "I'm still reading these scanned pages. Try again in a moment." : SCAN };
-    const located = command.place ? await locatePlace(read, command.place) : await locate(read, command);
+    const located = command.within ? await locateWithin(read, command) : command.place ? await locatePlace(read, command.place) : await locate(read, command);
     if (command.attend && !(located.sure && located.exact)) return { ignore: true, message: '' };
     if (command.loose && !(located.sure || located.idea || command.about?.named)) return { ignore: command.spoken, message: located.message };
     if (!located.places) return { message: `${located.message}${unread.size ? ` I still have ${plural(unread.size, 'scanned page')} to read.` : ''}` };
@@ -303,7 +304,8 @@ const actions = {
     const made = change([...marks, ...fresh.flatMap((option) => option.marks)], '', { highlight: 'the highlight', underline: 'the underline', circle: 'the circle', strike: 'the crossing out' }[style]);
     const text = chosen[0].marks[0].text;
     let message = `${word} on page ${page}.`;
-    if (chosen.length > 1) message = `${word} ${plural(chosen.length, 'place')}.`;
+    if (located.counted) message = `${word} ${located.counted} on page ${page}.`;
+    else if (chosen.length > 1) message = `${word} ${plural(chosen.length, 'place')}.`;
     else if (located.idea) message = `${word} the main idea on page ${page}.`;
     else if (!sure || located.closest) message = `${word} the closest match on page ${page}: “${shorten(text)}”`;
     else if (all.length > 1) message = `${word} on page ${page}. Those words appear ${all.length} times.`;
@@ -327,9 +329,11 @@ const actions = {
   async scroll({ down }) { viewer.scroller.scrollBy({ top: viewer.scroller.clientHeight * (down ? 0.7 : -0.7), behavior: 'smooth' }); return { done: true, message: down ? 'Scrolled down.' : 'Scrolled up.' }; },
 
   /** Marks every verb, say, or the words that mean something. */
-  async markWords({ style, grammar: rule, synonymOf, every, scope, color }) {
+  async markWords({ style, grammar: rule, synonymOf, every, scope, color, within }) {
     const { read } = current;
-    const range = scopeRange(read, scope);
+    const inside = within && await locatePlace(read, within);
+    if (inside?.message) return inside;
+    const range = inside ? inside.places[0] : scopeRange(read, scope);
     if (!range) return { message: `I couldn't find that ${scope.kind ?? 'page'}.` };
     let places, name;
     if (synonymOf) {
@@ -352,7 +356,7 @@ const actions = {
     }
     change([...marks, ...places.flatMap((place) => marksFor(style, place, colorFor(style, color)))], '', synonymOf ? 'those words' : `the ${name}`);
     viewer.reveal(boxesFor(read, places[0])[0]);
-    return { done: true, message: synonymOf ? `${DONE[style]} ${plural(places.length, 'word')} for “${synonymOf}”.` : `${DONE[style]} ${places.length} ${name}.` };
+    return { done: true, message: synonymOf ? `${DONE[style]} ${plural(places.length, 'word')} for “${synonymOf}”.` : `${DONE[style]} ${places.length} ${name} on page ${nameOfPage(read, pageOf(read, range))}.` };
   },
 
   /** Main ideas and supporting details, paragraph by paragraph. */
@@ -376,7 +380,7 @@ const actions = {
     const what = ideas.map((idea) => plural(counts[idea], idea === 'main' ? 'main idea' : 'supporting detail')).join(' and ');
     change([...marks, ...made], '', `the ${ideas.length > 1 ? 'main ideas and details' : ideas[0] === 'main' ? 'main ideas' : 'supporting details'}`);
     viewer.reveal(made[0].boxes?.[0] ?? boxesFor(read, parts[0])[0]);
-    return { done: true, message: `${DONE[style]} ${what}.` };
+    return { done: true, message: `${DONE[style]} ${what} on page ${nameOfPage(read, pageOf(read, range))}.` };
   },
 
   async recolor({ color }) {
@@ -586,7 +590,7 @@ function scopeRange(read, { kind, index, next, page }) {
   if (!number) return null;
   const whole = read.pages[number - 1];
   if (!kind) return whole;
-  const units = unitsOf(read.text, whole, kind);
+  const units = index !== undefined && kind === 'paragraph' ? countedParagraphs(read.text, whole) : unitsOf(read.text, whole, kind);
   if (index !== undefined) return units.at(index) ?? null;
   const last = rangeOf(lastMarked());
   if (last && pageOf(read, last) === number) return neighbour(read, last, next ? 1 : 0, kind);
@@ -598,6 +602,10 @@ async function locatePlace(read, place) {
   if (!page) return { message: `I couldn't find page ${place.page}.` };
   const range = read.pages[page - 1];
   const at = (found, message) => (found ? { places: [{ start: found.start, end: found.end }], options: place, sure: true } : { message });
+  if (place.at) {
+    const { ranges, message } = placesAt(read, range, place.at, scopeRange(read, { kind: 'paragraph' }));
+    return ranges ? { places: ranges, options: { ...place, all: true }, sure: true, counted: sayPosition(place.at) } : { message };
+  }
   if (place.question) {
     const near = findQuestion(read, place.question).sort((a, b) => Math.abs(a.page - page) - Math.abs(b.page - page))[0];
     return at(near && { start: near.start, end: near.start + read.text.slice(near.start, near.stop).split(/\n\n\n/)[0].trimEnd().length }, `I couldn't find question ${place.question.number}.`);
@@ -610,13 +618,13 @@ async function locatePlace(read, place) {
     return at(end && { start: from.start, end: end.end }, `I couldn't find “${shorten(place.to ?? place.unit)}” after “${shorten(place.from)}”.`);
   }
   if (place.count || place.paragraph === 'here') {
-    const part = place.paragraph === null ? range : place.paragraph === 'here' ? scopeRange(read, { kind: 'paragraph' }) : unitsOf(read.text, range, 'paragraph').at(place.paragraph);
+    const part = place.paragraph === null ? range : place.paragraph === 'here' ? scopeRange(read, { kind: 'paragraph' }) : countedParagraphs(read.text, range).at(place.paragraph);
     const units = part && unitsOf(read.text, part, place.kind);
     const first = units?.at(place.index), last = units?.at(place.count ? (place.index < 0 ? -1 : place.index + place.count - 1) : place.index);
     return at(first && last && { start: first.start, end: last.end }, `I couldn't find that ${place.kind}.`);
   }
   if (place.gist) {
-    const part = place.paragraph !== null ? unitsOf(read.text, range, 'paragraph').at(place.paragraph) : scopeRange(read, { ...place, kind: 'paragraph' });
+    const part = place.paragraph !== null ? countedParagraphs(read.text, range).at(place.paragraph) : scopeRange(read, { ...place, kind: 'paragraph' });
     const likely = part ? (await meanings.mainIdeas(read.text, part)).slice(0, 3) : [];
     return likely.length ? { places: likely.map(({ start, end }) => ({ start, end })), options: place, sure: false, idea: true } : { message: "I couldn't find that paragraph." };
   }
@@ -626,7 +634,19 @@ async function locatePlace(read, place) {
     if (!last) return { message: 'Mark something first, so I know where to go from.' };
     return at(place.kind ? neighbour(read, last, place.relative, place.kind) : last, 'There is nothing there.');
   }
-  return at(findPlace(read.text, range, place), `I couldn't find that ${place.kind} on page ${nameOfPage(read, page)}.`);
+  return at(findPlace(read.text, range, place, countedParagraphs(read.text, range)), `I couldn't find that ${place.kind} on page ${nameOfPage(read, page)}.`);
+}
+
+/** Finds words in a place given by counting: "the word frog in paragraph 2, line 1". */
+async function locateWithin(read, { readings, within }) {
+  const { places: ranges, message } = await locatePlace(read, within);
+  if (!ranges) return { message };
+  for (const { target, partial } of readings ?? []) {
+    if (partial) continue;
+    const hit = findText(read.normalized, target, (at) => ranges.some((range) => at.start >= range.start && at.start < range.end));
+    if (hit) return { places: hit.ranges.slice(0, 1), options: { ...within, all: false }, sure: true };
+  }
+  return { message: `I couldn't find “${shorten(readings?.[0]?.target ?? '')}” in ${sayPosition(within.at)}.` };
 }
 
 /** Finds the words that were said, or if they aren't there, the sentences that mean the same. */
@@ -1089,14 +1109,34 @@ async function respond({ id, text, teacher }) {
 /** "Um, I think it's the back legs?" is written down as "the back legs". */
 const tidyAnswer = (text) => text.trim().replace(/^(?:(?:um+|uh+|er+|well|so|teacher|maybe|i think|i guess|is it|it['’]?s|it is|because it['’]?s|the answer is)[\s,]+)+/i, '').replace(/[?.!,\s]+$/, '');
 
+const PAUSE = 12000;
+let paragraph = null; // the last instruction that marked a whole paragraph, in case "line three" follows it: {text, time, item}
+
 async function follow(text, item, outcome, before) {
-  let result = await carryOut(text, { spoken: true, before });
-  // Teachers pause: "Highlight the sentence..." and then the sentence. Try both parts together.
-  if (!result.done && unfinished && Date.now() - unfinished.time < 12000) {
-    const joined = await carryOut(`${unfinished.text.replace(/[.,!?\s]+$/, '')} ${text}`, { spoken: true });
-    if (joined.done) { unfinished.item.classList.add('done'); unfinished.item.lastChild.textContent = 'Continued above'; result = joined; }
+  const recent = (said) => said && Date.now() - said.time < PAUSE;
+  const join = (said) => `${said.text.replace(/[.,!?\s]+$/, '')}, ${text}`;
+  const continued = (said) => { said.item.classList.add('done'); said.item.lastChild.textContent = 'Continued above'; };
+  const piece = readPiece(text);
+  let whole = text;
+  let result = null;
+  if (piece?.inner && !piece.marked && recent(paragraph)) { // "Underline paragraph two." "Line three."
+    undo();
+    result = await carryOut(join(paragraph), { spoken: true });
+    if (result.done) continued(paragraph); else { redo(); result = null; }
+  } else if (piece?.inner && recent(unfinished) && unfinished.place) { // "Paragraph two." "Highlight line one."
+    result = await carryOut(join(unfinished), { spoken: true });
+    if (result.done) continued(unfinished); else result = null;
   }
-  unfinished = result.heard && !result.done ? { text, time: Date.now(), item } : null;
+  result ??= await carryOut(text, { spoken: true, before });
+  // Teachers pause: "Highlight the sentence..." and then the sentence. Try both parts together.
+  if (!result.done && recent(unfinished)) {
+    const both = unfinished.place ? join(unfinished) : join(unfinished).replace(', ', ' ');
+    const joined = await carryOut(both, { spoken: true });
+    if (joined.done) { whole = both; continued(unfinished); result = joined; }
+  }
+  const said = { text: piece?.cue ?? whole, time: Date.now(), item, place: Boolean(piece?.place) };
+  paragraph = result.done === 1 && /^(?:Highlight|Underlin)ed/.test(result.messages[0] ?? '') && /\bparagraph\b/i.test(whole) && !/\b(?:line|sentence)s?\b/i.test(whole.replace(/\bunder\s?line/gi, '')) && /\b(?:highlight|underline)/i.test(whole) ? said : null;
+  unfinished = !result.done && (result.heard || piece) ? said : null;
   if (result.done) { item.classList.add('done'); show(result); }
   outcome.textContent = result.heard || result.done ? result.messages.join(' ') : '';
 }
