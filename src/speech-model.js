@@ -92,4 +92,10 @@ async function fetchModel(root, fetch, report) {
   fs.writeFileSync(path.join(folder, 'complete'), JSON.stringify(prints));
 }
 
-module.exports = { MODEL, folderOf, isReady, fetchModel, unpack, isKnown };
+/** Removes the speech models and half downloads that a newer one has replaced. Only once the new one works. */
+async function tidySpeech(root) {
+  if (!isReady(root)) return;
+  for (const name of fs.readdirSync(root).filter((one) => /^sherpa-onnx-[\w.-]+$/.test(one) && one !== MODEL.name)) await fs.promises.rm(path.join(root, name), { recursive: true, force: true });
+}
+
+module.exports = { MODEL, folderOf, isReady, fetchModel, tidySpeech, unpack, isKnown };

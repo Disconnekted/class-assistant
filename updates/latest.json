@@ -1,7 +1,7 @@
 {
-  "version": "0.13.2",
+  "version": "0.14.0",
   "needs": 1,
-  "notes": "Numbered paragraphs on worksheet pages are counted.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.13.2.update",
-  "sha256": "84310d6ed215e066a9ec9499c5f3f93f17ebbadfd90938800380a5a6f7315dca"
+  "notes": "Uses less power: the AI model and listening are put away when nobody uses the app, and come back by themselves. Old versions are cleaned up after an update.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.14.0.update",
+  "sha256": "babc47fed00ac480f53061d2677929ee5b030b4fc4e5789eed3d2a4488250a62"
 }

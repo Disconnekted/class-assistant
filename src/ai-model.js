@@ -98,5 +98,12 @@ async function fetchAi(root, fetch, report) {
   }
 }
 
+/** Removes the engines, models and half downloads that newer ones have replaced. Only once the new ones work. */
+async function tidyAi(root) {
+  if (!isReady(root)) return;
+  const old = fs.readdirSync(root).filter((name) => (/^engine-[\w.-]+$/.test(name) && name !== `engine-${ENGINE.version}`) || (/\.gguf(?:\.part)?$/.test(name) && name !== MODEL.name));
+  for (const name of old) await fs.promises.rm(path.join(root, name), { recursive: true, force: true });
+}
+
 const enginePath = (root) => path.join(engineFolder(root), 'node_modules', 'node-llama-cpp', 'dist', 'index.js');
-module.exports = { MODEL, ENGINE, isReady, fetchAi, fetchModelFile, unpackPackage, enginePath, modelFile };
+module.exports = { MODEL, ENGINE, isReady, fetchAi, fetchModelFile, unpackPackage, tidyAi, enginePath, modelFile };

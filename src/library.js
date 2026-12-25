@@ -87,6 +87,21 @@ function createLibrary(root) {
     // The words read from scanned pages, kept so that each page is only read once.
     readScans: async (id) => JSON.parse(await fs.readFile(path.join(folderOf(id), 'scans.json'), 'utf8').catch(() => '[]')),
     writeScans: (id, scans) => inTurn(() => replaceFile(path.join(folderOf(id), 'scans.json'), JSON.stringify(scans))),
+    // What each sentence means, in numbers, so that a book is only worked through once.
+    async readMeanings(id) {
+      try {
+        const bytes = await fs.readFile(path.join(folderOf(id), 'meanings.bin'));
+        const start = 4 + bytes.readUInt32LE(0);
+        const texts = JSON.parse(bytes.subarray(4, start).toString('utf8'));
+        const vectors = new Float32Array(new Uint8Array(bytes.subarray(start)).buffer);
+        return Array.isArray(texts) && vectors.length % texts.length === 0 ? { texts, vectors } : null;
+      } catch { return null; }
+    },
+    writeMeanings: (id, { texts, vectors }) => inTurn(async () => {
+      const words = Buffer.from(JSON.stringify(texts)), length = Buffer.alloc(4);
+      length.writeUInt32LE(words.length);
+      if (await fs.access(folderOf(id)).then(() => true, () => false)) await replaceFile(path.join(folderOf(id), 'meanings.bin'), Buffer.concat([length, words, Buffer.from(vectors.buffer, vectors.byteOffset, vectors.byteLength)]));
+    }),
     remove: (id) => inTurn(() => fs.rm(folderOf(id), { recursive: true, force: true })),
     settled: () => queue,
   };

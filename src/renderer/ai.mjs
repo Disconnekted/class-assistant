@@ -14,6 +14,9 @@ localStorage.removeItem('ai-on'); // version 0.12.0 gave up on graphics cards th
 let failed = false; // then it is not tried again until the app is opened again
 let silent = 0; // questions in a row without an answer in time
 let count = 0;
+let cardWorks = false; // it ran the model since the app was opened
+let asleep = false; // nobody uses the app
+let notBefore = 0; // when it may be tried again
 const watchers = [];
 
 /** The model stopped or never started. Tries once more, without the graphics card. */
@@ -24,15 +27,20 @@ function giveUp() {
   silent = 0;
   for (const { done } of waiting.values()) done(null);
   if (was === 'off') return;
+  if (was === 'loading' && cardWorks && !processor) { // something else, a game say, is using the card now
+    notBefore = Date.now() + 5 * 60000;
+    setTimeout(() => { if (!asleep) load(); }, 5 * 60000 + 1000);
+    return;
+  }
   if (processor) { failed = true; for (const watch of watchers) watch({ type: 'gave-up' }); return; }
   processor = true;
-  warmAi();
+  load();
 }
 
 ai.onMessage((message) => {
-  if (message.type === 'loaded') { clearTimeout(starting); state = 'on'; console.info(`AI model running on the ${message.on}`); }
+  if (message.type === 'loaded') { clearTimeout(starting); state = 'on'; if (!processor) cardWorks = true; console.info(`AI model running on the ${message.on}`); }
   // Remembered only if the card can't load the model at all. After a card that stopped answering, the next start tries it again.
-  if (message.type === 'load-failed') { if (!processor) localStorage.setItem(NO_CARD, String(Date.now())); ai.stop(); }
+  if (message.type === 'load-failed') { if (!processor && !cardWorks) localStorage.setItem(NO_CARD, String(Date.now())); ai.stop(); }
   if (message.type === 'stopped') giveUp();
   if (message.type === 'answer') { const asked = waiting.get(message.id); if (asked && message.took && asked.job === 'explain') slow = message.took > 6000; asked?.done(message.answer); if (message.answer) silent = 0; }
   for (const watch of watchers) watch(message);
@@ -43,11 +51,21 @@ export const aiIsOn = () => state === 'on';
 export const aiIsSlow = () => slow;
 
 /** Loads the model, which takes a few seconds, before it is needed. */
-export async function warmAi() {
-  if (failed || state !== 'off' || !(await ai.status()).ready || state !== 'off') return;
+export function warmAi() { asleep = false; return load(); }
+async function load() {
+  if (failed || state !== 'off' || Date.now() < notBefore || !(await ai.status()).ready || state !== 'off') return;
   state = 'loading';
   ai.load({ processor });
   if (!processor) starting = setTimeout(() => ai.stop(), 120000);
+}
+
+/** Frees the graphics card and the memory while nobody uses the app. `warmAi` brings the model back. */
+export function restAi() {
+  asleep = true;
+  if (state !== 'on' || waiting.size) return;
+  state = 'off';
+  silent = 0;
+  ai.rest();
 }
 
 /** @returns {Promise<object|null>} null if there is no model, or no answer in time */

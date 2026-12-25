@@ -13,7 +13,7 @@ let vad = null, recognizer = null, extractor = null, speaking = false;
 let teacher = null; // the voice to act on, or null for anyone
 let learner = null;
 const recent = new Map(); // voices of the last stretches of speech, in case the user says one was the teacher
-let count = 0;
+let count = Date.now(); // so that a line heard before a rest is never mistaken for a new one
 const send = (message) => process.parentPort.postMessage(message);
 const bundled = (name) => realFileOf(`src/models/${name}`);
 

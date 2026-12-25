@@ -10,6 +10,7 @@ const alike = (a, b) => { let sum = 0; for (let i = 0; i < a.length; i++) sum +=
 
 export const LEAST = 0.28; // below this, nothing in the PDF is about the topic
 const AHEAD = 80; // pages to read ahead, so that a long book doesn't keep the computer busy
+const SIZE = 384; // numbers for each sentence
 const CONTEXT = 0.4, WORDS = 0.15, SECOND_LOOK = 0.02;
 
 /** The places on a page that a meaning can be found in, each with the sentence before it. */
@@ -42,13 +43,20 @@ export class MeaningFinder {
   #waiting = new Map();
   #worker = null;
   #preparing = 0;
+  #fresh = 0; // sentences worked out since the last time they were kept
+
+  #book = 0; // goes up when another PDF is opened
+  #saved = null; // where the open PDF's sentences are kept. A new model needs a new file name in library.js.
 
   async #learn(texts) {
+    const book = this.#book;
     const fresh = [...new Set(texts)].filter((text) => !this.#vectors.has(text));
     for (let i = 0; i < fresh.length; i += 8) {
       const batch = fresh.slice(i, i + 8);
       const vectors = await this.#ask(batch);
+      if (book !== this.#book) return;
       batch.forEach((text, n) => this.#vectors.set(text, vectors[n]));
+      this.#fresh += batch.length;
     }
   }
 
@@ -71,19 +79,49 @@ export class MeaningFinder {
   }
 
   /** Reads ahead, nearest pages first, until another PDF is opened. */
-  async prepare(read, from) {
+  async prepare(read, from, saved) {
     const turn = ++this.#preparing;
+    const book = this.#book;
+    if (saved) {
+      this.#saved = saved;
+      const kept = await saved.read().catch(() => null);
+      if (book === this.#book) this.#recall(kept);
+    }
     for (const page of nearestFirst(read.pages, from).slice(0, AHEAD)) {
       if (turn !== this.#preparing) return;
       await this.#learn(passages(read.text, page).flatMap((passage) => [passage.text, inContext(passage)]));
     }
+    const keep = this.#saved;
+    if (keep && turn === this.#preparing && this.#fresh) {
+      this.#fresh = 0;
+      // Only the book's own sentences, not what was asked about it.
+      const texts = [...new Set(read.pages.flatMap((page) => passages(read.text, page).flatMap((passage) => [passage.text, inContext(passage)])))].filter((text) => this.#vectors.has(text)), size = SIZE;
+      if (!texts.length) return;
+      const vectors = new Float32Array(texts.length * size);
+      texts.forEach((text, i) => vectors.set(this.#vectors.get(text), i * size));
+      await keep.write({ texts, vectors }).catch((error) => console.error(error));
+    }
+  }
+  /** What was worked out the last time this PDF was open. */
+  #recall(kept) {
+    if (!kept) return;
+    const size = kept.vectors.length / kept.texts.length;
+    if (size !== SIZE) return;
+    kept.texts.forEach((text, i) => { if (!this.#vectors.has(text)) this.#vectors.set(text, kept.vectors.slice(i * size, (i + 1) * size)); });
+  }
+  /** Frees the memory of the models. The next question loads them again. */
+  rest() {
+    if (this.#waiting.size) return; // tried again soon
+    this.#worker?.terminate();
+    this.#worker = null;
   }
   /** Loads both models. */
   warm() { return Promise.all([this.#ask(['ready']), this.#ask(['ready'], 'ready')]); }
-  forget() { this.#preparing++; this.#vectors.clear(); }
+  forget() { this.#preparing++; this.#book++; this.#saved = null; this.#vectors.clear(); this.#fresh = 0; }
 
   /** @returns {Promise<{places: object[], unread: number}>} `unread` counts pages there was no time for. */
   async find(read, topic, { kind, pages = read.pages, from = 1, milliseconds = 6000 }) {
+    const book = this.#book;
     this.#preparing++;
     await this.#learn([topic]);
     const until = Date.now() + milliseconds;
@@ -103,7 +141,7 @@ export class MeaningFinder {
       likely.forEach((passage, i) => { passage.order = passage.score + SECOND_LOOK * (scores[2 * i] + scores[2 * i + 1]); });
       likely.sort((a, b) => b.order - a.order);
     }
-    this.prepare(read, from).catch(() => {});
+    if (book === this.#book) this.prepare(read, from).catch(() => {});
     return { places: likely, unread: order.length - done };
   }
 

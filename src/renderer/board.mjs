@@ -1,7 +1,7 @@
 // The board: mind maps, and pictures of what the teacher explains, beside the PDF or over the whole window.
 
 import { explain, shorten, titleFrom } from './explain.mjs';
-import { aiIsOn, aiIsSlow, askDrawing, warmAi } from './ai.mjs';
+import { aiIsOn, aiIsSlow, askDrawing, onAi, warmAi } from './ai.mjs';
 import { checkDrawing, looksLikeComparison } from './ai-check.mjs';
 import { layOut } from './board-layout.mjs';
 import { readBoardTalk, readIdea } from './board-talk.mjs';
@@ -212,6 +212,9 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     } finally { improving = false; }
     if (next) { const { [0]: waitingOne } = boards.filter((other) => other.id === next); next = null; improve(waitingOne); }
   }
+
+  // The model may come back from a rest in the middle of an explanation.
+  onAi(({ type }) => { if (type === 'loaded' && busy === 'explain' && board?.said && !board.better) improve(board); });
 
   let cut = null; // the start of a sentence, said before a pause: "However."
   async function hear(text) {

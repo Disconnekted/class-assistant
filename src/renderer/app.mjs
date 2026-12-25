@@ -1,5 +1,5 @@
 import { answerNotes, choiceIn, drawn, FINE, findQuestion } from './answers.mjs';
-import { aiIsOn, askMeaning, onAi, warmAi } from './ai.mjs';
+import { aiIsOn, askMeaning, onAi, restAi, warmAi } from './ai.mjs';
 import { createBoard } from './board.mjs';
 import { createClasses } from './classes.mjs';
 import { COLORS, parseInstruction, readPiece } from './command.mjs';
@@ -130,6 +130,8 @@ async function openPdf({ id, name, bytes, classId, marks: saved = [], page = 1 }
   $('problem').hidden = true;
   const doc = { id, name, classId, pdf, known: new Map(), unread: new Set() };
   current = doc;
+  lastUsed = Date.now();
+  resting = warm = false;
   trail = [];
   jumped = false;
   marked = waitingNote = null;
@@ -173,9 +175,9 @@ async function prepare(doc) {
     if (current !== doc) return;
     if (/^Reading /.test($('message').textContent)) doc.read.normalized.codes.length ? say('Ready. Type an instruction, or press Listen.') : warn(SCAN);
     keepVocabulary(doc);
-    warmUp();
-    warmAi();
-    await meanings.prepare(doc.read, viewer.pageInView());
+    if (!resting) { warmUp(); warmAi(); }
+    const saved = doc.id && { read: () => desktop.meanings.read(doc.id), write: (kept) => desktop.meanings.write({ id: doc.id, ...kept }) };
+    await meanings.prepare(doc.read, viewer.pageInView(), saved);
   } catch (error) {
     console.error(error);
     if (current === doc) warn("I can show this PDF, but I couldn't read its text.");
@@ -189,6 +191,31 @@ function warmUp() {
   warm = true;
   Promise.all([grammar(), desktop.words.look(['word']), meanings.warm()]).catch((error) => console.error(error));
 }
+
+// ---------- Resting while nobody uses the app ----------
+
+const QUIET = (Number(localStorage.getItem('quiet-minutes')) || 10) * 60000, AT_HOME = Math.min(60000, QUIET); // the tests wait less
+let fetchingSpeech = false;
+let lastUsed = Date.now(), resting = false, listenedAt = 0;
+/** Somebody is using the app: a key, the mouse, or a voice. What was put away comes back before it is needed. */
+function used() {
+  lastUsed = Date.now();
+  if (!resting || !current) return;
+  resting = false;
+  warmAi();
+  warm = false;
+  warmUp();
+}
+for (const event of ['pointerdown', 'pointermove', 'wheel', 'keydown']) addEventListener(event, used, { passive: true, capture: true });
+function restIfQuiet() {
+  const idle = Date.now() - lastUsed;
+  if (listener.state === 'off' && listenedAt && Date.now() - listenedAt > (current ? QUIET / 2 : AT_HOME) && !fetchingSpeech) { listenedAt = 0; desktop.speech.rest(); }
+  if (idle < (current ? QUIET : AT_HOME)) return;
+  resting = true;
+  restAi();
+  meanings.rest();
+}
+setInterval(restIfQuiet, Math.min(20000, QUIET / 3));
 
 const SCAN = "I couldn't read any words in this PDF. It may be handwritten or blurry. You can still mark it by hand.";
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -1276,8 +1303,10 @@ async function showLookup(topic, asked, search, link) {
 let unfinished = null; // an instruction that may carry on after a pause: {text, time, item}
 let turn = Promise.resolve();
 
+let shownLevel = 0;
 const listener = new Listener({
   onState(state) {
+    listenedAt = state === 'off' ? Date.now() : 0;
     $('listen').setAttribute('aria-pressed', state === 'on');
     $('listen').disabled = state === 'starting';
     $('class-dot').classList.toggle('on', state === 'on');
@@ -1285,15 +1314,20 @@ const listener = new Listener({
     if (state === 'starting') desktop.speech.teacher(chosenTeacher()?.voice ?? null); // before any sound arrives
     if (state === 'on') { unfinished = null; showMicrophones(); say('Listening. I act when I hear an instruction.'); }
   },
-  onLevel(level) { $('level').style.setProperty('--loud', level.toFixed(2)); },
-  onSpeaking() {},
+  onLevel(level) {
+    if (document.hidden || Math.abs(level - shownLevel) < 0.03) return; // drawing it for nothing costs power all lesson long
+    shownLevel = level;
+    $('level').style.setProperty('--loud', level.toFixed(2));
+  },
+  onSpeaking(yes) { if (yes) used(); },
   onHeard(heard) { turn = turn.then(() => respond(heard)).catch((error) => console.error(error)); },
   onProgress({ step: stage, part }) {
     $('speech-progress').value = stage === 'download' ? part * 0.8 : 0.8 + part * 0.2;
     $('speech-setup-text').textContent = stage === 'download' ? `Downloading… ${Math.round(part * 100)}%` : 'Unpacking. This takes a minute or two.';
   },
-  onFetched() { $('speech-setup').close(); listener.start($('microphone').value); },
+  onFetched() { fetchingSpeech = false; $('speech-setup').close(); listener.start($('microphone').value); },
   onFetchFailed(message) {
+    fetchingSpeech = false;
     $('speech-setup-text').textContent = `That didn't work. ${message}`;
     $('speech-progress').hidden = true;
     $('speech-download').disabled = false;
@@ -1591,6 +1625,7 @@ $('speech-download').onclick = () => {
   $('speech-download').disabled = true;
   $('speech-progress').hidden = false;
   $('speech-setup-text').textContent = 'Starting the download…';
+  fetchingSpeech = true;
   desktop.speech.fetch();
 };
 // ---------- The AI model ----------

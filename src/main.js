@@ -8,9 +8,9 @@ const os = require('node:os');
 const { createLibrary, readSaved, writeSaved } = require('./library');
 const { createLookup } = require('./lookup');
 const { lookUpWord, howCommon } = require('./thesaurus');
-const { MODEL, isReady } = require('./speech-model');
+const { MODEL, isReady, tidySpeech } = require('./speech-model');
 const ai = require('./ai-model');
-const { ROOT, fileOf } = require('./files');
+const { ROOT, carryOver, fileOf } = require('./files');
 const { createUpdates } = require('./updates');
 
 const PDF_FILTER = [{ name: 'PDF files', extensions: ['pdf'] }];
@@ -79,6 +79,8 @@ ipcMain.handle('library-add', (_event, { name, bytes, classId }) => library.add(
 ipcMain.handle('library-open', (_event, id) => library.open(id));
 ipcMain.handle('library-save', (_event, { id, marks, page }) => library.save(id, { marks, page }));
 ipcMain.handle('scans-read', (_event, id) => library.readScans(id));
+ipcMain.handle('meanings-read', (_event, id) => library.readMeanings(id));
+ipcMain.handle('meanings-write', (_event, { id, texts, vectors }) => library.writeMeanings(id, { texts, vectors }));
 ipcMain.handle('scans-write', (_event, { id, scans }) => library.writeScans(id, scans));
 ipcMain.handle('library-move', (_event, { id, classId }) => library.move(id, classId));
 ipcMain.handle('library-remove', async (_event, { id, name }) => {
@@ -148,9 +150,10 @@ ipcMain.handle('open-link', (_event, url) => {
 let worker = null;
 function speechWorker() {
   if (worker) return worker;
-  worker = utilityProcess.fork(path.join(__dirname, 'speech-worker.js'), [], { serviceName: 'Class Assistant speech' });
-  worker.on('message', (message) => win?.webContents.send('speech', message));
-  worker.on('exit', () => { worker = null; win?.webContents.send('speech', { type: 'failed', during: 'run', message: 'The speech recogniser stopped.' }); });
+  const mine = utilityProcess.fork(path.join(__dirname, 'speech-worker.js'), [], { serviceName: 'Class Assistant speech' });
+  worker = mine;
+  mine.on('message', (message) => { if (worker === mine) win?.webContents.send('speech', message); if (message.type === 'ready') tidySpeech(modelRoot()).catch(console.error); });
+  mine.on('exit', () => { if (worker !== mine) return; worker = null; win?.webContents.send('speech', { type: 'failed', during: 'run', message: 'The speech recogniser stopped.' }); });
   return worker;
 }
 ipcMain.handle('microphone-access', () => (process.platform === 'win32' ? systemPreferences.getMediaAccessStatus('microphone') : 'unknown'));
@@ -161,6 +164,8 @@ ipcMain.on('speech-audio', (_event, samples) => worker?.postMessage({ type: 'aud
 ipcMain.on('speech-teacher', (_event, voice) => speechWorker().postMessage({ type: 'teacher', voice }));
 ipcMain.on('speech-learn', (_event, on) => speechWorker().postMessage({ type: 'learn', on }));
 ipcMain.on('speech-correct', (_event, id) => worker?.postMessage({ type: 'correct', id }));
+// Gives the memory back when nobody is listening. The next start loads it again.
+ipcMain.on('speech-rest', () => { const old = worker; worker = null; old?.kill(); });
 ipcMain.on('speech-stop', () => worker?.postMessage({ type: 'stop' }));
 
 // ---------- The AI model, for drawings and simple meanings ----------
@@ -174,14 +179,17 @@ function aiWorker() {
   const node = !app.isPackaged && process.env.CLASS_ASSISTANT_NODE;
   if (node) { const child = require('node:child_process').fork(file, [], { execPath: node }); child.postMessage = (message) => child.send(message); thinker = child; }
   else thinker = utilityProcess.fork(file, [], { serviceName: 'Class Assistant AI' });
-  thinker.on('message', (message) => win?.webContents.send('ai', message));
-  thinker.on('exit', () => { thinker = null; win?.webContents.send('ai', { type: 'stopped' }); });
+  const mine = thinker;
+  mine.on('message', (message) => { if (thinker === mine) win?.webContents.send('ai', message); if (message.type === 'loaded') ai.tidyAi(aiRoot()).catch(console.error); });
+  mine.on('exit', () => { if (thinker === mine) { thinker = null; win?.webContents.send('ai', { type: 'stopped' }); } });
   return thinker;
 }
 const GIGABYTE = 2 ** 30;
 ipcMain.handle('ai-status', () => ({ ready: ai.isReady(aiRoot()), possible: os.totalmem() > 11 * GIGABYTE, gigabytes: Math.round(ai.MODEL.size / 1e8) / 10 }));
 ipcMain.on('ai-fetch', () => aiWorker().postMessage({ type: 'fetch', root: aiRoot() }));
-ipcMain.on('ai-load', (_event, { processor }) => aiWorker().postMessage({ type: 'load', root: aiRoot(), processor: Boolean(processor) }));
+ipcMain.on('ai-load', async (_event, { processor }) => { await leaving; aiWorker().postMessage({ type: 'load', root: aiRoot(), processor: Boolean(processor) }); });
+let leaving = null; // the old one must give the graphics card back before a new one starts
+ipcMain.on('ai-rest', () => { const old = thinker; thinker = null; if (!old) return; leaving = Promise.race([new Promise((resolve) => { old.once('exit', resolve); }), new Promise((resolve) => { setTimeout(resolve, 5000); })]); old.kill(); }); // on purpose, so the window is not told that it stopped
 ipcMain.on('ai-stop', () => thinker?.kill());
 ipcMain.on('ai-ask', (_event, { id, job, ask }) => { if (thinker && ['explain', 'meaning'].includes(job)) thinker.postMessage({ type: 'ask', id, job, ask }); else win?.webContents.send('ai', { type: 'answer', id, answer: null }); });
 ipcMain.on('ai-cancel', (_event, id) => thinker?.postMessage({ type: 'cancel', id }));
@@ -235,6 +243,7 @@ ipcMain.handle('updates-install', async () => {
 // boot.js has made sure that this is the only copy running.
 app.on('second-instance', () => { if (win?.isMinimized()) win.restore(); win?.focus(); });
 app.whenReady().then(() => {
+  if (app.isPackaged) carryOver(path.join(path.dirname(app.getPath('exe')), 'carry-over'), app.getPath('userData'));
   library = createLibrary(path.join(app.getPath('userData'), 'library'));
   updates = createUpdates({
     version: JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version,

@@ -68,8 +68,10 @@ function createUpdates({ version: current, folder, fetch, feed = FEED }) {
     return update.version;
   }
 
-  /** Removes updates older than the one in use, except the one before it. */
+  /** Removes updates older than the one in use, except the one before it, and what a failed or broken-off update left. Runs when the app starts. */
   async function tidy() {
+    const tries = await gaveUp();
+    for (const name of await fs.readdir(folder).catch(() => [])) if (/^\d+\.\d+\.\d+\.new$/.test(name) || (isNew(name) && tries[name] >= 2)) await fs.rm(path.join(folder, name), { recursive: true, force: true });
     const old = (await fs.readdir(folder).catch(() => [])).filter((name) => VERSION.test(name) && compare(name, current) < 0).sort(compare);
     for (const name of old.slice(0, -1)) await fs.rm(path.join(folder, name), { recursive: true, force: true });
   }
