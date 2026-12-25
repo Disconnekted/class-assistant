@@ -336,6 +336,7 @@ if (process.argv[1] === import.meta.filename) {
   await t.say('go to page 7', /^Went to page 7/);
   assert.equal((await inView()).length, 8);
   await t.page.click('#side-by-side');
+  await t.page.waitForSelector('#side-by-side[aria-pressed="true"]');
   assert.deepEqual(await inView(), [7, 8]);
   await t.say('back to one page', /^Showing page 7/);
   assert.equal((await inView()).length, 8);
@@ -357,6 +358,7 @@ if (process.argv[1] === import.meta.filename) {
   for (const text of ['Let me explain the life cycle of a frog.', 'First the frog lays its eggs in the water.', 'Then the eggs hatch into tadpoles.', 'Highlight paragraph one.', 'Next, they grow legs.', 'Finally, it becomes an adult frog, and it all starts again.', 'Does that make sense?']) await t.hear(text);
   assert.deepEqual(await boxes(), ['The frog lays its eggs in the water', 'The eggs hatch into tadpoles', 'They grow legs', 'It becomes an adult frog']);
   assert.equal(await t.page.inputValue('#board-kind'), 'cycle');
+  assert.ok(await t.page.evaluate(() => { const space = document.querySelector('#board-space'); return space.scrollWidth <= space.clientWidth && space.scrollHeight <= space.clientHeight; }), 'the whole drawing fits');
   assert.equal((await t.marks()).at(-1).type, 'highlight', 'instructions still work during an explanation');
   await t.shot('8-explained');
   await t.say('make it a timeline', /^Changed it to timeline/);

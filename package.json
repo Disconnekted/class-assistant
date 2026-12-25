@@ -1,6 +1,6 @@
 {
   "name": "class-assistant",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "Opens PDFs and marks them from typed or spoken instructions",
   "main": "src/boot.js",
   "scripts": {

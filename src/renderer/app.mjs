@@ -790,7 +790,11 @@ $('side-by-side').onclick = async () => {
 const board = createBoard({
   history, say, warn, grammar,
   pdf: () => current?.id,
-  onResize: () => { if (current && viewer.pages.length) viewer.makeRoom(!$('board').hidden); },
+  onResize: () => { if (current && viewer.pages.length) {
+    // A word's meaning or a lookup makes way for the board.
+    if (!$('board').hidden) { $('word').hidden = $('lookup').hidden = $('marks').hidden = true; $('panel').hidden = $('tasks').hidden && $('heard').hidden; }
+    viewer.makeRoom(!$('board').hidden);
+  } },
   async findPicture(topic) { const found = await desktop.lookup(topic).catch(() => []); return found.find(({ picture }) => picture) ?? null; },
 });
 
@@ -871,10 +875,8 @@ $('no').onclick = () => answerAsk(false);
 async function everyday(all, of) {
   const words = all.filter((word) => !word.toLowerCase().includes(of.toLowerCase()));
   if (!words.length) return [];
-  const counts = await desktop.words.common(words.flatMap((word) => word.split(/[\s-]+/)).map((word) => [word.toLowerCase()]));
-  let at = 0;
-  const scored = words.map((word, i) => { const parts = word.split(/[\s-]+/).length; const own = counts.slice(at, at += parts).map((count) => count ?? 0); return { word, i, common: Math.min(...own) / (parts > 1 ? 4 : 1) }; });
-  return scored.filter(({ common }) => common >= 1).sort((a, b) => (b.common >= 5) - (a.common >= 5) || a.i - b.i).map(({ word }) => word);
+  const counts = await desktop.words.common(words.map((word) => [word.toLowerCase()]));
+  return words.map((word, i) => ({ word, i, common: counts[i] ?? 0 })).filter(({ common }) => common >= 1).sort((a, b) => (b.common >= 5) - (a.common >= 5) || a.i - b.i).map(({ word }) => word);
 }
 const synonymsOf = ({ part, same, near }) => [...new Set([...same, ...(part === 'adjective' ? near : [])])];
 

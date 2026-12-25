@@ -309,12 +309,21 @@ export function createBoard({ history, say, grammar, findPicture, onResize, pdf 
     const boxes = items.map(box);
     const lines = document.createElementNS(SVG, 'svg');
     sheet.style.transform = 'none';
+    sheet.classList.remove('narrow');
     sheet.dataset.kind = kind;
     sheet.replaceChildren(lines, title, ...heads, ...boxes);
     const size = (element) => ({ w: element.offsetWidth, h: element.offsetHeight });
     const room = { w: space.clientWidth - 48, h: space.clientHeight - 48 };
     // A board without boxes has only its title.
-    const made = items.length || heads.length ? layOut(board, { title: size(title), items: boxes.map(size), sides: heads.map(size) }, room.w / room.h) : { places: [], title: { x: title.offsetWidth / 2, y: title.offsetHeight / 2 }, lines: [], ...size(title), width: title.offsetWidth, height: title.offsetHeight };
+    const arrange = () => layOut(board, { title: size(title), items: boxes.map(size), sides: heads.map(size) }, room.w / room.h);
+    const largest = ({ width, height }) => Math.min(room.w / width, room.h / height);
+    let made = items.length || heads.length ? arrange() : { places: [], title: { x: title.offsetWidth / 2, y: title.offsetHeight / 2 }, lines: [], ...size(title), width: title.offsetWidth, height: title.offsetHeight };
+    if (made.places.length && largest(made) < 1.2) {
+      // Little room: narrower boxes with more lines may let the words be larger.
+      sheet.classList.add('narrow');
+      const slim = arrange();
+      if (largest(slim) > largest(made) * 1.05) made = slim; else sheet.classList.remove('narrow');
+    }
     const put = (element, { x, y }) => { element.style.left = `${x - element.offsetWidth / 2}px`; element.style.top = `${y - element.offsetHeight / 2}px`; };
     put(title, made.title);
     heads.forEach((head, i) => put(head, made.sides[i]));
@@ -324,7 +333,7 @@ export function createBoard({ history, say, grammar, findPicture, onResize, pdf 
     lines.innerHTML = '<defs><marker id="board-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs>';
     for (const { path, arrow } of made.lines) { const line = document.createElementNS(SVG, 'path'); line.setAttribute('d', path); line.setAttribute('class', 'line'); if (arrow) line.setAttribute('marker-end', 'url(#board-arrow)'); lines.append(line); }
     // Small boards are not blown up more than twice, and large ones scroll before they get too small to read.
-    const scale = Math.max(0.55, Math.min(1.9, room.w / made.width, room.h / made.height));
+    const scale = Math.max(0.45, Math.min(1.9, room.w / made.width, room.h / made.height));
     sheet.style.width = `${made.width}px`;
     sheet.style.height = `${made.height}px`;
     sheet.style.transform = `scale(${scale})`;

@@ -25,7 +25,7 @@ function createLookup(fetch) {
     const pages = (found?.pages ?? []).sort((a, b) => a.index - b.index);
     return Promise.all(pages.map(async ({ title, extract, fullurl, thumbnail }) => {
       let picture = null;
-      if (thumbnail?.source?.startsWith('https://upload.wikimedia.org/')) {
+      if (/^https:\/\/(?:upload|thumb)\.wikimedia\.org\//.test(thumbnail?.source ?? '')) {
         picture = await get(thumbnail.source).then(async (response) => {
           const type = response.headers.get('content-type') ?? '';
           return /^image\/(png|jpeg|gif|webp)/.test(type) ? `data:${type};base64,${Buffer.from(await response.arrayBuffer()).toString('base64')}` : null;

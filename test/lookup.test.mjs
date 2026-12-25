@@ -11,10 +11,10 @@ test('puts results in order, with only pictures from Wikimedia', async () => {
   const asked = [];
   const lookup = createLookup(async (url) => {
     asked.push(url);
-    if (url.startsWith('https://upload.')) return new Response(Buffer.from('x'), { headers: { 'content-type': 'image/png' } });
+    if (url.startsWith('https://thumb.')) return new Response(Buffer.from('x'), { headers: { 'content-type': 'image/png' } });
     return Response.json({ query: { pages: [
       { index: 2, title: 'Frog', extract: 'B', fullurl: 'https://en.wikipedia.org/wiki/Frog', thumbnail: { source: 'https://elsewhere.example/a.png' } },
-      { index: 1, title: 'Tadpole', extract: 'A', fullurl: 'https://en.wikipedia.org/wiki/Tadpole', thumbnail: { source: 'https://upload.wikimedia.org/a.png' } }] } });
+      { index: 1, title: 'Tadpole', extract: 'A', fullurl: 'https://en.wikipedia.org/wiki/Tadpole', thumbnail: { source: 'https://thumb.wikimedia.org/a.png' } }] } });
   });
   const results = await lookup('tadpoles');
   assert.deepEqual(results.map((r) => [r.title, r.picture]), [['Tadpole', 'data:image/png;base64,eA=='], ['Frog', null]]);

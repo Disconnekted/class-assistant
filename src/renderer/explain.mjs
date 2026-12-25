@@ -98,11 +98,14 @@ function steps(sentences) {
     marked += isMarked;
     const text = shorten(said.replace(ORDER, '').replace(/^(?:and|then)\s+/i, '').replace(ORDER, ''));
     if (!text) continue;
+    // "The sun heats the sea and the water turns into vapor" is too long for one line, so its second half goes below.
+    const halves = count(said.replace(ORDER, '')) > 9 ? said.replace(ORDER, '').match(/^(?<a>.+?)\s*,?\s+and\s+(?<b>(?:the|it|they|he|she|a|an|you|we)\s+.+)$/i)?.groups : null;
+    const more = halves && shorten(halves.a) === text ? shorten(halves.b) : '';
     if (!isMarked && !found.length && /\b(?:there (?:are|is)|steps?|stages?|let me|imagine|going to|want to|example)\b/i.test(part)) continue; // "There are three stages" comes before the first step
     if (!isMarked && found.length && !/\b(?:and|now)\b/i.test(part.split(' ')[0]) && count(part) < 4) continue;
     // A sentence without "then" or "next" says more about the step before it.
     if (!isMarked && marked > 1 && found.length) { const last = found.at(-1); if (!last.more) last.more = text; else found.push({ text }); continue; }
-    found.push({ text });
+    found.push({ text, ...(more && { more }) });
   }
   return { items: found, score: marked >= 2 ? marked * 2 : 0 };
 }

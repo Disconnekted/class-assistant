@@ -52,7 +52,7 @@ button[role="radio"][aria-checked="true"] { background: var(--chosen); border-co
 
 #pages { width: max-content; min-width: 100%; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
 #pages:empty { display: none; }
-#pages.together { flex-direction: row; justify-content: safe center; align-items: flex-start; }
+#pages.together { flex-direction: row; justify-content: safe center; align-items: flex-start; overflow: clip; }
 #pages.together .focus { outline: 3px solid var(--accent); outline-offset: 2px; }
 .page { position: relative; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 25%); isolation: isolate; user-select: none; }
 .page canvas, .page svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
@@ -176,3 +176,5 @@ body.class-view #ask { position: fixed; left: 50%; bottom: 74px; z-index: 5; mar
 #board-busy { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; font-weight: 600; }
 #board-busy .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--live); }
 body.class-view #board-bar { display: none; }
+#board-sheet.narrow .box { max-width: 176px; }
+#board-sheet.narrow .topic { max-width: 210px; }

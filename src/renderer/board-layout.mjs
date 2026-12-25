@@ -91,10 +91,18 @@ function ring(items, sizes, aspect) {
   const count = items.length;
   const angle = (i) => -Math.PI / 2 + (i * 2 * Math.PI) / count;
   const at = (a, rx, ry) => ({ x: Math.cos(a) * rx, y: Math.sin(a) * ry });
-  let [rx, ry] = [Math.max(w * 0.8, sizes.title.w / 2 + w * 0.62), Math.max(h * 1.3, h * 0.9 + sizes.title.h)];
+  let rx, ry;
   const clash = () => items.some((_, i) => items.some((__, j) => { if (j <= i) return false; const [a, b] = [at(angle(i), rx, ry), at(angle(j), rx, ry)]; return Math.abs(a.x - b.x) < w + 26 && Math.abs(a.y - b.y) < h + 34; }))
     || items.some((_, i) => { const { x, y } = at(angle(i), rx, ry); return Math.abs(x) < (sizes.items[i].w + sizes.title.w) / 2 + 22 && Math.abs(y) < (sizes.items[i].h + sizes.title.h) / 2 + 22; });
-  for (let i = 0; i < 60 && clash(); i += 1) { rx *= 1.04; ry *= aspect < 1 ? 1.07 : 1.05; }
+  // Grow the ring sideways, upwards or both ways until nothing touches, and keep the shape that can be shown largest.
+  let best = null;
+  for (const [wider, taller] of [[1.05, 1], [1.05, 1.02], [1.04, 1.04], [1.02, 1.05], [1, 1.05]]) {
+    [rx, ry] = [w * 0.6, h * 1.1];
+    for (let i = 0; i < 120 && clash(); i += 1) { rx *= wider; ry *= taller; }
+    const shown = clash() ? 0 : Math.min(aspect / (2 * rx + w), 1 / (2 * ry + h));
+    if (!best || shown > best.shown) best = { shown, rx, ry };
+  }
+  ({ rx, ry } = best);
   const places = items.map((_, i) => at(angle(i), rx, ry));
   // Each arrow leaves one box and reaches the next where the curve between them crosses their edges.
   const outside = ({ x, y }, i, room) => Math.abs(x - places[i].x) > sizes.items[i].w / 2 + room || Math.abs(y - places[i].y) > sizes.items[i].h / 2 + room;

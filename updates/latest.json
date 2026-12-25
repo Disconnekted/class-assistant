@@ -1,7 +1,7 @@
 {
-  "version": "0.11.0",
+  "version": "0.11.1",
   "needs": 1,
-  "notes": "The board: mind maps, brainstorming, and drawings that build while you explain an example.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.11.0.update",
-  "sha256": "19e67488d0ecc191f1510f2c5c7357cad0a7ae34c32aaaae3f4ec2fc1505c30e"
+  "notes": "Pictures from Wikipedia work again, drawings fit beside the page, and long sentences keep both halves.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.11.1.update",
+  "sha256": "e28c951fbf222cbd953db39f8a01a4efec0aa846a99f61d82328cb74a27f4be5"
 }
