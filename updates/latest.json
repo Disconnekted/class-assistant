@@ -1,7 +1,7 @@
 {
-  "version": "0.9.0",
+  "version": "0.10.0",
   "needs": 1,
-  "notes": "It finds places by counting, such as “underline paragraph 2, line 3”, also on scans, and joins an instruction you split with a pause.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.9.0.update",
-  "sha256": "201833eee038fc20d3ed9063437cd3dbf1f9b40be92d422b84899d54604b017a"
+  "notes": "Pages side by side (“show pages 12 and 14 together”), and “underline dragonfly and write some synonyms”.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.10.0.update",
+  "sha256": "aa6f0dd729030c67e9d6adeee8bd853cf9ca64b5b50f0e6dbc989ab92d1d50a7"
 }

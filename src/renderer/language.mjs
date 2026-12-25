@@ -97,6 +97,25 @@ const PARTS = '(?:(?:proper\\s+)?noun|verb|adjective|adverb|pronoun|preposition|
 const NOT_PASSAGE = /^(?:(?:the|an?|this|that|our|your)\s+)?(?:answer|question|author|writer|homework|word|one|main\s+idea|test|lesson|topic|first|second|next|last)\b/i;
 const OPENING = '^[\\s,]*(?:(?:okay|ok|so|and|now|right|good|yes|remember|class|everyone|everybody|here)[\\s,]+)*';
 
+const ASKED = '(?:some\\s+|an?\\s+|the\\s+|its\\s+|another\\s+|a\\s+few\\s+|two\\s+|three\\s+)?(?:good\\s+|other\\s+|possible\\s+)*(?<kind>synonyms?|antonyms?|opposites?|similar\\s+words?|meanings?|definitions?|what\\s+(?:it|that|this)\\s+means)';
+const WORD_REQUEST = new RegExp(`(?:^\\W*|[\\s,]*(?:,|\\.|\\band\\b|\\bthen\\b)[\\s,]*)(?:(?:and|then|also|please|now|can\\s+you|everyone)[\\s,]+)*(?<verb>write|give|add|show|tell|find|put|include|say)\\s+(?:down\\s+|in\\s+)?(?:me\\s+|us\\s+)?${ASKED}(?:\\s+(?:for|of)\\s+(?<word>[\\w'’-]+(?:\\s+[\\w'’-]+){0,2}?))?(?:\\s+(?:down|too|as\\s+well|here|there|(?:next\\s+to|beside|by|above|under|below)\\s+(?:it|that|this|the\\s+word)))?[\\s.!?]*$`, 'i');
+
+/**
+ * "Underline dragonfly and write some synonyms": what comes before, and the request about the word.
+ * @returns {{before: string, command: object}|null} The command's word is null when it is a word marked earlier.
+ */
+export function readWordRequest(sentence) {
+  const match = sentence.match(WORD_REQUEST);
+  if (!match) return null;
+  const { verb, kind, word } = match.groups;
+  const before = sentence.slice(0, match.index).trim();
+  const named = word && !/^(?:it|this|that|them|the\s+word|this\s+word|that\s+word)$/i.test(word) ? word : null;
+  const head = before.replace(/^.*?\b(?:highlight|underlin(?:e|ing)|circle|mark)\s+/i, '');
+  const marked = head.match(/^(?:the\s+)?(?:words?\s+)?["“]?(?<it>[\w'’-]+(?:\s+[\w'’-]+)?)["”]?(?:\s+here)?[\s,.]*$/i)?.groups.it;
+  if (!named && before && !(marked && head !== before)) return null;
+  return { before, command: { action: 'define', word: clean((named ?? marked ?? '').replace(/^the\s+word\s+/i, '')) || null, ...(/anto|oppo/i.test(kind) && { opposite: true }), ...(!/^(?:tell|show|say|find)$/i.test(verb) && { write: /mean|defin/i.test(kind) ? 'meaning' : true }) } };
+}
+
 /**
  * What a sentence says about words. @returns {object|null} A command:
  * meaning: write what a word means beside it. define: show a word's meaning and synonyms.

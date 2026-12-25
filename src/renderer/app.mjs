@@ -14,6 +14,7 @@ import { countedParagraphs, placesAt, neighbour, titleOf, unitsOf } from './plac
 import { openReader, pagesWithoutText, readScan } from './scans.mjs';
 import { createTaskList } from './task-list.mjs';
 import { addTools, placeAbove, placeNote } from './tools.mjs';
+import { nameSides } from './layout.mjs';
 import { loadPdf, Viewer } from './viewer.mjs';
 import { define, findSynonyms, grammar, keyWords, rareWords } from './words.mjs';
 
@@ -206,6 +207,7 @@ async function readScans(doc) {
 
 function showPageNumber() {
   if (!viewer.pages.length) return;
+  $('side-by-side').disabled = viewer.pages.length < 2;
   const page = viewer.pageInView(), count = viewer.pages.length;
   const name = current?.read ? nameOfPage(current.read, page) : String(page);
   $('page-number').textContent = name === String(page) ? `Page ${page} of ${count}` : `Page ${name} (${page} of ${count})`;
@@ -432,7 +434,10 @@ const actions = {
     return { done: true, message: `Wrote “${`${sign} ${shorten(text)}`.trim()}” by “${word}” on page ${page}.` };
   },
 
-  async define({ word, opposite, write }) { return showWord(word, opposite, write); },
+  async define({ word, opposite, write, spoken }) {
+    word ??= marks.findLast((mark) => mark.boxes && mark.text && mark.text.trim().split(/\s+/).length <= 2)?.text.trim().replace(/[.,!?;:]+$/, '');
+    return word ? showWord(word, opposite, write) : { ignore: spoken, message: 'Tell me which word.' };
+  },
 
   async mainIdea({ text, scope }) {
     const { read } = current;
@@ -513,7 +518,54 @@ const actions = {
     return { done: true, message: `Note added on page ${nameOfPage(read, addNote(text[0].toUpperCase() + text.slice(1), box))}.` };
   },
 
+  async together({ pages: wanted, add }) {
+    const { read } = current;
+    const here = viewer.pageInView();
+    const steps = { here: 0, next: 1, after: 2, previous: -1 };
+    const numbers = [];
+    for (const name of wanted) {
+      const number = name in steps ? here + steps[name] : pagesNamed(read, name)[0];
+      if (!viewer.pages[number - 1]) { if (name in steps) continue; return { message: `I couldn't find page ${name}.` }; }
+      if (!numbers.includes(number)) numbers.push(number);
+    }
+    // The last page has no page after it, so it is shown with the one before.
+    if (!add && numbers.length === 1 && wanted.includes('next') && here > 1) numbers.unshift(here - 1);
+    const shown = add ? [...(viewer.side ?? [here]).filter((number) => !numbers.includes(number)), ...numbers].slice(-MOST_PAGES) : numbers.slice(0, MOST_PAGES);
+    if (shown.length < 2) return { message: 'There is only that page to show.' };
+    viewer.together(shown);
+    const names = shown.map((number) => nameOfPage(read, number));
+    return { done: true, message: `Showing pages ${names.slice(0, -1).join(', ')} and ${names.at(-1)} side by side.${numbers.length > MOST_PAGES ? ` That is as many as fit.` : ''}` };
+  },
+
+  async apart({ page, close, spoken }) {
+    const { read } = current;
+    const { side } = viewer;
+    if (!side && close !== undefined) return { ignore: spoken, message: 'The pages are not side by side.' };
+    const find = (name) => (name === 'here' ? viewer.pageInView() : pagesNamed(read, name)[0]);
+    if (close !== undefined) {
+      const gone = close === 'other' ? null : find(close);
+      const left = close === 'other' ? [viewer.focus] : side.filter((number) => number !== gone);
+      if (left.length === side.length) return { message: `Page ${close} is not on the screen.` };
+      left.length > 1 ? viewer.together(left) : viewer.apart(left[0]);
+        return { done: true, message: left.length > 1 ? `Closed page ${nameOfPage(read, gone)}.` : `Showing page ${nameOfPage(read, left[0])}.` };
+    }
+    const number = page === undefined ? viewer.pageInView() : find(page);
+    if (!viewer.pages[number - 1]) return { message: `I couldn't find page ${page}.` };
+    if (!side && page === undefined) return { ignore: spoken, done: true, message: 'Showing one page at a time.' };
+    side ? viewer.apart(number) : viewer.goTo(number);
+    return { done: true, message: `Showing page ${nameOfPage(read, number)}.` };
+  },
+
   async page({ page, step: by }) {
+    const { side } = viewer;
+    if (by && side?.every((number, i) => !i || number === side[i - 1] + 1)) { // two pages of a book turn together
+      const first = Math.max(1, Math.min(viewer.pages.length - side.length + 1, side[0] + by * side.length));
+      if (first === side[0]) return { message: 'There are no more pages that way.' };
+      const turned = side.map((_, i) => first + i);
+      viewer.together(turned);
+      viewer.setFocus(turned[0]);
+      return { done: true, message: `Showing pages ${turned.map((number) => nameOfPage(current.read, number)).join(' and ')} side by side.` };
+    }
     const [number] = by ? [viewer.pageInView() + by] : pagesNamed(current.read, page);
     if (!viewer.pages[number - 1]) return { message: by ? 'There are no more pages that way.' : `I couldn't find page ${page}.` };
     viewer.goTo(number);
@@ -556,7 +608,8 @@ async function noteByWord(place, short, long) {
   const [box] = boxesFor(read, place);
   const shown = viewer.pages[box.page - 1];
   const inkAt = await drawn(shown);
-  const above = placeAbove(shown, (x, y) => inkAt(x * FINE, y * FINE), box, short, marks.filter((mark) => mark.type === 'note' && mark.page === box.page));
+  const above = placeAbove(shown, (x, y) => inkAt(x * FINE, y * FINE), box, short, marks.filter((mark) => mark.type === 'note' && mark.page === box.page),
+    marks.flatMap((mark) => (mark.type === 'underline' ? mark.boxes.filter(({ page }) => page === box.page) : [])));
   if (above) {
     change([...marks, { ...above, id: newId(), color: INKS[colors.note] }], '', 'the meaning');
     viewer.reveal(box);
@@ -707,6 +760,18 @@ const YES_DELETE = /^(?:(?:yes|yeah|yep|okay|ok|sure)[\s,.!]*)?(?:please\s+)?(?:
 const NO = /^(?:no|nope|cancel|never\s?mind)[\s,.!]*(?:thanks|thank\s+you)?[\s.!]*$/i;
 const KEEP = /^(?:no[\s,.!]+)?(?:keep|leave|don['’]?t\s+delete)(?:\s+(?:it|them|that|those))?[\s.!]*$/i;
 
+const MOST_PAGES = 4;
+
+function showLayout() {
+  $('side-by-side').setAttribute('aria-pressed', Boolean(viewer.side));
+  showPageNumber();
+}
+viewer.onLayout = showLayout;
+$('side-by-side').onclick = async () => {
+  const result = await (viewer.side ? actions.apart({}) : actions.together({ pages: ['here', 'next'] }));
+  show({ done: result.done, messages: [result.message] });
+};
+
 /** Carries out every instruction in some words. @returns {{done: number, messages: string[], heard: number}} */
 async function carryOut(input, options) {
   const doc = current;
@@ -716,7 +781,7 @@ async function carryOut(input, options) {
     const yes = YES_DELETE.test(reply) || (soon && YES.test(reply)), no = KEEP.test(reply) || (soon && NO.test(reply));
     if (yes || no) { answerAsk(yes); return { done: 1, heard: 1, messages: [$('message').textContent] }; }
   }
-  const { commands, message } = parseInstruction(input, options);
+  const { commands, message } = parseInstruction(viewer.side && doc.read ? nameSides(input, viewer.side.map((number) => nameOfPage(doc.read, number))) : input, options);
   if (!commands.length) return { done: 0, heard: 0, messages: message ? [message] : [] };
   if (commands.some(({ action }) => action !== 'another')) choice = null;
   if (commands.some(({ action }) => action !== 'task' && action !== 'lookup' && action !== 'define')) {
@@ -827,6 +892,10 @@ async function showWord(word, wantsOpposite, writeIt) {
     return block;
   }));
   const against = senses.flatMap((sense) => sense.opposite)[0];
+  if (writeIt === 'meaning' && place && senses.length) {
+    const short = senses[0].meaning.split(/;|\s\(/)[0].trim();
+    return { done: true, message: `Wrote what “${word}” means on page ${await noteByWord(place, `= ${short}`, `${word} = ${short}`)}.` };
+  }
   if (writeIt && place && senses.length) {
     // "Synonym for damp" while teaching: write the best one by the word. The others stay on the buttons.
     const best = wantsOpposite ? [against].filter(Boolean) : senses.map(synonymsOf).find((list) => list.length)?.slice(0, 2) ?? [];

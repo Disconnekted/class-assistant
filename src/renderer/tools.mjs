@@ -154,7 +154,9 @@ export function placeNote(page, marks, text, anchorBox, textRight) {
 }
 
 /** Where a word's meaning goes: small, just above the word if that space is empty. Null if it isn't. */
-export function placeAbove(page, inkAt, box, text, taken) {
+export function placeAbove(page, inkAt, box, text, taken, underlined = []) {
+  // Where underlines run, as [left, right, height on the page].
+  const lines = underlined.map(({ corners }) => { const shown = corners.map((corner) => page.viewport.convertToViewportPoint(...corner)); const xs = shown.map(([x]) => x); return [Math.min(...xs), Math.max(...xs), Math.max(...shown.map(([, y]) => y))]; });
   const points = box.corners.map((corner) => page.viewport.convertToViewportPoint(...corner));
   const left = Math.min(...points.map(([x]) => x)), top = Math.min(...points.map(([, y]) => y));
   for (const size of [8, 7, 6]) {
@@ -162,6 +164,7 @@ export function placeAbove(page, inkAt, box, text, taken) {
     const { width, height } = noteSize(note);
     note.x = Math.max(4, Math.min(left, page.viewport.width - width - 4));
     if (note.y < 2 || taken.some((other) => { const o = noteSize(other); return note.x < other.x + o.width && other.x < note.x + width && note.y < other.y + o.height && other.y < note.y + height; })) continue;
+    if (lines.some(([from, to, y]) => note.x < to && from < note.x + width && y > note.y - 0.5 && y < note.y + size)) continue;
     let ink = 0;
     for (let y = note.y + size * 0.25; y < note.y + size; y += 0.5) for (let x = note.x; x < note.x + width; x += 0.5) if (inkAt(x, y)) ink++;
     if (ink < width * size * 0.06) return note;

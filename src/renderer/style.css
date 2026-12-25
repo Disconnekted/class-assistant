@@ -19,6 +19,7 @@ footer { border-top: 1px solid var(--line); }
 button, select { font: inherit; color: inherit; white-space: nowrap; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: transparent; cursor: pointer; }
 button:hover:enabled { border-color: var(--accent); }
 button:disabled { opacity: 0.45; cursor: default; }
+button[aria-pressed="true"] { background: var(--chosen); border-color: var(--accent); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 button[role="radio"][aria-checked="true"] { background: var(--chosen); border-color: var(--accent); }
 #colors { gap: 4px; }
@@ -51,6 +52,8 @@ button[role="radio"][aria-checked="true"] { background: var(--chosen); border-co
 
 #pages { width: max-content; min-width: 100%; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
 #pages:empty { display: none; }
+#pages.together { flex-direction: row; justify-content: safe center; align-items: flex-start; }
+#pages.together .focus { outline: 3px solid var(--accent); outline-offset: 2px; }
 .page { position: relative; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 25%); isolation: isolate; user-select: none; }
 .page canvas, .page svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .page svg.under { mix-blend-mode: multiply; }

@@ -311,6 +311,34 @@ if (process.argv[1] === import.meta.filename) {
     assert.deepEqual((await t.marks()).map(({ text }) => text.trim().slice(0, 24)), ['wings. The oldest bees f', 'depends on their quiet a', 'Maps became better too. ']);
     await t.shot(`6-${path.basename(file, '.pdf')}`);
   }
+  await t.say('Underline danger and write some synonyms', /^Underlined on page 1\. Wrote “= /);
+  await t.say('Highlight the word hive and write its meaning', /Wrote what “hive” means/);
+  await t.shot('6-words');
+  // Pages side by side
+  const book = path.join(out, 'Book.pdf');
+  const lines = ['The first frog sat on a stone.', 'The first bird sat in a tree.'];
+  await printPage(t.app, `<title>Book</title>${Array.from({ length: 8 }, (_, i) => `<div style="break-after:page;font:16pt Arial"><h1>Unit ${i + 1}</h1><p>${lines.join('<br>')}<p>This is page ${i + 1} of the book. It is short.</div>`).join('')}`, book);
+  await t.openFile(book);
+  const inView = () => t.page.locator('.page:visible').evaluateAll((pages) => pages.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map((page) => Number(page.dataset.number)));
+  await t.say('Show pages 3 and 6 together', /^Showing pages 3 and 6 side by side/);
+  assert.deepEqual(await inView(), [3, 6]);
+  await t.say('On the right page, underline line 2', /^Underlined line \d on page 6|^Underlined line 2 on page 6/);
+  await t.say('Highlight line 1 on the left page', /on page 3/);
+  assert.deepEqual((await t.marks()).map(({ boxes }) => boxes[0].page), [6, 3]);
+  await t.shot('7-side-by-side');
+  await t.say('also show page 8', /^Showing pages 3, 6 and 8/);
+  await t.say('close page 6', /^Closed page 6/);
+  assert.deepEqual(await inView(), [3, 8]);
+  await t.say('show pages 1 and 2 side by side', /pages 1 and 2/);
+  await t.say('next page', /^Showing pages 3 and 4/);
+  assert.deepEqual(await inView(), [3, 4]);
+  await t.say('go to page 7', /^Went to page 7/);
+  assert.equal((await inView()).length, 8);
+  await t.page.click('#side-by-side');
+  assert.deepEqual(await inView(), [7, 8]);
+  await t.say('back to one page', /^Showing page 7/);
+  assert.equal((await inView()).length, 8);
+  assert.match(await t.page.textContent('#page-number'), /^Page 7 of/);
   // What a teacher says in pieces
   await t.openFile(passage);
   for (const text of ['Highly', 'Paragraph two.', 'Line one.']) await t.hear(text);

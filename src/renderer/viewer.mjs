@@ -17,7 +17,50 @@ export class Viewer {
     this.holder = holder;
     this.pages = [];
     this.scale = 1;
+    this.side = null; // the numbers of the pages shown side by side
+    this.focus = null; // the one of them that instructions are about
+    this.onLayout = () => {};
+    holder.addEventListener('pointerdown', (event) => { const page = event.target.closest('.page'); if (page) this.setFocus(Number(page.dataset.number)); }, true);
   }
+
+  /** Shows only these pages, next to each other. */
+  together(numbers) {
+    const kept = this.side ? this.before : { scale: this.scale, page: this.pageInView() };
+    const focus = this.pageInView();
+    this.side = [...numbers];
+    this.before = kept;
+    this.holder.classList.add('together');
+    for (const { number, element } of this.pages) { element.hidden = !numbers.includes(number); element.style.order = numbers.indexOf(number); }
+    this.setFocus(numbers.includes(focus) ? focus : numbers[0]);
+    this.fillWidth();
+    this.scroller.scrollTo(0, 0);
+  }
+
+  /** Goes back to all the pages, one under another. */
+  apart(number = this.focus) {
+    if (!this.side) return;
+    this.side = this.focus = null;
+    this.holder.classList.remove('together');
+    for (const { element } of this.pages) { element.hidden = false; element.style.order = ''; element.classList.remove('focus'); }
+    this.zoom(this.before.scale / this.scale);
+    this.fit();
+    this.goTo(number, false);
+    this.onLayout();
+  }
+
+  setFocus(number) {
+    if (!this.side?.includes(number)) return;
+    this.focus = number;
+    for (const page of this.pages) page.element.classList.toggle('focus', page.number === number);
+    this.onLayout();
+  }
+
+  /** How wide the pages are at their real size. */
+  #widest() {
+    const wide = (page) => page.viewport.width;
+    return this.side ? this.side.reduce((sum, number) => sum + wide(this.pages[number - 1]), 0) : Math.max(...this.pages.map(wide));
+  }
+  #room() { return this.scroller.clientWidth - 40 - (this.side ? (this.side.length - 1) * 18 : 0); }
 
   async show(pdf) {
     this.close();
@@ -58,6 +101,8 @@ export class Viewer {
   }
 
   close() {
+    this.side = null;
+    this.holder.classList.remove('together');
     this.observer?.disconnect();
     this.pdf?.loadingTask.destroy();
     this.pdf = null;
@@ -96,18 +141,18 @@ export class Viewer {
 
   /** Makes the pages as wide as the screen allows, for reading from the back of a room. */
   fillWidth() {
-    const widest = Math.max(...this.pages.map((page) => page.viewport.width));
-    this.zoom((this.scroller.clientWidth - 40) / widest / this.scale);
+    this.zoom(this.#room() / this.#widest() / this.scale);
   }
 
   /** Makes the pages narrower if they no longer fit beside the panel. */
   fit() {
-    const widest = Math.max(...this.pages.map((page) => page.viewport.width)) * this.scale;
-    const room = this.scroller.clientWidth - 40;
+    const widest = this.#widest() * this.scale;
+    const room = this.#room();
     if (widest > room) this.zoom(room / widest);
   }
 
   pageInView() {
+    if (this.side) return this.focus;
     const middle = this.scroller.getBoundingClientRect().top + this.scroller.clientHeight / 2;
     const page = this.pages.find(({ element }) => element.getBoundingClientRect().bottom >= middle);
     return page?.number ?? this.pages.length;
@@ -115,11 +160,13 @@ export class Viewer {
 
   goTo(number, smooth = true) {
     const page = this.pages[number - 1];
+    if (this.side && page) { if (this.side.includes(number)) return this.setFocus(number); return this.apart(number); }
     if (page) this.scroller.scrollTo({ top: page.element.offsetTop - 12, behavior: smooth ? 'smooth' : 'instant' });
   }
 
   reveal({ page: number, corners }) {
     const page = this.pages[number - 1];
+    if (this.side) this.side.includes(number) ? this.setFocus(number) : this.apart(number);
     const top = page.element.offsetTop + page.viewport.convertToViewportPoint(...corners[0])[1] * this.scale;
     const { scroller } = this;
     const visible = top > scroller.scrollTop + 40 && top < scroller.scrollTop + scroller.clientHeight - 80;

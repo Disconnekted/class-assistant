@@ -2,7 +2,8 @@
 // The same words can be read in more than one way ("...in green" may be a colour or part of the
 // sentence), so marking instructions carry every reading and the search picks the one in the PDF.
 
-import { readGrammar, readIdeas, readWordTalk } from './language.mjs';
+import { readLayout } from './layout.mjs';
+import { readGrammar, readIdeas, readWordRequest, readWordTalk } from './language.mjs';
 import { NUMBER, ORDINAL, ORDINALS, toNumber } from './numbers.mjs';
 import { readPosition, splitPosition } from './positions.mjs';
 import { readTask } from './tasks.mjs';
@@ -426,15 +427,23 @@ function attend(what) {
 /** Takes out the sentences about homework, and about what words mean. */
 function takeSentences(input, now, spoken) {
   const tasks = [];
-  const others = input.split(/(?<=[.!?])\s+(?=\p{Lu})/u).filter((sentence) => {
+  const after = [];
+  const others = input.split(/(?<=[.!?])\s+(?=\p{Lu})/u).map((sentence) => {
+    const request = readWordRequest(sentence);
+    if (request) after.push(request.command);
+    return request ? request.before : sentence;
+  }).filter((sentence) => {
+    if (!sentence) return false;
     const task = readTask(sentence, now);
     if (task) { tasks.push({ action: 'task', ...task }); return false; }
+    const layout = readLayout(sentence);
+    if (layout) { tasks.push(layout); return false; }
     const words = readWordTalk(sentence, { spoken });
     if (words?.action === 'attend') tasks.push(attend(words.what));
     else if (words) tasks.push(words);
     return !words;
   });
-  return { tasks, text: others.join(' ') };
+  return { tasks, after, text: others.join(' ') };
 }
 
 // ---------- The whole instruction ----------
@@ -447,8 +456,8 @@ function takeSentences(input, now, spoken) {
  */
 export function parseInstruction(input, { spoken = false, now = new Date() } = {}) {
   const mended = spoken ? mendAnswers(input).replace(MISHEARD_PARAGRAPH, '$1paragraph $2') : input;
-  const { tasks, text } = takeSentences(mended.trim(), now, spoken);
-  if (tasks.length && !findVerbs(text).length) return { commands: tasks };
+  const { tasks, after, text } = takeSentences(mended.trim(), now, spoken);
+  if (tasks.length + after.length && !findVerbs(text).length) return { commands: [...tasks, ...after] };
   const verbs = findVerbs(text);
   if (!verbs.length && spoken) {
     const misheard = text.match(MISHEARD);
@@ -489,6 +498,7 @@ export function parseInstruction(input, { spoken = false, now = new Date() } = {
       commands.push(word ? { action: 'page', step: word === 'next' ? 1 : -1 } : { action: 'page', page: toNumber(page ?? page2) });
     }
   });
+  commands.push(...after);
   // "Go to page 2 and highlight..." means the highlight is on page 2.
   commands.forEach((command, i) => {
     const page = commands.slice(0, i).findLast((c) => c.action === 'page')?.page;
