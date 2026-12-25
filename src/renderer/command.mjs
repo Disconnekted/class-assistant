@@ -49,6 +49,9 @@ const VERBS = [
   { action: 'answer', guess: true, pattern: new RegExp(`^\\W*(?:(?:okay|ok|so|and|now|good|yes|great|right|correct)[\\s,.]+)*${QUESTION}(?<comma>[,:]|\\s+(?:is|was))\\s+(?=["“'‘]?[\\w'’-]+(?:\\s+[\\w'’-]+){0,3}["”'’]?[\\s.!]*$)`, 'gi') },
   { action: 'page', pattern: new RegExp(`\\b(?:turn|go|flip|skip|jump|move|open|scroll|look|back|over)\\b[^.?!,]{0,24}?\\bpages?\\s+(?<page>${NUMBER})|^\\W*page\\s+(?<page2>${NUMBER})\\W*(?:please|everyone|everybody)?\\W*$`, 'gi') },
   { action: 'page', pattern: /\b(?:turn|go|flip|move|on|back)\b[^.?!,]{0,16}?\b(?<step>next|previous|last)\s+page\b|^\W*(?<step2>next|previous)\s+page\W*(?:please|everyone)?\W*$/gi },
+  { action: 'back', pattern: /^\W*(?:(?:okay|ok|now|and|so|please|can\s+you|let['’]?s)[\s,]+)*(?:(?:go|take\s+(?:me|us)|turn|flip)\s+)?back(?:\s+to\s+(?!(?:the\s+)?(?:last|previous)\s+page\W*$)(?:where\s+(?:we|i)\s+(?:were|was)|(?:the|that|our)\s+(?:(?:last|previous|same|other|right)\s+)?(?:page|place|spot|one)(?:\s+(?:that\s+)?(?:we|i)\s+(?:were|was)(?:\s+(?:just\s+)?(?:looking\s+at|reading|on|at))?)?))?(?:\s+(?:please|now))?[\s.!?]*$|^\W*(?:(?:go|show)\s+(?:me\s+|us\s+)?(?:to\s+)?)?(?:the\s+)?(?:(?:last|previous)\s+)?page\s+(?:that\s+)?(?:we|i)\s+(?:were|was)(?:\s+(?:just\s+)?(?:looking\s+at|reading|on|at))?[\s.!?]*$/gi },
+  { action: 'page', pattern: /^\W*(?:(?:okay|ok|now|and|so|please|can\s+you|let['’]?s|everyone)[\s,]+)*(?:(?:turn|go|flip|jump)\s+)?(?:back\s+)?to\s+(?:the\s+page[\s,]+)?the\s+(?<step3>first)\s+page(?:\s+(?:please|now))?\W*$/gi },
+  { action: 'passage', pattern: /^\W*(?:(?:okay|ok|now|and|so|please|can\s+you|let['’]?s)[\s,]+)*(?:(?:find|show(?:\s+(?:me|us))?|(?:go\s+)?(?:back\s+)?to)\s+)(?:the|our|this)\s+(?:reading\s+)?(?:passage|reading|text)(?:\s+(?:again|please|now))?[\s.!?]*$/gi },
   { action: 'lookup', pattern: /\blook(?:ing)?\s?up\b(?!\s+(?:at|here|to|from|now|please|everyone|everybody|when|and)\b)(?!\s*[.,!?]|\s*$)|\bsearch\s+(?:(?:the\s+)?(?:web|internet|online)\s+)?(?:for|up)\b|\bgoogle\b|\bpull\s+up\b|\b(?:find|show|get)\s+(?:me\s+|us\s+)?(?:in\s+)?(?:a\s+|an\s+|some\s+)?(?=(?:picture|photo|image|diagram|map)s?\s+of\b)/gi },
   { action: 'undo', pattern: new RegExp(`\\b(?:undo|take\\s+back)\\s+(?:(?<all>(?:it\\s+)?all(?:\\s+(?:of\\s+)?(?:it|that|this|the\\s+changes|my\\s+changes))?|everything)|(?:the\\s+|my\\s+)?last\\s+(?<times>${NUMBER})|(?:that|it|this|the\\s+last|(?:the\\s+|that\\s+|my\\s+)?(?:last\\s+)?(?:delete|deletion|deleting|erase|highlight(?:ing)?|underlin(?:e|ing)|note|answer|change|mark|one)))\\b|^\\W*(?:(?:please|can\\s+you|could\\s+you|now|okay|ok|no|oops|sorry|wait)[\\s,.]+)*undo(?:[\\s,]+(?:please|now|(?<times2>${NUMBER})\\s+times?))?\\W*$|^\\W*(?:(?:please|can\\s+you|could\\s+you|now|okay|ok|no|oops|sorry|wait)[\\s,.]+)*take\\s+(?:that|it)\\s+back(?:[\\s,]+please)?\\W*$|\\bgo\\s+back\\s+(?:one|a)\\s+(?:step|change)\\b|^\\W*(?:please\\s+)?bring\\s+(?:it|that|them|those|the\\s+(?:marks|annotations|highlights))\\s+back\\W*$`, 'gi') },
   { action: 'redo', pattern: /\bredo\s+(?:that|it|the\s+last)\b|^\W*(?:please\s+)?redo(?:\s+please)?\W*$|^\W*(?:(?:please|can\s+you|could\s+you|now|okay|ok|no|oops|sorry|wait)[\s,.]+)*put\s+(?:it|that)\s+back(?:[\s,]+please)?\W*$/gi },
@@ -221,7 +224,7 @@ function readNamedPlace(text) {
     const { nth, number } = match.groups;
     return { ...options, gist: true, paragraph: nth ? (/last/i.test(nth) ? -1 : ORDINALS.indexOf(nth.toLowerCase())) : number ? toNumber(number) - 1 : null };
   }
-  if (find('(?:the\\s+)?(?:main\\s+)?(?:title|heading)(?:\\s+(?:of|on)\\s+(?:the|this)\\s+page)?')) return { ...options, kind: 'title' };
+  if (find('(?:the\\s+)?(?:main\\s+)?(?:title|heading)(?:\\s+(?:of|on|for|in)\\s+(?:the|this|our)\\s+(?:page|passage|text|story|article|reading|one))?')) return { ...options, kind: 'title' };
   if (find(QUESTION)) return { ...options, question: { number: toNumber(match.groups.n), part: match.groups.part?.toLowerCase() } };
   return null;
 }
@@ -340,19 +343,26 @@ function readErase(rest) {
 // ---------- Notes and looking things up ----------
 
 const BESIDE = '(?:next to|beside|near|by|under|above|on|at|for|about)';
-const SAYS = '(?:that\\s+says|which\\s+says|and\\s+say|to\\s+say|saying|that\\s+reads|says|say)';
+const SAYS = '(?:that\\s+says|which\\s+says|and\\s+(?:say|write|put)|to\\s+say|saying|that\\s+reads|says|say)';
 
 function unquote(text) {
   return stripEnds(text ?? '').replace(/^["“'‘](.*)["”'’]$/, '$1').trim();
 }
 
-function readNote(rest, spoken) {
+const WHEN = /^(?:the\s+)?(?:(?:next|this|end\s+of)\b|(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|tonight|today|noon|now|weekend|week|month|holidays?|break|\d)/i;
+/** "Make a note" and "make a note next to theory" ask for a note whose words come next: `blank`. */
+export function readNote(rest, spoken) {
   const text = rest.trim();
   if (/^of\s+(?:that|this|it)\W*$/i.test(text)) return { action: 'note', said: true };
   if (spoken && /^(?:to|for|in)\s+your\b/i.test(text)) return { action: 'ignore' };
+  const above = /^(?:right\s+|just\s+)?(?:above|over|on\s+top\s+of)\b/i.test(text) && { above: true };
   let match = text.match(new RegExp(`^${BESIDE}\\s+(?:the\\s+word\\s+)?(.+?)[\\s,]+${SAYS}[\\s,:]+(.+)$`, 'i'))
     ?? text.match(new RegExp(`^${BESIDE}\\s+(?:the\\s+word\\s+)?([^:]+):\\s*(.+)$`, 'i'));
-  if (match) return { action: 'note', anchor: unquote(match[1]), text: unquote(match[2]) };
+  if (match) return { action: 'note', anchor: unquote(match[1]), text: unquote(match[2]), ...above };
+  const plain = text.replace(/[\s.,;!?…]+$/, '').replace(/[\s,]+(?:please|now)$/i, '');
+  match = plain.match(/^(?:right\s+)?(?:next to|beside|by|near|under|below|above|over|on\s+top\s+of)\s+(?:the\s+word\s+)?((?:[^,.;]|(?<=\b(?:Mr|Mrs|Ms|Dr|St))\.)+?)(?:\s*(?:[,;]|(?<!\b(?:Mr|Mrs|Ms|Dr|St))\.)+\s*(\S.*))?$/i);
+  if (match && !(/^(?:by|over)\b/i.test(plain) && WHEN.test(match[1]))) return { action: 'note', anchor: unquote(match[1]), ...(match[2] && unquote(match[2]) ? { text: unquote(match[2]) } : { blank: true }), ...above };
+  if (/^(?:(?:right\s+)?(?:here|there)|(?:on|to)\s+(?:this|the)\s+page|for\s+(?:this|that|it|me)|(?:please|now)|(?:at|on|in)\s+the\s+(?:top|bottom|side|margin|corner|middle)(?:\s+of\s+(?:the|this)\s+page)?)?[\s.,!?…]*$/i.test(plain)) return { action: 'note', blank: true };
   const body = text.replace(new RegExp(`^(?:${SAYS}|of|that|down)?[\\s,:]+`, 'i'), '').replace(new RegExp(`^${SAYS}[\\s,:]+`, 'i'), '');
   match = body.match(/^(.+?)[\s,]+(?:next to|beside)\s+(?:the\s+word\s+)?(.+)$/i);
   if (match) return { action: 'note', anchor: unquote(match[2]), text: unquote(match[1]) };
@@ -490,7 +500,7 @@ export function parseInstruction(input, { spoken = false, now = new Date() } = {
     else if (verb.action === 'symbol') commands.push({ action: 'note', symbol: true, text: { star: '★', asterisk: '★', question: '?', tick: '✓', check: '✓', exclamation: '!' }[verb.groups.symbol.toLowerCase().split(/\s/)[0].replace('checkmark', 'check')], anchor: stripEnds(rest).replace(/^(?:the\s+)?word\s+/i, '') });
     else if (verb.action === 'zoom') commands.push({ action: 'zoom', closer: /in|bigger|larger/i.test(verb.groups.way ?? verb.groups.size) });
     else if (verb.action === 'scroll') commands.push({ action: 'scroll', down: /down/i.test(verb.groups.way) });
-    else if (verb.action === 'another' || verb.action === 'redo') commands.push({ action: verb.action });
+    else if (['another', 'redo', 'back', 'passage'].includes(verb.action)) commands.push({ action: verb.action });
     else if (verb.action === 'answer') {
       const answer = readAnswer(rest, verb.groups, { told: verb.told || verb.guess });
       if (answer && !(verb.guess && NOT_ANSWER.test(answer.text ?? 'it'))) commands.push(verb.guess ? { ...answer, guess: true, called: /[,:]/.test(verb.groups.comma) } : answer);
@@ -498,9 +508,10 @@ export function parseInstruction(input, { spoken = false, now = new Date() } = {
     else if (verb.action === 'lookup') commands.push(readLookup(rest));
     else if (verb.action === 'undo') { const times = verb.groups.times ?? verb.groups.times2; commands.push({ action: 'undo', ...(verb.groups.all && { all: true }), ...(times && { times: toNumber(times) }) }); }
     else {
-      const { page, page2, step, step2 } = verb.groups;
+      const { page, page2, step, step2, step3 } = verb.groups;
       const word = (step ?? step2)?.toLowerCase();
-      commands.push(word ? { action: 'page', step: word === 'next' ? 1 : -1 } : { action: 'page', page: toNumber(page ?? page2) });
+      if (step3) { commands.push({ action: 'page', first: true }); return; }
+      commands.push(word ? { action: 'page', step: word === 'next' ? 1 : -1, ...(word !== 'next' && /\bback\b/i.test(text.slice(verb.start, verb.end)) && { back: true }) } : { action: 'page', page: toNumber(page ?? page2) });
     }
   });
   commands.push(...after);

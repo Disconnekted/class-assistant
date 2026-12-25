@@ -134,6 +134,8 @@ export function readWordTalk(sentence, { spoken = false } = {}) {
 
   if (/^\W*(?:\w+[\s,]+){0,6}?(?:cross|highlight|underline|circle|mark|draw|write|put|delete|remove)\b/i.test(text) && !/\bdown$/i.test(text) && !/\bwrite\b.+\b(?:above|over|on\s+top\s+of)\b/i.test(text)) return null; // read elsewhere
   // Questions and requests
+  if ((match = text.match(/^\W*(?:(?:okay|ok|now|and|so|please|(?:tell\s+me|give\s+(?:me|us)|show\s+me|find|write|add|can\s+you\s+(?:find|give\s+(?:me|us)|write|add))(?:\s+(?:an?|some|the))?)[\s,.]+)*(?<kind>synonyms?|antonyms?|opposites?|another\s+word)(?:\s+(?:please|here|for\s+(?:it|that|this)(?:\s+word)?))?\W*$/i)))
+    return { action: 'define', word: null, write: true, ...(/anto|oppo/i.test(match.groups.kind) && { opposite: true }) };
   if ((match = say('(?:(?:can|could)\\s+(?:you|anyone|we)\\s+(?:please\\s+)?)?(?:find|look\\s+for|show\\s+me|look\\s+at)\\s+(?<rest>.+)$'))) {
     const words = readGrammar(match.groups.rest);
     if (words?.synonymOf && !/^(?:an?\s+|another\s+|the\s+)?(?:synonym|word)s?\s+for\b/i.test(match.groups.rest)) return { action: 'markWords', style: 'highlight', ...words };

@@ -40,7 +40,7 @@ export function addTools(app) {
   function editNote(page, note) {
     const box = document.createElement('textarea');
     box.className = 'note-editor';
-    box.value = note.text ?? '';
+    box.value = note.waiting ? '' : note.text ?? '';
     box.setAttribute('aria-label', 'Note');
     Object.assign(box.style, {
       left: `${note.x * viewer.scale}px`, top: `${note.y * viewer.scale}px`, width: `${(NOTE_WIDTH + 12) * viewer.scale}px`,
@@ -58,7 +58,7 @@ export function addTools(app) {
       const text = box.value.trim();
       box.remove();
       const others = app.marks().filter((mark) => mark.id !== note.id);
-      if (keep && text && text !== note.text) app.change([...others, { ...note, by: undefined, short: undefined, text, lines: wrapNote(text, note.size, NOTE_WIDTH) }], 'Note added.');
+      if (keep && text && text !== note.text) app.change([...others, { ...note, by: undefined, short: undefined, waiting: undefined, text, lines: wrapNote(text, note.size, NOTE_WIDTH) }], 'Note added.');
       else if (keep && !text && others.length < app.marks().length) app.change(others, 'Note removed.');
     };
     box.onblur = () => finish(true);
@@ -151,6 +151,69 @@ export function placeNote(page, marks, text, anchorBox, textRight) {
   }
   note.y = Math.min(note.y, height - box.height);
   return note;
+}
+
+/** Counts the ink in any rectangle of a page quickly. `inkAt(x, y)` is in the page as it is shown. */
+export function inkCounter(inkAt, width, height) {
+  const across = Math.ceil(width) + 1, down = Math.ceil(height) + 1;
+  const sums = new Uint32Array(across * down);
+  for (let y = 1; y < down; y += 1) {
+    for (let x = 1, row = 0; x < across; x += 1) {
+      row += inkAt(x - 1, y - 1) || inkAt(x - 0.5, y - 0.5) ? 1 : 0;
+      sums[y * across + x] = sums[(y - 1) * across + x] + row;
+    }
+  }
+  const cut = (value, most) => Math.max(0, Math.min(most, Math.round(value)));
+  return (left, top, right, bottom) => {
+    const [x1, x2] = [cut(left, across - 1), cut(right, across - 1)], [y1, y2] = [cut(top, down - 1), cut(bottom, down - 1)];
+    return sums[y2 * across + x2] - sums[y1 * across + x2] - sums[y2 * across + x1] + sums[y1 * across + x1];
+  };
+}
+
+const EDGE = 10, CLEAR = 3; // points kept free at the page's edge and around a note
+/**
+ * Where a note fits on the page without covering anything: next to a box if there is one,
+ * otherwise in the largest writing that fits, near `middle` (what is on the screen). Null if nothing is empty.
+ */
+export function placeFree(page, inkAt, marks, text, anchorBox, middle = page.viewport.height / 2) {
+  const { width, height } = page.viewport;
+  const big = Math.max(1, width / 700); // a scan can be several times as large as a sheet of paper
+  const inkIn = inkCounter(inkAt, width, height);
+  const shown = anchorBox?.corners.map((corner) => page.viewport.convertToViewportPoint(...corner));
+  const [xs, ys] = shown ? [shown.map(([x]) => x), shown.map(([, y]) => y)] : [];
+  const by = shown && { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+  const taken = marks.filter((mark) => mark.type === 'note' && mark.page === page.number).map((mark) => { const size = noteSize(mark); return [mark.x, mark.y, mark.x + size.width, mark.y + size.height]; });
+  if (by) taken.push([by.left, by.top, by.right, by.bottom]);
+  let best = null;
+  // A note about nothing in particular goes in open space, not squeezed between two lines.
+  for (const clear of (by ? [CLEAR] : [16, 8, CLEAR]).map((gap) => gap * big)) {
+    if (best) break;
+    for (const [step, points] of [12, 10.5, 9, 8, 7].entries()) {
+      const size = points * big;
+      const tried = new Set();
+      for (const wide of [220, 160, 120, 90, 65, 48]) {
+        const lines = wrapNote(text, size, wide * big);
+        if (tried.has(lines.length)) continue;
+        tried.add(lines.length);
+        const box = noteSize({ lines, size });
+        const shape = step * 7 + (points < 9 ? 60 : 0) + // small writing can't be read from the back of the room
+          Math.max(0, lines.length - 3) * 3;
+        for (let y = EDGE; y + box.height <= height - EDGE; y += 2 * big) {
+          for (let x = EDGE; x + box.width <= width - EDGE; x += 3 * big) {
+            // Beside is better than above or below, and following the words is better than coming before them.
+            const across = by ? Math.max(0, x - by.right, by.left - x - box.width) : 0;
+            const down = by ? Math.max(0, y - by.bottom, by.top - y - box.height) : Math.abs(y + box.height / 2 - middle);
+            const cost = shape + (by ? Math.hypot(across, down * 1.5) + (x + box.width <= by.left ? 14 : 0) + (y >= by.bottom ? 5 : 0) : down * 0.15);
+            if (best && cost >= best.cost) continue;
+            const [left, top, right, bottom] = [x - clear, y - clear / 2, x + box.width + clear, y + box.height + clear / 2];
+            if (inkIn(left, top, right, bottom) > 0 || taken.some((other) => left < other[2] && other[0] < right && top < other[3] && other[1] < bottom)) continue;
+            best = { cost, note: { type: 'note', page: page.number, text, lines, size, x, y } };
+          }
+        }
+      }
+    }
+  }
+  return best?.note ?? null;
 }
 
 /** Where a word's meaning goes: small, just above the word if that space is empty. Null if it isn't. */

@@ -31,7 +31,7 @@ export function pictureFor(text, title = '') {
 }
 
 /** @param {{history, say(text), warn(text), ask({question, what, yes()}), grammar(): Promise, findPicture(topic): Promise<{picture, title, url}|null>, onResize(), pdf(): string}} app */
-export function createBoard({ history, say, warn, ask, grammar, findPicture, onResize, pdf }) {
+export function createBoard({ history, say, warn, ask, grammar, mend, findPicture, onResize, pdf }) {
   const { desktop } = window;
   let boards = [];
   let board = null; // the one on the screen
@@ -213,8 +213,13 @@ export function createBoard({ history, say, warn, ask, grammar, findPicture, onR
     if (next) { const { [0]: waitingOne } = boards.filter((other) => other.id === next); next = null; improve(waitingOne); }
   }
 
+  let cut = null; // the start of a sentence, said before a pause: "However."
   async function hear(text) {
     if (isManaging(text)) return null;
+    text = await mend(text);
+    if (cut) text = `${cut.replace(/[\s.,!?]+$/, '')}${/^(?:however|on the other hand|in contrast|therefore|as a result)\W*$/i.test(cut) ? ',' : ''} ${/^I\b/.test(text) ? text : text[0].toLowerCase() + text.slice(1)}`;
+    cut = null;
+    if (/^\W*(?:(?:okay|and|so|but|now)[\s,]+)*(?:however|on the other hand|in contrast|therefore|as a result|because|if|when|but|and|so|for example|(?:an?|one|another)(?:\s+of\s+the)?\s+(?:\w+\s+)?(?:\w+)\s+(?:is|are|was))[\s.,…]*$/i.test(text)) { cut = text; return { heard: true }; }
     const size = () => (board?.items ?? []).map((item) => `${item.text}${item.more ?? ''}`).join().length;
     const drawn = size();
     if (!board?.said) {
@@ -245,6 +250,7 @@ export function createBoard({ history, say, warn, ask, grammar, findPicture, onR
     async explain({ topic, said }) {
       warmAi();
       waiting = { topic: topic ?? '', said: [] };
+      cut = null;
       board = null;
       $('board').hidden = true;
       onResize();
@@ -336,10 +342,11 @@ export function createBoard({ history, say, warn, ask, grammar, findPicture, onR
    * Tries some words as something for the board.
    * @returns {Promise<object|null>} {done, message}; {heard: true} for part of an explanation; null if they are not about the board.
    */
-  async function take(text, { spoken = false, isInstruction = () => false } = {}) {
+  async function take(text, { spoken = false, isInstruction = () => false, isReading = () => false } = {}) {
     await loaded;
     const talk = readBoardTalk(text, { open: Boolean(board), busy: Boolean(busy), spoken, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 || /^(?:both|the middle)$/i.test(words) });
     if (talk && !(busy === 'explain' && talk.do === 'explain')) {
+      if (spoken && talk.do === 'explain' && /^imagine\b/i.test(talk.said) && !talk.topic && isReading(text)) return null; // the first words of the passage
       if (talk.do === 'explain' && talk.said && isInstruction(talk.said)) return null; // "Let me explain. Highlight the first sentence."
       if (!spoken && talk.do === 'explain' && !talk.topic && !talk.said) talk.said = '';
       return actions[talk.do](talk);

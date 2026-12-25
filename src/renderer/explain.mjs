@@ -178,6 +178,7 @@ function causes(sentences) {
   let last = null;
   for (const sentence of sentences) {
     const said = sentence.replace(OPENERS, '');
+    if (/^\W*(?:(?:okay|so|now|and)[\s,]+)*(?:however|on the other hand|in contrast|instead)\b/i.test(sentence)) last = null; // what follows is another story
     const condition = said.match(IF) ?? said.match(BECAUSE);
     if (condition) { score += 1.6; const from = add(condition.groups.cause, null); last = add(condition.groups.effect, from); continue; }
     const starts = CAUSE_START.test(said) || /^(?:so|therefore|that'?s why)\b/i.test(sentence.replace(/^(?:and|okay|ok)[\s,]+/i, ''));

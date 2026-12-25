@@ -168,7 +168,7 @@ test('grammar and synonyms to mark', () => {
   const at = text.indexOf('leapt');
   assert.match(text.slice(...Object.values(neighbour(read, { start: at, end: at + 5 }, 1, 'sentence'))), /^It was very happy/);
   assert.match(text.slice(...Object.values(neighbour(read, { start: at, end: at + 5 }, 1, 'paragraph'))), /^However/);
-  assert.equal(text.slice(...Object.values(titleOf(text, all))), 'My Title');
+  assert.equal(text.slice(...Object.values(titleOf({ text, pieces: [] }, all))), 'My Title');
 });
 
 test('checking answers aloud, and stretches of text', () => {
@@ -181,7 +181,7 @@ test('checking answers aloud, and stretches of text', () => {
   assert.equal(parseInstruction('Highlight the first and last sentences.').commands.length, 2);
   assert.deepEqual(only('Highlight from scientists to species.').place, { from: 'scientists', to: 'species' });
   assert.deepEqual(only('Underline everything from naturally to the end of the sentence.').place, { from: 'naturally', unit: 'sentence' });
-  assert.equal(only('Highlight the last line of the paragraph.').place.paragraph, 'here');
+  assert.equal(only('Highlight the last line of the paragraph.').place.at.paragraph, 'here');
   assert.equal(only("Let's look at paragraph two.").action, 'show');
   assert.equal(only('Look at the second sentence.').action, 'show');
   assert.equal(only('Look at the word theory.').action, 'mark');

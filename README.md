@@ -28,7 +28,7 @@ A Windows app that keeps PDFs, marks them by hand, and carries out typed or spok
 `npm install`, then `npm start`, `npm test`, `npm run test:app`, `npm run test:listen` (see the file for its arguments),
 `npm run package` (Windows build in `dist/`). The sample PDF is printed from `tools/sample.html`.
 
-To publish an update: raise `version` in package.json, run `npm test`, `npm run test:app`, `npm run test:drawing` and `npm run test:lesson` (a whole lesson, every line must
+To publish an update: raise `version` in package.json, run `npm test`, `npm run test:app`, `npm run test:drawing` `npm run test:tryout` (the first try-out with a class book) and `npm run test:lesson` (a whole lesson, every line must
 be right), have a separate Claude review the changes, run `node tools/update.mjs updates`, then put version, needs, notes,
 url and sha256 in `updates/latest.json`. If the toolkit, libraries, models or `boot.js` changed, raise `NEEDS` in `src/updates.js` and
 give out the full Windows build instead.

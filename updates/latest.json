@@ -1,7 +1,7 @@
 {
-  "version": "0.12.2",
+  "version": "0.13.0",
   "needs": 1,
-  "notes": "The first drawing is quicker, the two sides of a comparison stay in place, and words you didn't say are left out.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.12.2.update",
-  "sha256": "2ca12b76ef00569ea3419d2849fd42a505f0c825505ae0186d521bc5ee08ce55"
+  "notes": "Notes go where there is space, beside the word or above it. Lines and paragraphs are counted from the passage, not the label at the top. Short corrections, “synonym” on its own and “go back” now work.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.13.0.update",
+  "sha256": "7cd8b086467b1bb368193adc1135a40a81e9b371e323418d9007d2e9f3298b83"
 }

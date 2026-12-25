@@ -138,6 +138,14 @@ export class Viewer {
     for (const page of this.pages) if (page.near) this.#draw(page);
   }
 
+  /** The height on a page, in its own units, of the middle of the part on the screen. */
+  middleOf(number) {
+    const { element, viewport } = this.pages[number - 1];
+    const page = element.getBoundingClientRect(), screen = this.scroller.getBoundingClientRect();
+    const top = Math.max(page.top, screen.top), bottom = Math.min(page.bottom, screen.bottom);
+    return bottom > top ? ((top + bottom) / 2 - page.top) / this.scale : viewport.height / 2;
+  }
+
   goToMark(mark) {
     if (mark.boxes) return this.reveal(mark.boxes[0]);
     const page = this.pages[mark.page - 1];

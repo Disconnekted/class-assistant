@@ -11,7 +11,7 @@ const ITEMS = [
   new RegExp(`^(?:the\\s+)?(?<end>first|last|top|bottom|final)\\s+(?<count>${NUMBER})\\s+(?<unit>${UNIT})\\b`, 'i'),
   new RegExp(`^(?:the\\s+)?(?<nths>${NTH}(?:(?:${AND}|${TO})(?:the\\s+)?${NTH})*)\\s+(?<unit>${UNIT})\\b${FROM}`, 'i'),
   new RegExp(`^(?:the\\s+)?(?<unit>paragraph|sentence|line)s?\\s+(?:numbers?\\s+)?(?<nums>${NUMBER}(?:(?:${AND}|${TO})(?:the\\s+)?(?:\\k<unit>s?\\s+)?${NUMBER})*)${FROM}`, 'i'),
-  /^(?:the\s+same|this|that)\s+(?<here>paragraph)\b/i,
+  /^(?:(?<same>the\s+same|this|that)\s+|the\s+)?(?<here>paragraph)\b(?!\s+(?:about|that|which|where|on|with)\b)/i,
   new RegExp(`^(?:on\\s+)?page\\s+(?<page>${NUMBER})`, 'i'),
   /^(?:(?:the|this|that)\s+)?(?:whole\s+)?(?<rest>page|passage|text|story|reading|article)\b/i,
 ];
@@ -50,8 +50,9 @@ export function readPosition(text) {
   for (;;) {
     const match = ITEMS.map((pattern) => left.match(pattern)).find(Boolean);
     if (!match) return null;
-    const { unit, end, count, nths, nums, from, here, page: number } = match.groups;
+    const { unit, end, count, nths, nums, from, here, same, page: number } = match.groups;
     if (number) page = toNumber(number);
+    else if (here && !same && !found.at(-1).line && !found.at(-1).sentence) return null; // "the paragraph" alone is read elsewhere
     else if (here) found.at(-1).paragraph = 'here';
     else if (unit) {
       let spans = end ? (/first|top/i.test(end) ? [[0, toNumber(count) - 1]] : [[-toNumber(count), -1]])
