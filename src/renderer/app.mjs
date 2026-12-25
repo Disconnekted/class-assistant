@@ -1,4 +1,5 @@
 import { answerNotes, choiceIn, drawn, FINE, findQuestion } from './answers.mjs';
+import { aiIsOn, askMeaning, onAi, warmAi } from './ai.mjs';
 import { createBoard } from './board.mjs';
 import { createClasses } from './classes.mjs';
 import { COLORS, parseInstruction, readPiece } from './command.mjs';
@@ -169,6 +170,7 @@ async function prepare(doc) {
     if (/^Reading /.test($('message').textContent)) doc.read.normalized.codes.length ? say('Ready. Type an instruction, or press Listen.') : warn(SCAN);
     keepVocabulary(doc);
     warmUp();
+    warmAi();
     await meanings.prepare(doc.read, viewer.pageInView());
   } catch (error) {
     console.error(error);
@@ -948,7 +950,13 @@ async function showWord(word, wantsOpposite, writeIt) {
   const place = find();
   const sentence = place && neighbour(current.read, place, 0, 'sentence');
   const senses = await define(word, sentence ? current.read.text.slice(sentence.start, sentence.end).replace(/\s+/g, ' ') : '', meanings);
+  const around = sentence ? read.text.slice(sentence.start, sentence.end).replace(/\s+/g, ' ') : '';
   const listed = await holding(read, listedMeaning(word));
+  // The AI model's meaning is short and made for students. The dictionary is the backup.
+  const asked = aiIsOn() && (senses.length || listed) ? askMeaning(word, around) : Promise.resolve(null);
+  const simple = await holding(read, Promise.race([asked, sleep(1500).then(() => null)])); // the lesson doesn't wait longer
+  // Rare synonyms, such as "darning needle" for "dragonfly", only confuse students.
+  const chipsFor = await holding(read, Promise.all(senses.slice(0, 4).map((sense) => everyday(synonymsOf(sense), word))));
   if (!senses.length && !listed) return lookUp(word);
   $('panel').hidden = $('word').hidden = false;
   viewer.fit();
@@ -960,20 +968,29 @@ async function showWord(word, wantsOpposite, writeIt) {
       try { return say(`Wrote “${sign} ${text}” on page ${await noteByWord(now, `${sign} ${text}`, `${word} ${sign} ${text}`)}.`); } catch (error) { if (error !== MOVED) throw error; }
     }
   };
-  $('word-senses').replaceChildren(...senses.slice(0, 4).map(({ part, meaning, same, near, opposite }) => {
+  $('word-senses').replaceChildren(...senses.slice(0, 4).map(({ part, meaning, opposite }, i) => {
     const block = document.createElement('div');
     const text = document.createElement('p');
     text.append(Object.assign(document.createElement('span'), { className: 'part', textContent: `${part} ` }), meaning);
     const chips = document.createElement('div');
     chips.className = 'chips';
     const chip = (sign, other) => { const button = document.createElement('button'); button.textContent = `${sign} ${other}`; button.title = place ? 'Write this by the word' : ''; button.onclick = write(sign, other); return button; };
-    chips.append(...synonymsOf({ part, same, near }).slice(0, 6).map((other) => chip('=', other)), ...opposite.slice(0, 2).map((other) => chip('≠', other)));
+    chips.append(...chipsFor[i].slice(0, 6).map((other) => chip('=', other)), ...opposite.slice(0, 2).map((other) => chip('≠', other)));
     block.append(text, chips);
     return block;
   }));
+  const showSimple = (words) => {
+    const block = document.createElement('div'), chips = document.createElement('div');
+    chips.className = 'chips';
+    chips.append(Object.assign(document.createElement('button'), { textContent: `= ${words}`, title: place ? 'Write this by the word' : '', onclick: write('=', words) }));
+    block.append(Object.assign(document.createElement('p'), { textContent: 'In simple words' }), chips);
+    $('word-senses').prepend(block);
+  };
+  if (simple) showSimple(simple);
+  else { const [shown] = $('word-senses').children; asked.then((words) => { if (words && shown && shown.parentElement === $('word-senses')) showSimple(words); }); }
   const against = senses.flatMap((sense) => sense.opposite)[0];
   if (writeIt === 'meaning' && place && senses.length) {
-    const short = senses[0].meaning.split(/;|\s\(/)[0].trim();
+    const short = simple ?? senses[0].meaning.split(/;|\s\(/)[0].trim();
     return { done: true, message: `Wrote what “${word}” means on page ${await noteByWord(place, `= ${short}`, `${word} = ${short}`)}.` };
   }
   if (writeIt && place && senses.length) {
@@ -984,7 +1001,7 @@ async function showWord(word, wantsOpposite, writeIt) {
       return { done: true, message: `Wrote “${sign} ${words}” by “${word}” on page ${await noteByWord(place, `${sign} ${words}`, `${word} ${sign} ${words}`)}.` };
     }
   }
-  if (writeIt && !wantsOpposite && senses.length) return { done: true, message: `I don't know an everyday synonym for “${word}”. It means ${senses[0].meaning}.` };
+  if (writeIt && !wantsOpposite && senses.length) return { done: true, message: `I don't know an everyday synonym for “${word}”. It means ${simple ?? senses[0].meaning}.` };
   if (wantsOpposite) return { done: true, message: against ? `The opposite of ${word} is ${against}.` : `I don't know an opposite of ${word}.` };
   if (listed) {
     const block = document.createElement('div');
@@ -1001,7 +1018,8 @@ async function showWord(word, wantsOpposite, writeIt) {
     return { done: true, message: `${word}: ${listed.english || listed.korean}` };
   }
   const [best] = senses;
-  const others = synonymsOf(best).slice(0, 3);
+  const others = chipsFor[0].slice(0, 3);
+  if (simple) return { done: true, message: `${word}: ${simple}.` };
   return { done: true, message: others.length ? `${word}: ${others.join(', ')}.` : `${word}: ${best.meaning}.` };
 }
 
@@ -1408,6 +1426,32 @@ $('speech-download').onclick = () => {
   $('speech-setup-text').textContent = 'Starting the download…';
   desktop.speech.fetch();
 };
+// ---------- The AI model ----------
+
+let aiStatus = null, fetching = false;
+async function offerAi(asked) {
+  aiStatus = await desktop.ai.status();
+  const wanted = aiStatus.possible && !aiStatus.ready;
+  $('ai-show').hidden = !wanted;
+  $('ai-offer').hidden = !wanted || !(asked || fetching || localStorage.getItem('ai') !== 'later');
+  if (!fetching) $('ai-offer-text').textContent = `Smarter drawings and simple word meanings: a free AI model (${aiStatus.gigabytes} GB). It downloads once, then works on this computer without the internet. It is Gemma, made by Google. Nothing you say is sent anywhere.`;
+}
+$('ai-show').onclick = () => offerAi(true);
+$('ai-later').onclick = () => { localStorage.setItem('ai', 'later'); $('ai-offer').hidden = true; };
+$('ai-get').onclick = () => {
+  fetching = true;
+  $('ai-get').disabled = true;
+  $('ai-offer-text').textContent = 'Starting the download. You can go on using the app.';
+  desktop.ai.fetch();
+};
+onAi((message) => {
+  if (message.type === 'progress') $('ai-offer-text').textContent = message.step === 'engine' ? `Downloading the engine… ${Math.round(message.part * 100)}%` : `Downloading the model… ${Math.round(message.part * 100)}%. You can go on using the app.`;
+  if (message.type === 'gave-up') warn('The AI model could not run on this computer, so drawings use the simpler rules.');
+  if (message.type === 'fetched') { fetching = false; $('ai-offer').hidden = $('ai-show').hidden = true; say('Smarter drawings are ready.'); warmAi(); }
+  if (message.type === 'fetch-failed' || (message.type === 'stopped' && fetching)) { fetching = false; $('ai-get').disabled = false; $('ai-offer').hidden = false; $('ai-offer-text').textContent = `That didn't work. ${message.message ?? 'The download stopped. Press Download to carry on.'}`; }
+});
+offerAi();
+
 $('command-form').onsubmit = async (event) => {
   event.preventDefault();
   const text = $('command').value.trim();

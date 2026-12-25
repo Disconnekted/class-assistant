@@ -4,10 +4,12 @@ const fs = require('node:fs/promises');
 const { readFileSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
+const os = require('node:os');
 const { createLibrary, readSaved, writeSaved } = require('./library');
 const { createLookup } = require('./lookup');
 const { lookUpWord, howCommon } = require('./thesaurus');
 const { MODEL, isReady } = require('./speech-model');
+const ai = require('./ai-model');
 const { ROOT, fileOf } = require('./files');
 const { createUpdates } = require('./updates');
 
@@ -160,6 +162,29 @@ ipcMain.on('speech-learn', (_event, on) => speechWorker().postMessage({ type: 'l
 ipcMain.on('speech-correct', (_event, id) => worker?.postMessage({ type: 'correct', id }));
 ipcMain.on('speech-stop', () => worker?.postMessage({ type: 'stop' }));
 
+// ---------- The AI model, for drawings and simple meanings ----------
+
+const aiRoot = () => path.join(app.getPath('userData'), 'ai');
+let thinker = null;
+function aiWorker() {
+  if (thinker) return thinker;
+  const file = path.join(__dirname, 'ai-worker.js');
+  // On Linux, Electron's own memory limits stop the model, so there the tests start it with plain Node.
+  const node = !app.isPackaged && process.env.CLASS_ASSISTANT_NODE;
+  if (node) { const child = require('node:child_process').fork(file, [], { execPath: node }); child.postMessage = (message) => child.send(message); thinker = child; }
+  else thinker = utilityProcess.fork(file, [], { serviceName: 'Class Assistant AI' });
+  thinker.on('message', (message) => win?.webContents.send('ai', message));
+  thinker.on('exit', () => { thinker = null; win?.webContents.send('ai', { type: 'stopped' }); });
+  return thinker;
+}
+const GIGABYTE = 2 ** 30;
+ipcMain.handle('ai-status', () => ({ ready: ai.isReady(aiRoot()), possible: os.totalmem() > 11 * GIGABYTE, gigabytes: Math.round(ai.MODEL.size / 1e8) / 10 }));
+ipcMain.on('ai-fetch', () => aiWorker().postMessage({ type: 'fetch', root: aiRoot() }));
+ipcMain.on('ai-load', (_event, { processor }) => aiWorker().postMessage({ type: 'load', root: aiRoot(), processor: Boolean(processor) }));
+ipcMain.on('ai-stop', () => thinker?.kill());
+ipcMain.on('ai-ask', (_event, { id, job, ask }) => { if (thinker && ['explain', 'meaning'].includes(job)) thinker.postMessage({ type: 'ask', id, job, ask }); else win?.webContents.send('ai', { type: 'answer', id, answer: null }); });
+ipcMain.on('ai-cancel', (_event, id) => thinker?.postMessage({ type: 'cancel', id }));
+
 // The teachers whose voices the app has learned: {chosen: id or null, list: [{id, name, voice}]}. Kept only on this computer.
 keepList('teachers', { chosen: null, list: [] });
 
@@ -219,6 +244,7 @@ app.whenReady().then(() => {
   serveAppFiles();
   createWindow();
 });
+app.on('quit', () => thinker?.kill());
 app.on('window-all-closed', async () => {
   await settled();
   app.quit();

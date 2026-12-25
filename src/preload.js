@@ -20,6 +20,10 @@ contextBridge.exposeInMainWorld('desktop', {
   tasks: { read: call('tasks-read'), write: call('tasks-write') },
   exportPdf: call('export-pdf'),
   lookup: call('lookup'),
+  ai: {
+    status: call('ai-status'), fetch: tell('ai-fetch'), load: tell('ai-load'), ask: tell('ai-ask'), cancel: tell('ai-cancel'), stop: tell('ai-stop'),
+    onMessage: (callback) => ipcRenderer.on('ai', (_event, message) => callback(message)),
+  },
   updates: { check: call('updates-check'), install: call('updates-install') },
   ready: tell('app-ready'),
   openLink: call('open-link'),

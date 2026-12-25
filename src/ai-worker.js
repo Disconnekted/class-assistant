@@ -1,0 +1,109 @@
+// Runs the AI model apart from the window. Everything stays on this computer.
+require('./files'); // finds the libraries after a small update
+const { pathToFileURL } = require('node:url');
+const { fetchAi, enginePath, modelFile } = require('./ai-model');
+
+const KINDS = ['steps', 'cycle', 'timeline', 'compare', 'cause', 'map'];
+const EXPLAIN = `You turn a teacher's spoken explanation into a simple diagram for children learning English. Use only what the teacher said. Never add facts.
+kind:
+steps = how to do or make something
+cycle = the end leads back to the start
+timeline = dates or ages in a life or in history
+compare = the teacher talks about two things in turn, such as frogs and toads, or says that one thing is like another, such as a heart and a pump
+cause = a story where one event makes the next one happen
+map = parts or ideas of one topic
+title: the topic, at most 5 words.
+boxes: 3 to 8, in order. Each is a short simple sentence of at most 8 words that makes sense alone.
+For timeline, each box has a date or an age, and what happened then.
+For compare, first name thing A and thing B in one or two words, then for each box say if it is about A, B or both.`;
+const MEANING = `You are a picture dictionary for children who are learning English. Write what the word means in the sentence, in 2 to 8 very easy words, like a dictionary does. Do not use the word itself, and do not repeat the sentence.
+Examples: brave = not afraid. whisper = to speak very quietly. orchard = a place where fruit trees grow.`;
+
+let ai = null; // a promise of {llama, chat(system, user, schema, options)}
+
+async function load(root, processor) {
+  const { getLlama, LlamaChatSession } = await import(pathToFileURL(enginePath(root)));
+  const start = async (gpu) => {
+    const llama = await getLlama({ build: 'never', gpu, logLevel: 'error', progressLogs: false });
+    const model = await llama.loadModel({ modelPath: modelFile(root) });
+    const context = await model.createContext({ contextSize: 2048 });
+    return { llama, sequence: context.getSequence(), grammars: new Map() };
+  };
+  // The graphics card if there is one. If that fails, the window asks again for the processor alone.
+  const made = await start(processor ? false : 'auto');
+  const { llama, sequence, grammars } = made;
+  const grammarOf = async (schema) => {
+    const key = JSON.stringify(schema);
+    if (!grammars.has(key)) grammars.set(key, await llama.createGrammarForJsonSchema(schema));
+    return grammars.get(key);
+  };
+  return {
+    on: llama.gpu || 'processor',
+    async chat(system, user, schema, { maxTokens, signal }) {
+      const chat = new LlamaChatSession({ contextSequence: sequence, systemPrompt: system });
+      try {
+        const text = await chat.prompt(user, { temperature: 0, grammar: await grammarOf(schema), maxTokens, signal, budgets: { thoughtTokens: 0 } });
+        const from = text.indexOf('{');
+        return JSON.parse(from < 0 || !/^\s*\{/.test(text) ? `{${text}` : text);
+      } finally { chat.dispose({ disposeSequence: false }); }
+    },
+  };
+}
+
+const text = (maxLength) => ({ type: 'string', maxLength });
+const list = (items) => ({ type: 'array', minItems: 1, maxItems: 9, items });
+const object = (properties) => ({ type: 'object', properties });
+/** What an answer looks like for each kind of drawing, so that a comparison always says what each box is about. */
+function drawingSchema(kind) {
+  const plain = KINDS.filter((one) => one !== 'timeline' && one !== 'compare');
+  const shapes = {
+    timeline: object({ kind: { enum: ['timeline'] }, title: text(50), boxes: list(object({ date: text(20), happened: text(70) })) }),
+    compare: object({ kind: { enum: ['compare'] }, title: text(50), A: text(24), B: text(24), boxes: list(object({ about: { enum: ['A', 'B', 'both'] }, says: text(70) })) }),
+  };
+  if (kind) return shapes[kind] ?? object({ kind: { enum: [kind] }, title: text(50), boxes: list(text(70)) });
+  return { oneOf: [object({ kind: { enum: plain }, title: text(50), boxes: list(text(70)) }), shapes.timeline, shapes.compare] };
+}
+/** Every box as one line: "1950: she was born", "Frog: smooth skin". */
+const asLines = (answer) => ({ ...answer, boxes: (answer.boxes ?? []).map((box) => (typeof box === 'string' ? box : [box.about ? { A: answer.A, B: answer.B }[box.about] ?? 'Both' : box.date, box.happened ?? box.says].filter(Boolean).join(': '))) });
+
+const jobs = {
+  explain({ said, topic, kind }, signal) {
+    return ai.then(({ chat }) => chat(EXPLAIN, `${topic ? `Topic: ${topic}\n` : ''}The teacher said: ${said.join(' ').slice(-3500)}`, drawingSchema(kind), { maxTokens: 700, signal })).then(asLines);
+  },
+  meaning({ word, sentence }, signal) {
+    return ai.then(({ chat }) => chat(MEANING, `Sentence: ${sentence.slice(0, 500) || word}\nWord: ${word}`, { type: 'object', properties: { meaning: { type: 'string', maxLength: 60 } } }, { maxTokens: 40, signal }));
+  },
+};
+
+// Started by the tests with plain Node, there is no parentPort.
+const port = process.parentPort ?? { postMessage: (message) => process.send(message), on: (_event, act) => process.on('message', (data) => act({ data })) };
+const send = (message) => port.postMessage(message);
+let queue = Promise.resolve();
+const running = new Map(); // id to AbortController
+
+port.on('message', async ({ data: { type, id, root, processor, job, ask } }) => {
+  if (type === 'fetch') {
+    const { net } = require('electron');
+    let last = 0;
+    try {
+      await fetchAi(root, (url, options) => net.fetch(url, options), (progress) => {
+        if (Date.now() - last < 200) return;
+        last = Date.now();
+        send({ type: 'progress', ...progress });
+      });
+      send({ type: 'fetched' });
+    } catch (error) { send({ type: 'fetch-failed', message: error.message }); }
+  } else if (type === 'load') {
+    ai ??= load(root, processor);
+    ai.then(({ on }) => send({ type: 'loaded', on }), (error) => { console.error(error); send({ type: 'load-failed', message: error.message }); });
+  } else if (type === 'cancel') running.get(id)?.abort();
+  else if (type === 'ask') {
+    const stop = new AbortController();
+    running.set(id, stop);
+    queue = queue.then(async () => {
+      if (stop.signal.aborted) return send({ type: 'answer', id, answer: null });
+      const from = Date.now();
+      try { send({ type: 'answer', id, answer: await jobs[job](ask, stop.signal), took: Date.now() - from }); } catch (error) { if (!stop.signal.aborted) console.error(error); send({ type: 'answer', id, answer: null }); }
+    }).finally(() => running.delete(id));
+  }
+});

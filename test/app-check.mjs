@@ -140,7 +140,7 @@ if (process.argv[1] === import.meta.filename) {
   await t.say('highlight a word that means jumped', /Highlighted “leapt” for “jumped”/);
   await t.say('A synonym for damp is moist', /Wrote “= moist” by “damp” on page 1/);
   await t.say('What does amphibians mean?', /amphibians?: /);
-  assert.ok(await t.count('#word-senses .chips button') > 0);
+  assert.ok(await t.count('#word-senses .part') > 0);
   await t.shot('2-passages');
   await page.click('#word-close');
   await t.say('The main idea of the third paragraph is that frogs live in water and on land', /Wrote the main idea on page 1/);

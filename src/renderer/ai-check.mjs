@@ -1,0 +1,99 @@
+// Checks what the AI model says before the class sees it: a drawing may only hold what the teacher said.
+
+import { inFigures } from './figures.mjs';
+
+const SMALL = new Set('a an the and or but so then to of in on at for with by from up down out it its they them their he him his she her we us our you your i me my this that these those is are was were be been being has have had do does did will would can could may must very too also as if when than there here who which what all some more one 1 s t re ve ll'.split(' '));
+const NOT = /\b(?:no|not|never|nobody|nothing|none|without|cannot|\w+n['’]t)\b/i;
+const stem = (word) => (/\d/.test(word) ? word : word.replace(/['’]s$/, '').replace(/(?:ies|ied)$/, 'y').replace(/(?:ing|ed|es|s|ly|e)$/, '').replace(/([a-z])\1$/, '$1'));
+const wordsOf = (text) => (inFigures(text.toLowerCase()).match(/[\p{L}\p{N}'’]+/gu) ?? []).filter((word) => !SMALL.has(word) && !NOT.test(word));
+const alike = (a, b) => a === b || (!/\d/.test(a + b) && a.length > 3 && b.length > 3 && a.slice(0, 5) === b.slice(0, 5));
+const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+const tidy = (text) => capital(text.replace(/\s+/g, ' ').trim().replace(/[.;,\s]+$/, ''));
+
+/**
+ * @param {{kind: string, title: string, boxes: string[]}} answer
+ * @param {string[]} said What the teacher said.
+ * @returns {object|null} The same shape as `explain` makes, or null if the answer isn't good enough to show.
+ */
+export function checkDrawing(answer, said, { topic, chosen } = {}) {
+  if (!answer || !Array.isArray(answer.boxes) || typeof answer.title !== 'string') return null;
+  const heard = new Set(wordsOf([...said, topic ?? ''].join(' ')).map(stem));
+  const known = (word) => { const root = stem(word); return heard.has(root) || [...heard].some((other) => alike(root, other)); };
+  const supported = (text) => {
+    const words = wordsOf(text);
+    if (/[_{}<>[\]]/.test(text) || words.some((word) => /\d/.test(word) && !known(word))) return false; // a number that nobody said is never shown
+    const strange = words.filter((word) => !known(word)).length;
+    return strange <= 1 && strange <= words.length / 2 && !turned(text, words);
+  };
+  // "Penguins can fly" is not what "penguins can't fly" says: the closest part of the explanation must agree about "not".
+  const clauses = said.flatMap((sentence) => sentence.split(/[.!?;,]|\bbut\b/)).map((clause) => ({ not: NOT.test(clause), words: wordsOf(clause).map(stem) })).filter((clause) => clause.words.length);
+  const turned = (text, words) => {
+    const roots = words.map(stem);
+    const shared = clauses.map((clause) => roots.filter((root) => clause.words.some((other) => alike(root, other))).length);
+    const most = Math.max(0, ...shared);
+    return most > 0 && !clauses.some(({ not }, i) => shared[i] === most && not === NOT.test(text));
+  };
+  const boxes = answer.boxes.filter((text) => typeof text === 'string' && text.trim());
+  const good = boxes.filter(supported);
+  if (!good.length || good.length < boxes.length * 0.7) return null; // too much of it is made up
+  let { kind } = answer;
+  let sides;
+  const split = good.map((text) => { const [, name, rest] = text.match(/^([^:]{1,40}):\s+(.+)$/) ?? []; return { name, rest, text }; });
+  let items;
+  if (kind === 'compare') {
+    const isBoth = (name) => /^both$/i.test(name ?? '');
+    const nameKey = (name) => wordsOf(name).map(stem).join(' ') || name.toLowerCase(); // "Toad" and "Toads" are one side
+    const keys = new Map(split.filter(({ name }) => name && !isBoth(name)).map(({ name }) => [nameKey(name), tidy(name)]));
+    if (keys.size !== 2 || split.some(({ name }) => !name)) return null;
+    sides = [...keys.values()];
+    const names = [...keys.keys()];
+    // The model sometimes puts a box on the wrong side, so the teacher's own sentence decides wherever it names one of the two.
+    const mentions = (roots) => names.map((name) => name.split(' ').some((part) => roots.some((root) => alike(part, root))));
+    let about = -1;
+    const sources = said.flatMap((sentence) => sentence.split(/(?<=[.!?;,])\s+|\s+(?=(?:but|while|whereas)\b)/i)).filter((part) => part.trim()).map((sentence) => {
+      const roots = wordsOf(sentence).map(stem), [first, second] = mentions(roots);
+      const both = /\b(?:both|the\s+same|each\s+of\s+them)\b/i.test(sentence);
+      if (first && second && !both) return { roots, about: -1, mixed: true }; // "Toads are bigger than frogs": the model says which
+      const named = both || first || second;
+      if (named) about = both ? 2 : Number(second);
+      return { roots, about, named };
+    });
+    items = split.map(({ name, rest }) => {
+      const roots = wordsOf(rest).map(stem), [first, second] = mentions(roots);
+      const shared = sources.map((source) => roots.filter((root) => source.roots.some((other) => alike(root, other))).length);
+      const source = sources[shared.indexOf(Math.max(...shared))];
+      const model = isBoth(name) ? 2 : names.indexOf(nameKey(name));
+      const side = source?.mixed ? model : source?.named ? source.about : first !== second ? Number(second) : model === 2 || !(source?.about >= 0) ? model : source.about;
+      return { text: tidy(rest), side };
+    });
+    if (![0, 1].every((side) => items.some((item) => item.side === side))) return null;
+  } else if (kind === 'timeline') {
+    items = split.map(({ name, rest, text }) => (name ? { text: tidy(rest), when: tidy(name) } : { text: tidy(text) }));
+    if (!chosen && items.filter(({ when }) => when).length < items.length / 2) kind = 'steps';
+  } else items = good.map((text, i) => ({ text: tidy(text), ...(kind === 'cause' && { after: i ? i - 1 : null }) }));
+  const seen = new Set();
+  items = items.filter(({ text, side }) => { const key = `${side}${text.toLowerCase()}`; return !seen.has(key) && seen.add(key); });
+  if (kind === 'cause') items = items.map((item, i) => ({ ...item, after: i ? i - 1 : null }));
+  const title = topic ? capital(topic) : supported(answer.title) ? tidy(answer.title) : '';
+  return { kind, title, items, ...(sides && { sides }) };
+}
+
+/** A meaning for a student: short, and without the word itself. */
+export function checkMeaning(meaning, word) {
+  if (typeof meaning !== 'string') return null;
+  const text = meaning.replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '');
+  const count = text.split(' ').length;
+  if (!text || count > 12 || /[_{}<>[\]:]/.test(text) || wordsOf(text).some((other) => stem(other) === stem(word.toLowerCase()))) return null;
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+/** Two things compared, which the model often takes for one topic: "whales and fish", "is like a pump", "Cats ... Dogs ... Cats ... Dogs ...". */
+export function looksLikeComparison(said, topic = '') {
+  if (/^(?:the\s+)?(?:differences?\s+between\s+)?(?:an?\s+|the\s+)?[\p{L}-]+(?:\s[\p{L}-]+)?\s+(?:and|versus|vs)\s+(?:an?\s+|the\s+)?[\p{L}-]+(?:\s[\p{L}-]+)?$/iu.test(topic.trim())) return true;
+  const sentences = said.flatMap((sentence) => sentence.split(/(?<=[.!?])\s+/)).filter((sentence) => sentence.trim());
+  if (/\bis\s+(?:just\s+|a\s+bit\s+)?like\s+(?:an?|the)\b|^\W*think\s+(?:of|about)\s+.+\s(?:like|as)\s+/i.test(sentences[0] ?? '')) return true;
+  const starts = new Map();
+  for (const sentence of sentences) { const [first] = wordsOf(sentence).map(stem); if (first) starts.set(first, (starts.get(first) ?? 0) + 1); }
+  const twice = [...starts.values()].filter((count) => count > 1);
+  return twice.length === 2 && twice[0] + twice[1] >= sentences.length * 0.75;
+}

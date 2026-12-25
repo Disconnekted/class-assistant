@@ -1,7 +1,7 @@
 {
-  "version": "0.11.2",
+  "version": "0.12.0",
   "needs": 1,
-  "notes": "Safer: your marks and classes are better protected, ordinary talk in class is mistaken for an instruction less often, erasing the board asks first, and big books no longer hold up listening.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.11.2.update",
-  "sha256": "c9e99221059a2638e06469f7c31a43045555bee785df280a025c0c4dcbc70fb6"
+  "notes": "New and optional: a free AI model that understands loose explanations and gives simple word meanings. Press Download on the start screen (3.1 GB, once). Without it, everything works as before.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.12.0.update",
+  "sha256": "0921d77761ff176314462ff1a1fcabba0ec0241a5f2697e03e248da349ba807f"
 }

@@ -7,6 +7,8 @@ A Windows app that keeps PDFs, marks them by hand, and carries out typed or spok
 - `src/updates.js`: finds and installs small updates (`updates/latest.json` in the GitHub repository).
 - `src/main.js`: window, file dialogs, and what the page may ask for (`preload.js` is the only bridge).
 - `src/library.js`: the PDFs and their marks, kept in the user's app data. `src/lookup.js`: Wikipedia search.
+- `src/ai-model.js`: downloads the AI model and its engine once (`src/ai-engine.json` lists the engine's files; `tools/ai-engine.mjs` writes it).
+  `src/ai-worker.js` runs it, `src/renderer/ai-check.mjs` checks what it says. Without it, everything works by rules. `npm run test:ai` uses the real model.
 - `src/speech-model.js`: downloads the recogniser once. `src/speech-worker.js`: sound to text, in its own process.
 - `src/voice-match.js`: tells the teacher's voice from others. `src/models/`: small models that ship with the app.
 - `src/renderer/command.mjs`: words to instructions. `match.mjs`: finds the words in the PDF, allowing mistakes.
@@ -26,7 +28,7 @@ A Windows app that keeps PDFs, marks them by hand, and carries out typed or spok
 `npm install`, then `npm start`, `npm test`, `npm run test:app`, `npm run test:listen` (see the file for its arguments),
 `npm run package` (Windows build in `dist/`). The sample PDF is printed from `tools/sample.html`.
 
-To publish an update: raise `version` in package.json, run `npm test`, `npm run test:app` and `npm run test:lesson` (a whole lesson, every line must
+To publish an update: raise `version` in package.json, run `npm test`, `npm run test:app`, `npm run test:drawing` and `npm run test:lesson` (a whole lesson, every line must
 be right), have a separate Claude review the changes, run `node tools/update.mjs updates`, then put version, needs, notes,
 url and sha256 in `updates/latest.json`. If the toolkit, libraries, models or `boot.js` changed, raise `NEEDS` in `src/updates.js` and
 give out the full Windows build instead.
@@ -34,4 +36,5 @@ give out the full Windows build instead.
 Speech: Parakeet TDT 0.6B v2 by NVIDIA (CC BY 4.0), run with sherpa-onnx (Apache 2.0). Speech detection: Silero VAD (MIT).
 Voice matching: WeSpeaker ResNet34-LM trained on VoxCeleb (CC BY 4.0).
 Meaning: all-MiniLM-L6-v2 and ms-marco-MiniLM-L-6-v2 (Apache 2.0), run with ONNX Runtime Web (MIT). Scanned pages: Tesseract with its English data (Apache 2.0).
+Drawings and simple meanings, if downloaded: Gemma 4 E2B by Google, packed by Unsloth (Apache 2.0), run with node-llama-cpp and llama.cpp (MIT).
 Grammar: compromise (MIT). Meanings and synonyms: WordNet, Princeton University (WordNet licence).

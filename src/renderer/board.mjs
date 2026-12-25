@@ -1,6 +1,8 @@
 // The board: mind maps, and pictures of what the teacher explains, beside the PDF or over the whole window.
 
 import { explain, shorten, titleFrom } from './explain.mjs';
+import { aiIsOn, aiIsSlow, askDrawing, warmAi } from './ai.mjs';
+import { checkDrawing, looksLikeComparison } from './ai-check.mjs';
 import { layOut } from './board-layout.mjs';
 import { readBoardTalk, readIdea } from './board-talk.mjs';
 import { isManaging } from './talk.mjs';
@@ -35,6 +37,7 @@ export function createBoard({ history, say, warn, ask, grammar, findPicture, onR
   let busy = null; // 'explain' or 'brainstorm'
   let lastWord = 0;
   let warned = false;
+  let explaining = null; // the id of the drawing of this explanation
   let waiting = null; // the words of an explanation that has nothing to draw yet
   const loaded = desktop.boards.read().then((saved) => { boards = saved; });
 
@@ -42,6 +45,8 @@ export function createBoard({ history, say, warn, ask, grammar, findPicture, onR
   const mine = () => boards.filter((one) => one.pdf === pdf());
 
   function setBusy(mode) {
+    if (busy === 'explain' && !mode && aiIsSlow()) improve(boards.find(({ id }) => id === explaining)); // on a slow computer, only once it is over
+    if (!mode) explaining = null;
     busy = mode;
     lastWord = Date.now();
     $('board-busy').hidden = !mode;
@@ -64,11 +69,22 @@ export function createBoard({ history, say, warn, ask, grammar, findPicture, onR
     const { id } = board;
     const before = structuredClone(board);
     edit(board);
-    const after = structuredClone(board);
     const put = (state) => { boards = boards.map((one) => (one.id === id ? structuredClone(state) : one)); if (pdf() === state.pdf) open(boards.find((one) => one.id === id)); keep(); };
-    history.add({ what, pdf: pdf(), undo: () => put(before), redo: () => put(after) });
+    const made = history.add({ what, pdf: pdf(), board: id, after: structuredClone(board), undo: () => put(before), redo: () => put(made.after) });
     keep();
     draw();
+  }
+
+  /** A change by the teacher's own hand. After it, the AI model leaves the drawing as it is, and new sentences are only added. */
+  const changeByHand = (what, edit) => change(what, (now) => { edit(now); if (now.said) now.edited = true; });
+
+  /** A better version of what was drawn last: Undo takes both back together. */
+  function improved(target, edit) {
+    const last = history.next;
+    edit(target);
+    if (last?.board === target.id) last.after = structuredClone(target);
+    keep();
+    if (target === board) draw();
   }
 
   function start({ kind = 'map', topic = '', sides }) {
@@ -116,7 +132,7 @@ export function createBoard({ history, say, warn, ask, grammar, findPicture, onR
     const gone = new Set([index]);
     if (board.kind === 'map') for (let size = 0; size !== gone.size;) { size = gone.size; board.items.forEach((item, i) => { if (gone.has(item.under)) gone.add(i); }); }
     const { text } = board.items[index];
-    change(`removing “${text}”`, (now) => {
+    changeByHand(`removing “${text}”`, (now) => {
       const cause = now.items[index].after ?? null;
       const kept = now.items.map((_, i) => i).filter((i) => !gone.has(i));
       const at = (old) => (old == null ? old : kept.indexOf(old));
@@ -130,22 +146,70 @@ export function createBoard({ history, say, warn, ask, grammar, findPicture, onR
 
   /** Draws everything said so far again, keeping what was changed by hand. */
   async function redraw(more = []) {
+    explaining = board.id;
     const nlp = await grammar();
     const said = [...board.said, ...more];
-    const made = explain(nlp, said, { ...(board.topic && { topic: board.topic }), ...(board.chosen && { kind: board.chosen }) });
     change('the last thing drawn', (now) => {
       now.said = said;
-      const old = new Map(now.items.map((item) => [keyOf(item.first ?? item.text), item]));
-      const drawn = made.items.map((item) => { const was = old.get(keyOf(item.text)); return { ...item, id: was?.id ?? newId(), ...(was?.first && { first: was.first, text: was.text }), ...(was?.hidden && { hidden: true }), ...(was?.photo && { photo: was.photo }) }; });
-      const skip = new Set(now.dropped ?? []);
-      const keepAt = drawn.map((item, i) => i).filter((i) => !skip.has(keyOf(drawn[i].text)));
-      now.items = keepAt.map((i) => ({ ...drawn[i], ...(drawn[i].under != null && { under: keepAt.indexOf(drawn[i].under) === -1 ? null : keepAt.indexOf(drawn[i].under) }), ...(drawn[i].after != null && { after: keepAt.indexOf(drawn[i].after) === -1 ? null : keepAt.indexOf(drawn[i].after) }) }));
-      now.items.push(...[...old.values()].filter((item) => item.own && !now.items.some(({ id }) => id === item.id)).map((item) => ({ ...item, under: undefined, after: undefined })));
-      now.kind = made.kind;
-      now.title = now.titled ? now.title : made.title;
-      now.sides = made.sides;
-      now.like = made.like;
+      // What the AI model drew, or the teacher changed, stays. The new words are added to it.
+      if ((now.better || now.edited) && !(now.chosen && !more.length)) append(now, nlp, more);
+      else fill(now, explain(nlp, said, { ...(now.topic && { topic: now.topic }), ...(now.chosen && { kind: now.chosen }) }));
     });
+    if (!aiIsSlow() || !busy) improve(board);
+  }
+
+  /** Adds what some new sentences say to the end of a drawing. */
+  function append(now, nlp, more) {
+    if (!more.length) return;
+    const wordsIn = (words) => words.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.map((word) => word.replace(/s$/, '')) ?? [];
+    // The heading that some words name; "they" and "it" go on with the last one.
+    const sideFor = (words) => {
+      if (/\bboth\b/i.test(words)) return 2;
+      const named = [0, 1].filter((side) => wordsIn(now.sides?.[side] ?? '').some((word) => word.length > 2 && wordsIn(words).includes(word)));
+      return named.length === 1 ? named[0] : null;
+    };
+    for (const { text, more: rest, when } of explain(nlp, more, { kind: now.kind === 'compare' ? 'map' : now.kind }).items) {
+      if (now.items.some((item) => keyOf(item.text) === keyOf(text)) || now.dropped?.includes(keyOf(text))) continue;
+      const last = now.items.length - 1;
+      now.items.push({ id: newId(), text, ...(rest && { more: rest }), ...(when && { when }), ...(now.kind === 'cause' && { after: last >= 0 ? last : null }), ...(now.kind === 'compare' && { side: sideFor(text) ?? sideFor(more.join(' ')) ?? now.items.at(-1)?.side ?? 0 }) });
+    }
+  }
+
+  /** Puts a drawing on the board, keeping what was changed by hand. */
+  function fill(now, made) {
+    const old = new Map(now.items.map((item) => [keyOf(item.first ?? item.text), item]));
+    const drawn = made.items.map((item) => { const was = old.get(keyOf(item.text)); return { ...item, id: was?.id ?? newId(), ...(was?.first && { first: was.first, text: was.text }), ...(was?.hidden && { hidden: true }), ...(was?.photo && { photo: was.photo }) }; });
+    const skip = new Set(now.dropped ?? []);
+    const keepAt = drawn.map((item, i) => i).filter((i) => !skip.has(keyOf(drawn[i].text)));
+    now.items = keepAt.map((i) => ({ ...drawn[i], ...(drawn[i].under != null && { under: keepAt.indexOf(drawn[i].under) === -1 ? null : keepAt.indexOf(drawn[i].under) }), ...(drawn[i].after != null && { after: keepAt.indexOf(drawn[i].after) === -1 ? null : keepAt.indexOf(drawn[i].after) }) }));
+    now.items.push(...[...old.values()].filter((item) => item.own && !now.items.some(({ id }) => id === item.id)).map((item) => ({ ...item, under: undefined, after: undefined })));
+    now.kind = made.kind;
+    now.title = now.titled ? now.title : made.title;
+    now.sides = made.sides;
+    now.like = made.like;
+  }
+
+  /** Lets the AI model draw the same explanation, if it is there. It only takes a second or two, and often understands more. */
+  let improving = false; // only one question is asked at a time
+  let next = null; // the drawing to improve after this one
+  const isOwn = (one) => one.edited || one.items.some((item) => item.hidden) || (one === board && document.querySelector('.box-editor'));
+  async function improve(one) {
+    if (!one?.said?.length || !aiIsOn() || isOwn(one)) return;
+    if (improving) { next = one.id; return; }
+    improving = true;
+    try {
+      const { id, said, chosen, topic } = one;
+      const answer = checkDrawing(await askDrawing({ said, topic, kind: chosen ?? (looksLikeComparison(said, topic) ? 'compare' : undefined) }), said, { topic, chosen });
+      const nlp = await grammar();
+      const now = boards.find((other) => other.id === id);
+      // The teacher may have gone on talking: the rest is added to the answer. After an undo or a change by hand, it is dropped.
+      if (answer && now && !isOwn(now) && now.chosen === chosen && said.every((text, i) => now.said?.[i] === text)) {
+        const size = now.items.length;
+        improved(now, () => { fill(now, answer); now.better = true; append(now, nlp, now.said.slice(said.length)); });
+        if (busy === 'explain' && now.items.length > size) lastWord = Date.now();
+      }
+    } finally { improving = false; }
+    if (next) { const { [0]: waitingOne } = boards.filter((other) => other.id === next); next = null; improve(waitingOne); }
   }
 
   async function hear(text) {
@@ -178,6 +242,7 @@ export function createBoard({ history, say, warn, ask, grammar, findPicture, onR
       return { done: true, message: brainstorm ? `Brainstorming${topic ? ` about ${topic}` : ''}. Say an idea and I'll add it. Say “stop” when you finish.` : `Started a ${NAMES[kind].toLowerCase()}${topic ? ` about ${topic}` : ''}. Say “add” and an idea.` };
     },
     async explain({ topic, said }) {
+      warmAi();
       waiting = { topic: topic ?? '', said: [] };
       board = null;
       $('board').hidden = true;
@@ -188,7 +253,7 @@ export function createBoard({ history, say, warn, ask, grammar, findPicture, onR
     },
     stop() { const was = busy; setBusy(null); waiting = null; return { done: true, message: was === 'brainstorm' ? 'Finished adding ideas.' : board ? 'Finished the drawing. Say “hide the answers” to use it for questions.' : 'Stopped. There was nothing to draw yet.' }; },
     turn({ kind }) {
-      if (board.said) { board.chosen = kind; return redraw().then(() => ({ done: true, message: `Changed it to ${NAMES[kind].toLowerCase()}.` })); }
+      if (board.said && !board.edited && !board.items.some((item) => item.hidden)) { board.chosen = kind; board.better = false; return redraw().then(() => ({ done: true, message: `Changed it to ${NAMES[kind].toLowerCase()}.` })); }
       change('changing the kind of drawing', (now) => {
         now.kind = kind;
         now.items = now.items.map((item, i) => ({ id: item.id, text: item.text, own: item.own, hidden: item.hidden, photo: item.photo, more: item.more, when: item.when, ...(kind === 'map' && { under: item.under }), ...(kind === 'cause' && { after: i ? i - 1 : null }), ...(kind === 'compare' && { side: item.side ?? i % 2 }) }));
@@ -233,7 +298,7 @@ export function createBoard({ history, say, warn, ask, grammar, findPicture, onR
     remove: ({ what }) => (find(what) < 0 ? NOT_A_BOX : remove(find(what))),
     rename({ what, to }) {
       const at = find(what), side = isTitle(what) ? -1 : sideOf(what);
-      change(`changing “${what}”`, (now) => { if (at < 0 && side >= 0) now.sides[side] = capital(to); else if (at < 0) { now.title = capital(to); now.titled = true; } else rewrite(now.items[at], to); });
+      changeByHand(`changing “${what}”`, (now) => { if (at < 0 && side >= 0) now.sides[side] = capital(to); else if (at < 0) { now.title = capital(to); now.titled = true; } else rewrite(now.items[at], to); });
       return { done: true, message: `Changed it to “${capital(to)}”.` };
     },
     add: ({ what, to }) => add(what, to),
@@ -256,7 +321,7 @@ export function createBoard({ history, say, warn, ask, grammar, findPicture, onR
       const name = capital(of.replace(/^(?:the|a|an|some)\s+/i, ''));
       if (!board) start({ kind: 'map', topic: name });
       let at = on ? find(on) : find(of);
-      change(`the picture of ${of}`, (now) => {
+      changeByHand(`the picture of ${of}`, (now) => {
         if (at < 0 && isTitle(on ?? of)) { now.photo = found.picture; return; }
         if (at < 0) { at = now.items.length; now.items.push({ id: newId(), text: name, own: true, ...(now.kind === 'compare' && { side: 0 }), ...(now.kind === 'cause' && { after: at ? at - 1 : null }) }); }
         now.items[at].photo = found.picture;
@@ -395,9 +460,10 @@ export function createBoard({ history, say, warn, ask, grammar, findPicture, onR
     if (index !== undefined) {
       const item = board.items[index];
       if (item.hidden) { change('showing', (now) => { delete now.items[index].hidden; }); return; }
-      editor(element, item.text, (value) => change('changing a box', (now) => rewrite(now.items[index], value)), () => say(remove(Number(index)).message));
-    } else if (side !== undefined) editor(element, board.sides[side], (value) => change('changing a heading', (now) => { now.sides[side] = value; }));
-    else editor(element, board.title, (value) => change('changing the title', (now) => { now.title = value; now.titled = true; }));
+      const { id } = item, at = () => board?.items.findIndex((one) => one.id === id) ?? -1; // the boxes may have moved meanwhile
+      editor(element, item.text, (value) => { if (at() >= 0) changeByHand('changing a box', (now) => rewrite(now.items[at()], value)); }, () => { if (at() >= 0) say(remove(at()).message); });
+    } else if (side !== undefined) editor(element, board.sides[side], (value) => changeByHand('changing a heading', (now) => { now.sides[side] = value; }));
+    else editor(element, board.title, (value) => changeByHand('changing the title', (now) => { now.title = value; now.titled = true; }));
   };
   $('board-add').onsubmit = (event) => { event.preventDefault(); const value = $('board-idea').value.trim(); if (value) say(add([value]).message); $('board-idea').value = ''; };
   $('board-kind').replaceChildren(...Object.entries(NAMES).map(([value, textContent]) => Object.assign(document.createElement('option'), { value, textContent })));
