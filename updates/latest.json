@@ -1,7 +1,7 @@
 {
-  "version": "0.14.0",
+  "version": "0.14.1",
   "needs": 1,
-  "notes": "Uses less power: the AI model and listening are put away when nobody uses the app, and come back by themselves. Old versions are cleaned up after an update.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.14.0.update",
-  "sha256": "babc47fed00ac480f53061d2677929ee5b030b4fc4e5789eed3d2a4488250a62"
+  "notes": "Better small pictures on the board: no more empty boxes on Windows 10, and falling rain no longer gets an autumn leaf.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.14.1.update",
+  "sha256": "29b7057afeb05878bfe75041d720eabb4ce954c3b3fe776530acc2a515118e01"
 }

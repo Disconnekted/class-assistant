@@ -4,6 +4,8 @@ import nlp from 'compromise';
 import { layOut } from '../src/renderer/board-layout.mjs';
 import { readBoardTalk, readIdea } from '../src/renderer/board-talk.mjs';
 import { explain } from '../src/renderer/explain.mjs';
+import { pictureFor } from '../src/renderer/picture-for.mjs';
+import { PICTURES } from '../src/renderer/pictures.mjs';
 
 const texts = ({ items }) => items.map(({ text }) => text);
 
@@ -55,4 +57,26 @@ test('boxes never overlap', () => {
     const all = [...made.places.map((place, i) => ({ ...place, ...sizes.items[i] })), { ...made.title, ...sizes.title }, ...(made.sides ?? []).map((place, i) => ({ ...place, ...sizes.sides[i] }))];
     all.forEach((a, i) => all.slice(i + 1).forEach((b) => assert.ok(Math.abs(a.x - b.x) >= (a.w + b.w) / 2 - 0.5 || Math.abs(a.y - b.y) >= (a.h + b.h) / 2 - 0.5, `${kind}, ${count} boxes, ${aspect}`)));
   }
+});
+
+test('small pictures fit the meaning, and Windows 10 can draw them', () => {
+  for (const text of ['Drops get heavy and fall', 'Rain falls to the ground', 'Falling rain', 'Trees store energy']) assert.notEqual(pictureFor(text, 'How rain forms'), '🍂', text);
+  assert.equal(pictureFor('Drops get heavy and fall'), null);
+  assert.equal(pictureFor('The fall of the empire'), null);
+  assert.equal(pictureFor('Leaves change colour in the fall'), '🍃');
+  assert.equal(pictureFor('School starts in the fall', 'School'), '🍂');
+  assert.equal(pictureFor('They store it inside'), null);
+  assert.equal(pictureFor('She goes to the store'), '🏪');
+  for (const text of ['Fall', 'Fall begins in September', 'The fall season', 'During the fall']) assert.equal(pictureFor(text), '🍂', text);
+  for (const text of ['Grocery store', 'Store', 'A toy store']) assert.equal(pictureFor(text), '🏪', text);
+  for (const text of ['The stored energy is released', 'This stores energy', 'It can store energy']) assert.equal(pictureFor(text), '⚡', text);
+  assert.equal(pictureFor('A digital watch'), '⌚');
+  assert.equal(pictureFor('His watch broke'), '⌚');
+  assert.equal(pictureFor('Watch the video'), null);
+  assert.equal(pictureFor('Plants store it'), '🌿');
+  assert.equal(pictureFor('The dough rises'), '🥣');
+  for (const word of ['plant', 'rock', 'wood', 'nest', 'wing', 'student', 'teacher', 'scientist']) assert.ok(pictureFor(word), word);
+  // These came with emoji version 13 and later: an empty box on Windows 10.
+  const drawn = Object.values(PICTURES).join('');
+  for (const box of ['🪴', '🪨', '🪵', '🪺', '🪽', '🫁', '🫓', '🫧', '🧑‍🎓', '🧑‍🏫']) assert.ok(!drawn.includes(box), box);
 });

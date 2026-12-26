@@ -6,7 +6,7 @@ import { checkDrawing, looksLikeComparison } from './ai-check.mjs';
 import { layOut } from './board-layout.mjs';
 import { readBoardTalk, readIdea } from './board-talk.mjs';
 import { isManaging } from './talk.mjs';
-import { PICTURES } from './pictures.mjs';
+import { pictureFor } from './picture-for.mjs';
 
 const $ = (id) => document.getElementById(id);
 const NAMES = { map: 'Mind map', steps: 'Steps', cycle: 'Cycle', timeline: 'Timeline', compare: 'Comparison', cause: 'Causes and effects' };
@@ -14,21 +14,6 @@ const QUIET = 120000; // after this long without a word, an explanation is over
 const newId = () => crypto.randomUUID();
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const keyOf = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\b(?:the|a|an)\b/g, '').replace(/\s+/g, ' ').trim().replace(/s$/, '');
-
-const PLAIN = new Set('people person man woman day time water food place animal animals home house world person child children work big small eat drink go make good bad day night year air part'.split(' '));
-const NOT = /\b(?:no|not|never|without|nothing|none|cannot|\w+n['’]t)\b/i;
-
-/** A small picture for some words: the first word that has one and that is not already in the title. */
-export function pictureFor(text, title = '') {
-  if (NOT.test(text)) return null; // a cloud beside "no rain" would say the opposite
-  // A sun beside "takes three days" means nothing.
-  const words = text.toLowerCase().replace(/\b(?:(?:\d+|one|a|per|every|each)\s+day|days|times?|years?)\b/g, ' ').match(/[a-z]+/g) ?? [];
-  const known = (word) => [word, word.replace(/ies$/, 'y'), word.replace(/es$/, ''), word.replace(/s$/, ''), word.replace(/ing$/, ''), word.replace(/ing$/, 'e'), word.replace(/(.)\1ing$/, '$1'), word.replace(/ed$/, ''), word.replace(/d$/, '')].map((form) => PICTURES[form]).find(Boolean);
-  const used = title && title !== text ? pictureFor(title) : null;
-  const pairs = words.slice(1).map((word, i) => PICTURES[`${words[i]} ${word}`]);
-  const found = [...pairs, ...words.filter((word) => word.length > 2 && !PLAIN.has(word)).map(known), ...words.filter((word) => PLAIN.has(word)).map(known)].filter(Boolean);
-  return found.find((picture) => picture !== used) ?? (used ? null : found[0] ?? null);
-}
 
 /** @param {{history, say(text), warn(text), ask({question, what, yes()}), grammar(): Promise, findPicture(topic): Promise<{picture, title, url}|null>, onResize(), pdf(): string}} app */
 export function createBoard({ history, say, warn, ask, grammar, mend, findPicture, onResize, pdf }) {
