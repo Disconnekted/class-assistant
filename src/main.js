@@ -105,7 +105,7 @@ ipcMain.handle('export-pdf', async (_event, { suggestedName, bytes }) => {
 // ---------- Classes ----------
 
 const lists = {}; // the last write of each saved list
-const NAMES_OF_LISTS = { vocabulary: 'word lists', boards: 'drawings', teachers: 'saved voices', mistakes: 'saved mistakes' };
+const NAMES_OF_LISTS = { vocabulary: 'word lists', boards: 'drawings', teachers: 'saved voices', mistakes: 'saved mistakes', prep: 'lesson preparations' };
 // Classes: [{id, name, files: [{id, name}], links: [{id, name, url}]}]
 keepList('classes', []);
 
@@ -205,6 +205,9 @@ keepList('vocabulary', []);
 
 // Mind maps and other drawings on the board: [{id, pdf, title, kind, items, sides?, said?}]
 keepList('boards', []);
+
+// What the teacher prepared for lessons: {[pdf]: {[page]: {words, ideas}}}
+keepList('prep', {});
 
 // Lines the app got wrong, marked by the teacher: [{id, time, said, did, pages, pdf, made, before, wanted, version}]
 keepList('mistakes', []);

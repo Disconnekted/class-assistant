@@ -196,3 +196,19 @@ body.class-view #timer { top: 20px; }
 
 #reading { position: fixed; left: 50%; bottom: 128px; z-index: 6; display: flex; align-items: center; gap: 10px; padding: 8px 14px; transform: translateX(-50%); border: 1px solid var(--line); border-radius: 10px; background: var(--bar); box-shadow: 0 3px 16px rgb(0 0 0 / 25%); }
 body.class-view #reading { bottom: 20px; }
+
+#prep-form, .prep-add { display: flex; gap: 8px; margin-top: 10px; }
+#prep-form input, .prep-add input { flex: 1; min-width: 0; }
+#prep input:not([type="checkbox"]) { padding: 6px 8px; font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.prep-page { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.prep-title { display: flex; align-items: baseline; gap: 12px; }
+.prep-title h3 { flex: 1; margin: 0; font-size: 15px; }
+.prep-page h4 { margin: 12px 0 4px; font-size: 13px; color: var(--muted); }
+.prep-page ul { list-style: none; margin: 0; padding: 0; }
+.prep-page input[type="checkbox"] { width: 18px; height: 18px; margin: 2px 0 0; }
+.prep-word { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; padding: 8px 0; }
+.prep-word .meaning, .prep-word .synonym { grid-column: 2 / -1; min-width: 0; }
+.prep-word .away { padding: 1px 7px; font-size: 12px; }
+.prep-idea { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; padding: 8px 0; }
+.prep-idea .idea { text-align: left; white-space: normal; text-decoration: none; color: var(--text); }
+.prep-idea button:last-child { grid-column: 2; justify-self: start; padding: 2px 8px; font-size: 12px; }

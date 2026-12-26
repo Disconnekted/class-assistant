@@ -37,6 +37,7 @@
   <div class="group">
     <button id="show-find">Find</button>
     <button id="show-marks">My marks</button>
+    <button id="show-prep" title="Key words, meanings and main ideas to check before class">Prepare</button>
     <button id="show-board" aria-pressed="false" title="Mind maps and drawings">Board</button>
   </div>
 </div>
@@ -98,6 +99,13 @@
     <section id="word" hidden>
       <div class="panel-title"><h2 id="word-title"></h2><button id="word-close">Close</button></div>
       <div id="word-senses"></div>
+    </section>
+    <section id="prep" hidden>
+      <div class="panel-title"><h2>Prepare a lesson</h2><button id="prep-close">Close</button></div>
+      <form id="prep-form"><input id="prep-numbers" autocomplete="off" aria-label="Pages" placeholder="Pages, such as 6-8"><button class="primary">Suggest</button></form>
+      <p id="prep-status" class="setting" role="status"></p>
+      <p id="prep-help" class="setting">I suggest key words with easy meanings, and the main idea of each paragraph. Tick what is right. In class I use what you ticked instead of guessing.</p>
+      <div id="prep-pages"></div>
     </section>
     <section id="marks" hidden>
       <div class="panel-title"><h2>My marks</h2><button id="marks-copy">Copy all</button><button id="marks-close">Close</button></div>

@@ -3,6 +3,7 @@ import { aiIsOn, askMeaning, onAi, restAi, warmAi } from './ai.mjs';
 import { createBoard } from './board.mjs';
 import { createReader, readAloudWish } from './reader.mjs';
 import { createTimer } from './timer.mjs';
+import { createPrep, readPrepWish } from './prep.mjs';
 import { createMistakes } from './mistakes.mjs';
 import { createClasses } from './classes.mjs';
 import { COLORS, parseInstruction, readNote, NOTE_IS, readPiece } from './command.mjs';
@@ -89,7 +90,7 @@ function showPdfControls(open) {
   for (const element of document.querySelectorAll('[data-needs-pdf]')) element.hidden = !open;
   $('home').hidden = !open;
   $('welcome').hidden = open;
-  if (!open) { $('heard').hidden = $('lookup').hidden = true; $('word').hidden = $('marks').hidden = true; $('panel').hidden = $('tasks').hidden; $('file-name').textContent = ''; }
+  if (!open) { $('heard').hidden = $('lookup').hidden = true; $('word').hidden = $('marks').hidden = $('prep').hidden = true; $('panel').hidden = $('tasks').hidden; $('file-name').textContent = ''; }
 }
 
 const classes = createClasses({
@@ -150,7 +151,8 @@ async function openPdf({ id, name, bytes, classId, marks: saved = [], page = 1 }
   marks = saved; choice = null; asks = []; paragraph = unfinished = null; closeFind();
   showAsk();
   showPdfControls(true);
-  $('lookup').hidden = $('word').hidden = $('marks').hidden = true;
+  $('lookup').hidden = $('word').hidden = $('marks').hidden = $('prep').hidden = true;
+  prep.leave();
   if (listener.state === 'off') { $('heard').hidden = true; $('heard-list').replaceChildren(); }
   $('panel').hidden = $('tasks').hidden && $('heard').hidden;
   $('file-name').textContent = name;
@@ -438,7 +440,7 @@ const actions = {
       }
       places = places.filter((place) => place.sure || place.score >= 0.6).concat(places.slice(0, 1)).filter((place, i, all) => all.indexOf(place) === i);
     } else {
-      places = (await holding(read, Promise.all(ranges.map((one) => (rule.rare ? rareWords(read.text, one) : rule.key ? keyWords(read.text, one, meanings) : grammar().then((nlp) => findGrammar(nlp, read.text, one, rule))))))).flat();
+      places = (await holding(read, Promise.all(ranges.map((one) => (rule.rare ? rareWords(read.text, one) : rule.key ? (preparedWords(read, one).length ? preparedWords(read, one) : keyWords(read.text, one, meanings)) : grammar().then((nlp) => findGrammar(nlp, read.text, one, rule))))))).flat();
       name = rule.name;
       if (!places.length) return { message: `I found no ${name} there.` };
       if (pick) {
@@ -470,7 +472,8 @@ const actions = {
     const made = [], counts = { main: 0, details: 0 };
     for (const part of parts) {
       for (const idea of ideas) {
-        const places = idea === 'main' ? (await meanings.mainIdeas(read.text, part)).slice(0, 1) : await meanings.details(read.text, part);
+        const told = idea === 'main' && preparedIdea(read, part);
+        const places = told ? [told] : idea === 'main' ? (await meanings.mainIdeas(read.text, part)).slice(0, 1) : await meanings.details(read.text, part);
         counts[idea] += places.length;
         for (const { start, end } of places) made.push(...marksFor(style, { start, end }, ideas.length > 1 && idea === 'details' ? other : own));
       }
@@ -895,6 +898,8 @@ async function locatePlace(read, place) {
   }
   if (place.gist) {
     const part = place.paragraph !== null ? countedParagraphs(read.text, range).at(place.paragraph) : scopeRange(read, { ...place, kind: 'paragraph' });
+    const told = part && preparedIdea(read, part);
+    if (told) return { places: [told], options: place, sure: true };
     const likely = part ? (await meanings.mainIdeas(read.text, part)).slice(0, 3) : [];
     return likely.length ? { places: likely.map(({ start, end }) => ({ start, end })), options: place, sure: false, idea: true } : { message: "I couldn't find that paragraph." };
   }
@@ -1014,7 +1019,7 @@ const board = createBoard({
   pdf: () => current?.id,
   onResize: () => { if (current && viewer.pages.length) {
     // A word's meaning or a lookup makes way for the board.
-    if (!$('board').hidden) { $('word').hidden = $('lookup').hidden = $('marks').hidden = true; $('panel').hidden = $('tasks').hidden && $('heard').hidden; }
+    if (!$('board').hidden) { $('word').hidden = $('lookup').hidden = $('marks').hidden = $('prep').hidden = true; $('panel').hidden = $('tasks').hidden && $('heard').hidden; }
     viewer.makeRoom(!$('board').hidden);
   } },
   async findPicture(topic) { const found = await desktop.lookup(topic).catch(() => []); return found.find(({ picture }) => picture) ?? null; },
@@ -1084,6 +1089,8 @@ async function carryOut(input, options) {
     await viewer.settled();
   }
   if (doc !== current) return { done: 0, heard: 0, messages: [] };
+  const wish = !asked.some(({ action }) => action === 'task') && readPrepWish(input);
+  if (wish) { const { done, message } = await prep.prepare(wish); return { done: done ? 1 : 0, heard: 1, messages: [message].filter(Boolean) }; }
   const aloud = !board.isOpen && readAloudWish(input);
   if (aloud) { await doc.reading; await viewer.settled(); const { done, message } = await readAloud(aloud, options); return { done: done ? 1 : 0, heard: 1, messages: [message] }; }
   const { text: words, message: missing, everywhere } = plainWords(input, options);
@@ -1201,13 +1208,14 @@ async function showWord(word, wantsOpposite, writeIt) {
   const sentence = place && neighbour(current.read, place, 0, 'sentence');
   const senses = await define(word, sentence ? current.read.text.slice(sentence.start, sentence.end).replace(/\s+/g, ' ') : '', meanings);
   const around = sentence ? read.text.slice(sentence.start, sentence.end).replace(/\s+/g, ' ') : '';
+  const known = prep.word([word.toLowerCase(), ...wordForms(await grammar(), word)], viewer.pageInView()); // what the teacher prepared
   const listed = await holding(read, listedMeaning(word));
   // The AI model's meaning is short and made for students. The dictionary is the backup.
-  const asked = aiIsOn() && (senses.length || listed) ? askMeaning(word, around) : Promise.resolve(null);
+  const asked = known?.meaning ? Promise.resolve(known.meaning) : aiIsOn() && (senses.length || listed) ? askMeaning(word, around) : Promise.resolve(null);
   const simple = await holding(read, Promise.race([asked, sleep(2500).then(() => null)])); // the lesson doesn't wait longer
   // Rare synonyms, such as "darning needle" for "dragonfly", only confuse students.
   const chipsFor = await holding(read, Promise.all(senses.slice(0, 4).map((sense) => everyday(synonymsOf(sense), word))));
-  if (!senses.length && !listed) return lookUp(word);
+  if (!senses.length && !listed && !known?.meaning && !known?.synonym) return lookUp(word);
   $('panel').hidden = $('word').hidden = false;
   viewer.fit();
   $('word-title').textContent = word;
@@ -1239,10 +1247,11 @@ async function showWord(word, wantsOpposite, writeIt) {
   if (simple) showSimple(simple);
   else { const [shown] = $('word-senses').children; asked.then((words) => { if (words && shown && shown.parentElement === $('word-senses')) showSimple(words); }); }
   const against = senses.flatMap((sense) => sense.opposite)[0];
-  if (writeIt === 'meaning' && place && senses.length) {
+  if (writeIt === 'meaning' && place && (senses.length || simple)) {
     const short = simple ?? senses[0].meaning.split(/;|\s\(/)[0].trim();
     return { done: true, message: await noteByWord(place, `= ${short}`, `${word} = ${short}`, (page) => `Wrote what “${word}” means on page ${page}.`) };
   }
+  if (writeIt && !wantsOpposite && place && known?.synonym) return { done: true, message: await noteByWord(place, `= ${known.synonym}`, `${word} = ${known.synonym}`, (page) => `Wrote “= ${known.synonym}” by “${word}” on page ${page}.`) };
   if (writeIt && place && senses.length) {
     // "Synonym for damp" while teaching: write the best one by the word. The others stay on the buttons.
     const best = wantsOpposite ? [against].filter(Boolean) : (await holding(read, Promise.all(senses.filter(({ part }) => part === senses[0].part).slice(0, 3).map((sense) => everyday(synonymsOf(sense), word))))).find((list) => list.length)?.slice(0, 2) ?? [];
@@ -1265,11 +1274,11 @@ async function showWord(word, wantsOpposite, writeIt) {
     chips.append(button);
     block.append(text, chips);
     $('word-senses').prepend(block);
-    return { done: true, message: `${word}: ${listed.english || listed.korean}` };
+    return { done: true, message: `${word}: ${known?.meaning || listed.english || listed.korean}` };
   }
   const [best] = senses;
-  const others = chipsFor[0].slice(0, 3);
-  if (simple) return { done: true, message: `${word}: ${simple}.` };
+  const others = chipsFor[0]?.slice(0, 3) ?? [];
+  if (simple || known?.synonym) return { done: true, message: `${word}: ${simple ?? known.synonym}.` };
   return { done: true, message: others.length ? `${word}: ${others.join(', ')}.` : `${word}: ${best.meaning}.` };
 }
 
@@ -1530,6 +1539,85 @@ const reader = createReader({
     if (sentence) viewer.reveal(sentence.boxes[0]);
   },
 });
+
+function openPrep() { $('panel').hidden = $('prep').hidden = false; viewer.fit(); }
+/** The paragraphs of a page's passage: no tasks. */
+const passageOf = (read, page) => countedParagraphs(read.text, read.pages[page - 1]).filter(({ start, end }) => !TASK.test(read.text.slice(start, end)));
+/** An easy meaning and an everyday synonym, from the AI model if it is there. */
+async function easyMeaning(word, sentence) {
+  const senses = await define(word, sentence, meanings);
+  const simple = aiIsOn() ? await askMeaning(word, sentence) : null;
+  const [synonym] = senses.length ? await everyday(synonymsOf(senses[0]), word) : [];
+  return { forms: wordForms(await grammar(), word), meaning: simple ?? senses[0]?.meaning.split(/;|\s\(/)[0].trim() ?? '', synonym: synonym ?? '' };
+}
+const sentenceOf = (read, place) => { const around = neighbour(read, place, 0, 'sentence'); return around ? read.text.slice(around.start, around.end).replace(/\s+/g, ' ') : ''; };
+const PREPARED = 8; // key words for a page
+const EASY = 40; // words this common are known to the class
+const KEY_WORDS = /\b(?:key\s*words?|vocabulary|word\s+(?:list|bank|box)|new\s+words)\s*[:：]\s*(?<list>[^\n]+(?:\n(?!\n)[^\n]+)?)/i;
+const prep = createPrep({
+  $, desktop, say, warn, open: openPrep,
+  pdf: () => current?.id, here: () => viewer.pageInView(),
+  pagesNamed: (number) => pagesNamed(current.read, number), nameOfPage: (page) => nameOfPage(current?.read, page),
+  showIdea(page, text) {
+    const at = current.read.text.indexOf(text, current.read.pages[page - 1].start);
+    if (at < 0) return;
+    const boxes = boxesFor(current.read, { start: at, end: at + text.length });
+    viewer.reveal(boxes[0]);
+    pointAt([boxes]);
+  },
+  async meaningOf(word, page) {
+    const { read } = current;
+    const at = read.text.toLowerCase().indexOf(word.toLowerCase(), read.pages[page - 1].start);
+    return easyMeaning(word, at < 0 ? '' : sentenceOf(read, { start: at, end: at + word.length }));
+  },
+  async suggest(page) {
+    const doc = current;
+    await doc.reading;
+    for (const until = Date.now() + 60000; doc.unread.has(page) && Date.now() < until && doc === current;) await sleep(200); // a scan
+    warmAi();
+    if ((await desktop.ai.status()).ready) for (const until = Date.now() + 30000; !aiIsOn() && Date.now() < until && doc === current;) await sleep(200);
+    const { read } = doc, parts = passageOf(read, page);
+    const rare = (await Promise.all(parts.map((part) => rareWords(read.text, part)))).flat();
+    const key = (await Promise.all(parts.map((part) => keyWords(read.text, part, meanings)))).flat().sort((x, y) => y.fit - x.fit);
+    // The book may name its key words itself. After those come words that students may not know: no "walk" or "school".
+    const nlp = await grammar(), whole = read.text.slice(read.pages[page - 1].start, read.pages[page - 1].end);
+    const named = (whole.match(KEY_WORDS)?.groups.list ?? '').split(/[,;•]/).map((word) => word.replace(/\s+/g, ' ').trim()).filter((word) => /^\p{L}[\p{L}' -]{1,30}$/u.test(word)).slice(0, PREPARED);
+    const counts = await desktop.words.common(key.map((word) => word.forms));
+    const others = [...rare, ...key.filter((word, i) => (counts[i] ?? 0) <= EASY)].map(({ start, end, forms }) => ({ word: read.text.slice(start, end).toLowerCase(), forms, start, end }));
+    const chosen = [];
+    for (const one of [...named.map((word) => ({ word, forms: wordForms(nlp, word) })), ...others]) {
+      if (chosen.length < PREPARED && !chosen.some((old) => old.forms.some((form) => one.forms.includes(form)))) chosen.push(one);
+    }
+    const words = [];
+    for (const { word, forms, start, end } of chosen) {
+      if (doc !== current) return null;
+      const at = start === undefined ? parts.map((part) => read.text.slice(part.start, part.end).toLowerCase().indexOf(word.toLowerCase()) + part.start).find((place, i) => place >= parts[i].start) : start;
+      words.push({ word, ...await easyMeaning(word, at === undefined ? '' : sentenceOf(read, { start: at, end: end ?? at + word.length })), forms, ok: false });
+    }
+    const ideas = [];
+    for (const part of parts) {
+      if (unitsOf(read.text, part, 'sentence').length < 2) continue;
+      const options = (await meanings.mainIdeas(read.text, part)).map(({ start, end }) => read.text.slice(start, end));
+      if (options.length) ideas.push({ text: options[0], options, ok: false });
+    }
+    return { words, ideas };
+  },
+});
+/** The main idea that the teacher ticked for a paragraph, or null. */
+function preparedIdea(read, part) {
+  for (const text of prep.ideas(pageOf(read, part))) { const at = read.text.indexOf(text, part.start); if (at >= part.start && at + text.length <= part.end) return { start: at, end: at + text.length }; }
+  return null;
+}
+/** The key words that the teacher ticked, in a stretch of text. */
+function preparedWords(read, range) {
+  // First in the passage: the book may list its key words above it.
+  const parts = [...passageOf(read, pageOf(read, range)).filter((part) => part.start >= range.start && part.end <= range.end), range];
+  return prep.words(pageOf(read, range)).map((word) => {
+    const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`, 'iu');
+    for (const part of parts) { const hit = read.text.slice(part.start, part.end).match(pattern); if (hit) return { start: part.start + hit.index, end: part.start + hit.index + hit[0].length }; }
+    return null;
+  }).filter(Boolean).sort((x, y) => x.start - y.start);
+}
 
 /** Reads a place aloud: "paragraph two", "this page", "it". */
 async function readAloud(what, options) {
@@ -1802,12 +1890,14 @@ $('all').onclick = useAll;
 $('listen').onclick = toggleListening;
 $('microphone').onchange = () => { listener.stop(); listener.start($('microphone').value); };
 for (const button of $('tools').children) button.onclick = () => chooseTool(button.dataset.tool);
-const closePanel = (section) => () => { $(section).hidden = true; $('panel').hidden = $('heard').hidden && $('lookup').hidden && $('tasks').hidden && $('word').hidden && $('marks').hidden; };
+const closePanel = (section) => () => { $(section).hidden = true; $('panel').hidden = $('heard').hidden && $('lookup').hidden && $('tasks').hidden && $('word').hidden && $('marks').hidden && $('prep').hidden; };
 $('lookup-close').onclick = closePanel('lookup');
 $('heard-close').onclick = closePanel('heard');
 $('tasks-close').onclick = closePanel('tasks');
 $('word-close').onclick = closePanel('word');
 $('marks-close').onclick = closePanel('marks');
+$('prep-close').onclick = closePanel('prep');
+$('show-prep').onclick = () => { if (!$('prep').hidden) return closePanel('prep')(); openPrep(); return prep.draw(); };
 $('heard-copy').onclick = async () => {
   await desktop.copy([...$('heard-list').children].reverse().map((item) => item.firstChild.textContent).join('\n'));
   say('Copied what I heard.');

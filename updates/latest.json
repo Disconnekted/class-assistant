@@ -1,7 +1,7 @@
 {
-  "version": "0.18.0",
+  "version": "0.19.0",
   "needs": 1,
-  "notes": "Read paragraph 2 aloud: the app reads it with the voice in Windows and highlights each sentence. Say stop to end it.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.18.0.update",
-  "sha256": "613a2a52438c0674938a798a4ed6d678b029f4f3f696facb0a994be978477be1"
+  "notes": "New: Prepare. Before class it suggests key words, easy meanings and main ideas for your pages. Tick what is right, and class uses it.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.19.0.update",
+  "sha256": "adcfa6337212500b30fd9bffb5e06849cded2a8ab4cc4d74f324b27d22400fa8"
 }
