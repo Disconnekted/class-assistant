@@ -1,8 +1,13 @@
 import { answerNotes, choiceIn, drawn, FINE, findQuestion } from './answers.mjs';
-import { aiIsOn, askMeaning, onAi, restAi, warmAi } from './ai.mjs';
+import { aiIsOn, askMeaning, askQuestions, onAi, restAi, warmAi } from './ai.mjs';
 import { createBoard } from './board.mjs';
 import { createReader, readAloudWish } from './reader.mjs';
 import { createTimer } from './timer.mjs';
+import { createActivities, draggable } from './activities.mjs';
+import { mix, splitActivities } from './activity-talk.mjs';
+import { checkQuestions } from './questions.mjs';
+import { drawIcons } from './icons.mjs';
+import { createHelp, example, wantsHelp } from './help.mjs';
 import { createPrep, readPrepWish } from './prep.mjs';
 import { createMistakes } from './mistakes.mjs';
 import { createClasses } from './classes.mjs';
@@ -28,6 +33,7 @@ import { loadPdf, Viewer } from './viewer.mjs';
 import { define, findSynonyms, grammar, keyWords, rareWords } from './words.mjs';
 
 const $ = (id) => document.getElementById(id);
+drawIcons();
 const { desktop } = window;
 const viewer = new Viewer($('viewer'), $('pages'));
 const meanings = new MeaningFinder();
@@ -82,6 +88,7 @@ async function showHome() {
   marks = []; choice = null; asks = []; paragraph = unfinished = null; closeFind();
   showAsk();
   reader.stop();
+  activities.close();
   showPdfControls(false);
   await (await classes).draw();
 }
@@ -90,7 +97,7 @@ function showPdfControls(open) {
   for (const element of document.querySelectorAll('[data-needs-pdf]')) element.hidden = !open;
   $('home').hidden = !open;
   $('welcome').hidden = open;
-  if (!open) { $('heard').hidden = $('lookup').hidden = true; $('word').hidden = $('marks').hidden = $('prep').hidden = true; $('panel').hidden = $('tasks').hidden; $('file-name').textContent = ''; }
+  if (!open) { $('heard').hidden = $('lookup').hidden = true; $('word').hidden = $('marks').hidden = $('prep').hidden = $('help').hidden = $('activities').hidden = true; $('panel').hidden = $('tasks').hidden; $('file-name').textContent = ''; }
 }
 
 const classes = createClasses({
@@ -151,8 +158,13 @@ async function openPdf({ id, name, bytes, classId, marks: saved = [], page = 1 }
   marks = saved; choice = null; asks = []; paragraph = unfinished = null; closeFind();
   showAsk();
   showPdfControls(true);
-  $('lookup').hidden = $('word').hidden = $('marks').hidden = $('prep').hidden = true;
+  $('lookup').hidden = $('word').hidden = $('marks').hidden = $('prep').hidden = $('help').hidden = $('activities').hidden = true;
+  const turn = Number(localStorage.getItem('example') ?? 0);
+  localStorage.setItem('example', String(turn + 1));
+  $('command').placeholder = `Say it, or type it here. For example: ${example(turn)}`;
   prep.leave();
+  activities.close();
+  learnt.clear();
   if (listener.state === 'off') { $('heard').hidden = true; $('heard-list').replaceChildren(); }
   $('panel').hidden = $('tasks').hidden && $('heard').hidden;
   $('file-name').textContent = name;
@@ -275,6 +287,9 @@ async function readScans(doc) {
 function showPageNumber() {
   if (!viewer.pages.length) return;
   $('side-by-side').disabled = viewer.pages.length < 2;
+  const shown = viewer.side ?? [viewer.pageInView()];
+  $('page-back').disabled = shown.includes(1);
+  $('page-next').disabled = shown.includes(viewer.pages.length);
   const page = viewer.pageInView(), count = viewer.pages.length;
   const name = current?.read ? nameOfPage(current.read, page) : String(page);
   $('page-number').textContent = name === String(page) ? `Page ${page} of ${count}` : `Page ${name} (${page} of ${count})`;
@@ -1025,7 +1040,7 @@ const board = createBoard({
   pdf: () => current?.id,
   onResize: () => { if (current && viewer.pages.length) {
     // A word's meaning or a lookup makes way for the board.
-    if (!$('board').hidden) { $('word').hidden = $('lookup').hidden = $('marks').hidden = $('prep').hidden = true; $('panel').hidden = $('tasks').hidden && $('heard').hidden; }
+    if (!$('board').hidden) { $('word').hidden = $('lookup').hidden = $('marks').hidden = $('prep').hidden = $('help').hidden = $('activities').hidden = true; $('panel').hidden = $('tasks').hidden && $('heard').hidden; }
     viewer.makeRoom(!$('board').hidden);
   } },
   findPicture: (topic) => desktop.photo(topic).catch(() => null),
@@ -1072,6 +1087,16 @@ function isReading(text, exactly) {
 /** Carries out every instruction in some words. @returns {{done: number, messages: string[], heard: number}} */
 async function carryOut(input, options) {
   const doc = current;
+  const parts = !asks.length && splitActivities(input); // "Give them five minutes. Then put them in pairs."
+  if (parts) {
+    const all = { done: 0, heard: 0, messages: [] };
+    for (const part of parts) {
+      if (doc !== current) break;
+      const { done, heard, messages } = await carryOut(part, options);
+      all.done += done; all.heard += heard; all.messages.push(...messages);
+    }
+    return all;
+  }
   if (asks.length) {
     // A spoken "yes" soon after the question is the answer to it; later it is probably for a student.
     const reply = input.trim(), soon = !options?.spoken || Date.now() - asks[0].time < 12000;
@@ -1081,6 +1106,13 @@ async function carryOut(input, options) {
   }
   const reading = reader.control(input);
   if (reading) return { done: 1, heard: 1, messages: [reading] };
+  if (wantsHelp(input)) {
+    if (document.body.classList.contains('class-view')) return { done: 1, heard: 1, messages: ['Say, for example: “Underline the topic sentence”, “Focus on paragraph 2”, “Synonym for important” or “Start a mind map about frogs”.'] };
+    help.show();
+    return { done: 1, heard: 1, messages: ['Here is what you can say.'] };
+  }
+  const activity = (activities.isOpen || board.busy !== 'explain') && !(options?.spoken && isReading(input)) && await activities.take(input, options);
+  if (activity) return { done: activity.done ? 1 : 0, heard: 1, messages: [activity.message].filter(Boolean) };
   const timed = timer.take(input);
   if (timed) return { done: 1, heard: 1, messages: [timed.message] };
   rememberPage();
@@ -1250,6 +1282,8 @@ async function showWord(word, wantsOpposite, writeIt) {
     block.append(Object.assign(document.createElement('p'), { textContent: 'In simple words' }), chips);
     $('word-senses').prepend(block);
   };
+  const taught = simple ?? known?.meaning ?? (listed?.english || senses[0]?.meaning.split(/;|\s\(/)[0].trim());
+  if (taught) learnt.set(word.toLowerCase(), taught);
   if (simple) showSimple(simple);
   else { const [shown] = $('word-senses').children; asked.then((words) => { if (words && shown && shown.parentElement === $('word-senses')) showSimple(words); }); }
   const against = senses.flatMap((sense) => sense.opposite)[0];
@@ -1538,12 +1572,7 @@ let lastSaid = null; // {text, time}: what anyone said before this, for "write t
 const timer = createTimer({ $ });
 const reader = createReader({
   $,
-  show(sentence) {
-    clearTimeout(pointing);
-    found = sentence && { places: [sentence.boxes], boxes: [sentence.boxes], index: 0 };
-    refresh();
-    if (sentence) viewer.reveal(sentence.boxes[0]);
-  },
+  show: (sentence) => showSentence(sentence),
 });
 
 function openPrep() { $('panel').hidden = $('prep').hidden = false; viewer.fit(); }
@@ -1582,24 +1611,8 @@ const prep = createPrep({
     for (const until = Date.now() + 60000; doc.unread.has(page) && Date.now() < until && doc === current;) await sleep(200); // a scan
     warmAi();
     if ((await desktop.ai.status()).ready) for (const until = Date.now() + 30000; !aiIsOn() && Date.now() < until && doc === current;) await sleep(200);
-    const { read } = doc, parts = passageOf(read, page);
-    const rare = (await Promise.all(parts.map((part) => rareWords(read.text, part)))).flat();
-    const key = (await Promise.all(parts.map((part) => keyWords(read.text, part, meanings)))).flat().sort((x, y) => y.fit - x.fit);
-    // The book may name its key words itself. After those come words that students may not know: no "walk" or "school".
-    const nlp = await grammar(), whole = read.text.slice(read.pages[page - 1].start, read.pages[page - 1].end);
-    const named = (whole.match(KEY_WORDS)?.groups.list ?? '').split(/[,;•]/).map((word) => word.replace(/\s+/g, ' ').trim()).filter((word) => /^\p{L}[\p{L}' -]{1,30}$/u.test(word)).slice(0, PREPARED);
-    const counts = await desktop.words.common(key.map((word) => word.forms));
-    const others = [...rare, ...key.filter((word, i) => (counts[i] ?? 0) <= EASY)].map(({ start, end, forms }) => ({ word: read.text.slice(start, end).toLowerCase(), forms, start, end }));
-    const chosen = [];
-    for (const one of [...named.map((word) => ({ word, forms: wordForms(nlp, word) })), ...others]) {
-      if (chosen.length < PREPARED && !chosen.some((old) => old.forms.some((form) => one.forms.includes(form)))) chosen.push(one);
-    }
-    const words = [];
-    for (const { word, forms, start, end } of chosen) {
-      if (doc !== current) return null;
-      const at = start === undefined ? parts.map((part) => read.text.slice(part.start, part.end).toLowerCase().indexOf(word.toLowerCase()) + part.start).find((place, i) => place >= parts[i].start) : start;
-      words.push({ word, ...await easyMeaning(word, at === undefined ? '' : sentenceOf(read, { start: at, end: end ?? at + word.length })), forms, ok: false });
-    }
+    const words = await suggestWords(doc, page), { read } = doc, parts = passageOf(read, page);
+    if (!words) return null;
     const ideas = [];
     for (const part of parts) {
       if (unitsOf(read.text, part, 'sentence').length < 2) continue;
@@ -1609,6 +1622,28 @@ const prep = createPrep({
     return { words, ideas };
   },
 });
+/** Words of a page that students may not know, each with an easy meaning. Null if the PDF was closed. */
+async function suggestWords(doc, page) {
+  const { read } = doc, parts = passageOf(read, page);
+  const rare = (await Promise.all(parts.map((part) => rareWords(read.text, part)))).flat();
+  const key = (await Promise.all(parts.map((part) => keyWords(read.text, part, meanings)))).flat().sort((x, y) => y.fit - x.fit);
+  // The book may name its key words itself. After those come words that students may not know: no "walk" or "school".
+  const nlp = await grammar(), whole = read.text.slice(read.pages[page - 1].start, read.pages[page - 1].end);
+  const named = (whole.match(KEY_WORDS)?.groups.list ?? '').split(/[,;•]/).map((word) => word.replace(/\s+/g, ' ').trim()).filter((word) => /^\p{L}[\p{L}' -]{1,30}$/u.test(word)).slice(0, PREPARED);
+  const counts = await desktop.words.common(key.map((word) => word.forms));
+  const others = [...rare, ...key.filter((word, i) => (counts[i] ?? 0) <= EASY)].map(({ start, end, forms }) => ({ word: read.text.slice(start, end).toLowerCase(), forms, start, end }));
+  const chosen = [];
+  for (const one of [...named.map((word) => ({ word, forms: wordForms(nlp, word) })), ...others]) {
+    if (chosen.length < PREPARED && !chosen.some((old) => old.forms.some((form) => one.forms.includes(form)))) chosen.push(one);
+  }
+  const words = [];
+  for (const { word, forms, start, end } of chosen) {
+    if (doc !== current) return null;
+    const at = start === undefined ? parts.map((part) => read.text.slice(part.start, part.end).toLowerCase().indexOf(word.toLowerCase()) + part.start).find((place, i) => place >= parts[i].start) : start;
+    words.push({ word, ...await easyMeaning(word, at === undefined ? '' : sentenceOf(read, { start: at, end: end ?? at + word.length })), forms, ok: false });
+  }
+  return words;
+}
 /** The main idea that the teacher ticked for a paragraph, or null. */
 function preparedIdea(read, part) {
   for (const text of prep.ideas(pageOf(read, part))) { const at = read.text.indexOf(text, part.start); if (at >= part.start && at + text.length <= part.end) return { start: at, end: at + text.length }; }
@@ -1625,31 +1660,106 @@ function preparedWords(read, range) {
   }).filter(Boolean).sort((x, y) => x.start - y.start);
 }
 
-/** Reads a place aloud: "paragraph two", "this page", "it". */
-async function readAloud(what, options) {
+/** The places that are meant by "paragraph two", "this page" or "it", or a message if there are none. */
+async function placesSaid(what, options) {
   const { read } = current;
   const page = viewer.pageInView();
-  let places, message = "I couldn't find that part on this page.";
-  if (/^(?:(?:it|this|that)|(?:the|this)\s+(?:whole\s+)?(?:page|passage|text))$/i.test(what)) {
+  const message = "I couldn't find that part on this page.";
+  if (/^(?:(?:it|this|that)|(?:the|this|that)\s+(?:whole\s+)?(?:page|passage|text|story|article|essay|reading))$/i.test(what)) {
     const last = /^(?:it|this|that)$/i.test(what) && rangeOf(lastMarked()), here = talkedAbout?.page === page && /^(?:it|this|that)$/i.test(what);
-    const blocks = countedParagraphs(read.text, read.pages[page - 1]).filter(({ start, end }) => !TASK.test(read.text.slice(start, end)));
     const again = reader.last;
-    places = /^(?:it|that)$/i.test(what) && again && viewer.pagesShown().includes(pageOf(read, again)) ? [again] : last ? [last] : here ? countedParagraphs(read.text, read.pages[page - 1]).slice(talkedAbout.index, talkedAbout.index + 1) : blocks;
-  } else {
-    const { text, message: missing } = plainWords(`highlight ${what}`, options);
-    noteParagraph(what);
-    const [command] = parseInstruction(text).commands;
-    if (missing) message = missing; else if (command?.place) { const located = await holding(read, locatePlace(read, command.place)); places = located.places; message = located.message ?? message; }
+    return { places: /^(?:it|that)$/i.test(what) && again && viewer.pagesShown().includes(pageOf(read, again)) ? [again] : last ? [last] : here ? countedParagraphs(read.text, read.pages[page - 1]).slice(talkedAbout.index, talkedAbout.index + 1) : passageOf(read, page), message };
   }
+  const { text, message: missing } = plainWords(`highlight ${what}`, options);
+  noteParagraph(what);
+  const [command] = parseInstruction(text).commands;
+  if (missing) return { message: missing };
+  if (!command?.place) return { message };
+  const located = await holding(read, locatePlace(read, command.place));
+  return { places: located.places, message: located.message ?? message };
+}
+const sentencesIn = (read, places) => places.flatMap((place) => { const inside = unitsOf(read.text, place, 'sentence'); return inside.length ? inside : [place]; })
+  .map(({ start, end }) => ({ start, end, text: read.text.slice(start, end), boxes: boxesFor(read, { start, end }) })).filter(({ text, boxes }) => /\p{L}/u.test(text) && boxes.length);
+
+/** Reads a place aloud: "paragraph two", "this page", "it". */
+async function readAloud(what, options) {
+  const { places, message } = await placesSaid(what, options);
   // Whole sentences, except where only a line or a title was asked for.
-  const sentences = (places ?? []).flatMap((place) => { const inside = unitsOf(read.text, place, 'sentence'); return inside.length ? inside : [place]; })
-    
-    .map(({ start, end }) => ({ start, end, text: read.text.slice(start, end), boxes: boxesFor(read, { start, end }) })).filter(({ text, boxes }) => /\p{L}/u.test(text) && boxes.length);
+  const sentences = sentencesIn(current.read, places ?? []);
   if (!sentences.length) return { done: false, message };
   viewer.light(null);
   if (!await reader.start(sentences)) return { done: false, message: 'Windows has no English voice yet. Add one in Settings > Time & language > Speech, then open Class Assistant again.' };
   return { done: true, message: 'Reading aloud. Say “stop” or press Esc to end it.' };
 }
+
+// ---------- Activities ----------
+
+/** Waits until the page on the screen can be used: a scan takes a while to read. */
+async function readHere(doc) {
+  await doc.reading;
+  for (const until = Date.now() + 25000; doc.unread.has(viewer.pageInView()) && Date.now() < until && doc === current;) await sleep(150);
+}
+const learnt = new Map(); // words whose meaning the class asked for: word to meaning
+/** Shows a sentence on the page until something else is shown. */
+function showSentence(sentence, covered) {
+  clearTimeout(pointing);
+  found = sentence && { places: [sentence.boxes], boxes: [sentence.boxes], index: 0 };
+  refresh();
+  if (sentence) viewer.reveal(sentence.boxes[0], covered);
+}
+const activities = createActivities({
+  $, desktop, say, warn, point(sentence) {
+    if (!current) return;
+    const card = $('card').getBoundingClientRect(), pages = $('viewer').getBoundingClientRect();
+    showSentence(sentence, card.top > pages.top + 160 ? Math.max(0, pages.bottom - card.top) : 0);
+  },
+  classId: () => current?.classId ?? '',
+  open() { $('panel').hidden = $('activities').hidden = false; $('activities').scrollIntoView({ block: 'start' }); viewer.fit(); },
+  async passage(what, options) {
+    const doc = current;
+    await readHere(doc);
+    await viewer.settled();
+    if (doc !== current) return { message: '' };
+    const page = viewer.pageInView(), { read } = doc;
+    // "Ask them a question": about the paragraph that is being talked about, or the whole passage.
+    const recent = !what && talkedAbout?.page === page && Date.now() - talkedAbout.time < 180000;
+    const { places, message } = recent ? { places: [countedParagraphs(read.text, read.pages[page - 1])[talkedAbout.index]].filter(Boolean) } : await placesSaid(what ?? 'this passage', options);
+    // A few marked words are too little to ask about: then the paragraph around them.
+    const whole = (places ?? []).map((place) => (unitsOf(read.text, place, 'sentence').length > 1 ? place : neighbour(read, place, 0, 'paragraph') ?? place));
+    const sentences = sentencesIn(read, whole).map((one) => ({ ...one, text: one.text.replace(/-\n(?=\p{Ll})/gu, '').replace(/\s+/g, ' ').trim() }));
+    const nth = whole.length === 1 ? countedParagraphs(read.text, read.pages[pageOf(read, whole[0]) - 1]).findIndex(({ start }) => start === whole[0].start) + 1 : 0;
+    return { sentences, message: message ?? '', name: nth ? `paragraph ${nth}` : 'the passage' };
+  },
+  async write(sentences) {
+    warmAi();
+    return aiIsOn() ? checkQuestions(await askQuestions(sentences.join(' ')), sentences) : [];
+  },
+  /** Without the AI model: a sentence of the passage with a word left out. */
+  async gaps(sentences) {
+    const { read } = current, range = { start: sentences[0].start, end: sentences.at(-1).end };
+    const key = await keyWords(read.text, range, meanings), used = new Set();
+    return mix(key).flatMap(({ start, end }) => {
+      const at = sentences.findIndex((one) => one.start <= start && one.end >= end), word = read.text.slice(start, end);
+      if (at < 0 || used.has(at) || /\s/.test(word) || sentences[at].text.split(' ').length > 32) return [];
+      used.add(at);
+      const question = sentences[at].text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'gu'), '______');
+      return question.includes('______') ? [{ question, answer: word, sentence: at, gap: true }] : [];
+    });
+  },
+  /** The words that were prepared and asked about. Too few? Then harder words of this page as well. */
+  async words() {
+    const doc = current, page = viewer.pageInView();
+    await readHere(doc);
+    const list = [], add = (word, meaning) => { if (word && meaning && !list.some((one) => one.word.toLowerCase() === word.toLowerCase()) && !new RegExp(`\\b${word.replace(/[^\p{L}\p{N} ]/gu, '.')}`, 'iu').test(meaning)) list.push({ word: word.toLowerCase(), meaning: meaning[0].toUpperCase() + meaning.slice(1) }); };
+    for (const { word, meaning } of prep.learned(page)) add(word, meaning);
+    for (const [word, meaning] of learnt) add(word, meaning);
+    if (list.length < 4) for (const { word, meaning } of (doc.suggested ??= new Map()).get(page) ?? await suggestWords(doc, page).then((words) => { if (words?.length) doc.suggested.set(page, words); return words ?? []; })) add(word, meaning);
+    if (doc !== current) return { list: [], others: [] };
+    const content = (await Promise.all(passageOf(doc.read, page).map((part) => keyWords(doc.read.text, part, meanings)))).flat().map(({ start, end }) => doc.read.text.slice(start, end).toLowerCase());
+    return { list, others: content };
+  },
+});
+draggable($('timer'));
 
 const mistakes = createMistakes({ desktop, $, say });
 async function respond({ id, text, teacher }) {
@@ -1698,7 +1808,7 @@ async function respond({ id, text, teacher }) {
 async function isMeant(text) {
   const soon = (said) => said && Date.now() - said.time < PAUSE;
   if (asks.length) return YES_DELETE.test(text.trim()) || KEEP.test(text.trim()); // a student's "yes" deletes nothing
-  return Boolean(soon(unfinished) || soon(waitingNote) || (board.busy && text.split(/\s+/).length > 4) || timer.wants(text) || readAloudWish(text) || board.wants(text) || parseInstruction(text, { spoken: true }).commands.some(({ action }) => action !== 'ignore'));
+  return Boolean(soon(unfinished) || soon(waitingNote) || (board.busy && text.split(/\s+/).length > 4) || timer.wants(text) || wantsHelp(text) || activities.wants(text) || readAloudWish(text) || board.wants(text) || parseInstruction(text, { spoken: true }).commands.some(({ action }) => action !== 'ignore'));
 }
 
 /** "Um, I think it's the back legs?" is written down as "the back legs". */
@@ -1896,13 +2006,36 @@ $('all').onclick = useAll;
 $('listen').onclick = toggleListening;
 $('microphone').onchange = () => { listener.stop(); listener.start($('microphone').value); };
 for (const button of $('tools').children) button.onclick = () => chooseTool(button.dataset.tool);
-const closePanel = (section) => () => { $(section).hidden = true; $('panel').hidden = $('heard').hidden && $('lookup').hidden && $('tasks').hidden && $('word').hidden && $('marks').hidden && $('prep').hidden; };
+const closePanel = (section) => () => { $(section).hidden = true; $('panel').hidden = $('heard').hidden && $('lookup').hidden && $('tasks').hidden && $('word').hidden && $('marks').hidden && $('prep').hidden && $('help').hidden && $('activities').hidden; };
 $('lookup-close').onclick = closePanel('lookup');
 $('heard-close').onclick = closePanel('heard');
 $('tasks-close').onclick = closePanel('tasks');
 $('word-close').onclick = closePanel('word');
 $('marks-close').onclick = closePanel('marks');
 $('prep-close').onclick = closePanel('prep');
+$('help-close').onclick = closePanel('help');
+$('activities-close').onclick = closePanel('activities');
+$('show-activities').onclick = () => ($('activities').hidden ? activities.panel() : closePanel('activities')());
+for (const [id, wish] of Object.entries({ ask: { do: 'ask', what: null }, quiz: { do: 'quiz' }, pick: { do: 'pick' }, pairs: { do: 'groups', size: 2 }, threes: { do: 'groups', size: 3 } })) {
+  $(`start-${id}`).onclick = async () => { const { done, message } = await activities.run(wish); if (message) (done ? say : warn)(message); };
+}
+const help = createHelp({
+  $, onBoard: () => !$('board').hidden,
+  open() { $('panel').hidden = $('help').hidden = false; $('help').scrollIntoView({ block: 'start' }); viewer.fit(); },
+  use(phrase) { $('command').value = phrase; $('command').focus(); $('command').select(); },
+});
+$('show-help').onclick = () => ($('help').hidden ? help.show() : closePanel('help')());
+/** The arrows beside the page number. */
+const turnPage = (step) => async () => {
+  if (!current) return;
+  if (!current.read) return viewer.goTo(Math.min(viewer.pages.length, Math.max(1, viewer.pageInView() + step)));
+  rememberPage();
+  const { done, message } = await actions.page({ step });
+  jumped = false;
+  show({ done, messages: [message] });
+};
+$('page-back').onclick = turnPage(-1);
+$('page-next').onclick = turnPage(1);
 $('show-prep').onclick = () => { if (!$('prep').hidden) return closePanel('prep')(); openPrep(); return prep.draw(); };
 $('heard-copy').onclick = async () => {
   await desktop.copy([...$('heard-list').children].reverse().map((item) => item.firstChild.textContent).join('\n'));
@@ -1959,7 +2092,7 @@ viewer.scroller.onscroll = () => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key === 'F11') { event.preventDefault(); return document.body.classList.contains('class-view') ? leaveClassView() : enterClassView(); }
-  if (event.key === 'Escape') { if (reader.on) return reader.stop(); closeFind(); if (viewer.light(null)) return; return leaveClassView(); }
+  if (event.key === 'Escape') { if (reader.on) return reader.stop(); if (activities.isOpen) return activities.close(); closeFind(); if (viewer.light(null)) return; return leaveClassView(); }
   if (!event.ctrlKey && !event.metaKey) return;
   const key = event.key.toLowerCase();
   const typing = event.target.matches('textarea, .wanted') || (event.target === $('command') && $('command').value);

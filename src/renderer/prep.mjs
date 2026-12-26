@@ -142,6 +142,8 @@ export function createPrep({ $, desktop, say, warn, suggest, meaningOf, showIdea
       const list = Object.entries(mine()).sort(([a], [b]) => (Number(b) === page) - (Number(a) === page)).flatMap(([, plan]) => plan.words);
       return list.find((item) => item.ok && [flat(item.word), ...(item.forms ?? [])].some((form) => forms.includes(form))) ?? null;
     },
+    /** Every ticked word of this PDF that has a meaning, the ones on `page` first. */
+    learned: (page) => Object.entries(mine()).sort(([a], [b]) => (Number(b) === page) - (Number(a) === page)).flatMap(([, plan]) => plan.words).filter(({ ok, meaning }) => ok && meaning),
     words: (page) => (mine()[page]?.words ?? []).filter(({ ok }) => ok).map(({ word }) => word),
     ideas: (page) => (mine()[page]?.ideas ?? []).filter(({ ok }) => ok).map(({ text }) => text),
   };

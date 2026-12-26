@@ -239,13 +239,14 @@ export class Viewer {
     if (page) this.scroller.scrollTo({ top: page.element.offsetTop - 12, behavior: smooth ? 'smooth' : 'instant' });
   }
 
-  reveal({ page: number, corners }) {
+  reveal({ page: number, corners }, covered = 0) {
     const page = this.pages[number - 1];
     if (this.side) this.side.includes(number) ? this.setFocus(number) : this.apart(number);
     const top = page.element.offsetTop + page.viewport.convertToViewportPoint(...corners[0])[1] * this.scale;
     const { scroller } = this;
-    const visible = top > scroller.scrollTop + 40 && top < scroller.scrollTop + scroller.clientHeight - 80;
-    if (!visible) scroller.scrollTo({ top: top - scroller.clientHeight / 3, behavior: 'smooth' });
+    const height = Math.max(120, scroller.clientHeight - covered); // a card may lie over the lower part
+    const visible = top > scroller.scrollTop + 40 && top < scroller.scrollTop + height - 80;
+    if (!visible) scroller.scrollTo({ top: top - height / 3, behavior: 'smooth' });
   }
 
   /** The page under the pointer, with the point as shown (`shown`) and in PDF units (`point`). */

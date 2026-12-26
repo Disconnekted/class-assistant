@@ -1,11 +1,11 @@
 {
   "name": "class-assistant",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "description": "Opens PDFs and marks them from typed or spoken instructions",
   "main": "src/boot.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/understanding.test.mjs test/lookup.test.mjs test/voice-match.test.mjs test/voice-gate.test.mjs test/photo-check.test.mjs test/asking.test.mjs test/updates.test.mjs test/positions.test.mjs test/layout.test.mjs test/board.test.mjs test/talk.test.mjs test/library.test.mjs test/ai.test.mjs test/essay.test.mjs test/timer.test.mjs test/reader.test.mjs test/prep.test.mjs",
+    "test": "node --test test/understanding.test.mjs test/lookup.test.mjs test/voice-match.test.mjs test/voice-gate.test.mjs test/photo-check.test.mjs test/asking.test.mjs test/updates.test.mjs test/positions.test.mjs test/layout.test.mjs test/board.test.mjs test/talk.test.mjs test/library.test.mjs test/ai.test.mjs test/essay.test.mjs test/timer.test.mjs test/reader.test.mjs test/prep.test.mjs test/help.test.mjs test/activities.test.mjs",
     "test:app": "node test/app-check.mjs",
     "package": "node tools/package.mjs",
     "update": "node tools/update.mjs",
@@ -15,6 +15,7 @@
     "test:reading": "node test/reading-check.mjs",
     "test:photos": "node test/photos-check.mjs",
     "test:prep": "node test/prep-check.mjs",
+    "test:activities": "node test/activities-check.mjs",
     "test:power": "node test/power-check.mjs",
     "test:drawing": "node test/drawing-check.mjs",
     "test:ai": "node test/ai-live.mjs",

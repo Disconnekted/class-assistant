@@ -4,10 +4,10 @@ import { inFigures } from './figures.mjs';
 
 const SMALL = new Set('a an the and or but so then to of in on at for with by from up down out it its they them their he him his she her we us our you your i me my this that these those is are was were be been being has have had do does did will would can could may must very too also as if when than there here who which what all some more one 1 s t re ve ll'.split(' '));
 const HARMLESS = new Set('now just again well people person everyone everybody someone get gets got go goes'.split(' ')); // may be added, but still count when "not" is checked
-const NOT = /\b(?:no|not|never|nobody|nothing|none|without|cannot|\w+n['’]t)\b/i;
-const stem = (word) => (/\d/.test(word) ? word : word.replace(/['’]s$/, '').replace(/(?:ies|ied)$/, 'y').replace(/(?:ing|(?<!e)ed|es|s|ly|(?<!e)e)$/, '').replace(/([a-z])\1$/, '$1'));
-const wordsOf = (text) => (inFigures(text.toLowerCase()).match(/[\p{L}\p{N}'’]+/gu) ?? []).filter((word) => !SMALL.has(word) && !NOT.test(word));
-const alike = (a, b) => a === b || (!/\d/.test(a + b) && a.length > 3 && b.length > 3 && a.slice(0, 5) === b.slice(0, 5));
+export const NOT = /\b(?:no|not|never|nobody|nothing|none|without|cannot|\w+n['’]t)\b/i;
+export const stem = (word) => (/\d/.test(word) ? word : word.replace(/['’]s$/, '').replace(/(?:ies|ied)$/, 'y').replace(/(?:ing|(?<!e)ed|es|s|ly|(?<!e)e)$/, '').replace(/([a-z])\1$/, '$1'));
+export const wordsOf = (text) => (inFigures(text.toLowerCase()).match(/[\p{L}\p{N}'’]+/gu) ?? []).filter((word) => !SMALL.has(word) && !NOT.test(word));
+export const alike = (a, b) => a === b || (!/\d/.test(a + b) && a.length > 3 && b.length > 3 && a.slice(0, 5) === b.slice(0, 5));
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const tidy = (text) => capital(text.replace(/\s+/g, ' ').trim().replace(/[.;,\s]+$/, ''));
 

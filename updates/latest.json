@@ -1,7 +1,7 @@
 {
-  "version": "0.20.0",
+  "version": "0.21.0",
   "needs": 1,
-  "notes": "Photos are shown only of things that suit children, otherwise a small drawing or nothing. Say Remove the picture to take one away. Highlight third paragraph imagination now works.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.20.0.update",
-  "sha256": "e20413c324f97ae55c24cf545a867ddd2bc9c78f75f8d64513da421f6c964532"
+  "notes": "A clearer look with icons. New: Ask a question about paragraph 2, Quiz them on the words, Pick a student, Make groups of three. Ask What can I say? to see everything.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.21.0.update",
+  "sha256": "f7bcb3a5fa83cc91536d7896a9f19fc78de0f7dccb804025510b797cc161441e"
 }

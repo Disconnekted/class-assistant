@@ -109,7 +109,7 @@ ipcMain.handle('export-pdf', async (_event, { suggestedName, bytes }) => {
 // ---------- Classes ----------
 
 const lists = {}; // the last write of each saved list
-const NAMES_OF_LISTS = { vocabulary: 'word lists', boards: 'drawings', teachers: 'saved voices', mistakes: 'saved mistakes', prep: 'lesson preparations' };
+const NAMES_OF_LISTS = { vocabulary: 'word lists', boards: 'drawings', teachers: 'saved voices', mistakes: 'saved mistakes', prep: 'lesson preparations', students: 'names of students' };
 // Classes: [{id, name, files: [{id, name}], links: [{id, name, url}]}]
 keepList('classes', []);
 
@@ -197,7 +197,7 @@ ipcMain.on('ai-load', async (_event, { processor }) => { await leaving; aiWorker
 let leaving = null; // the old one must give the graphics card back before a new one starts
 ipcMain.on('ai-rest', () => { const old = thinker; thinker = null; if (!old) return; leaving = Promise.race([new Promise((resolve) => { old.once('exit', resolve); }), new Promise((resolve) => { setTimeout(resolve, 5000); })]); old.kill(); }); // on purpose, so the window is not told that it stopped
 ipcMain.on('ai-stop', () => thinker?.kill());
-ipcMain.on('ai-ask', (_event, { id, job, ask }) => { if (thinker && ['explain', 'meaning'].includes(job)) thinker.postMessage({ type: 'ask', id, job, ask }); else win?.webContents.send('ai', { type: 'answer', id, answer: null }); });
+ipcMain.on('ai-ask', (_event, { id, job, ask }) => { if (thinker && ['explain', 'meaning', 'questions'].includes(job)) thinker.postMessage({ type: 'ask', id, job, ask }); else win?.webContents.send('ai', { type: 'answer', id, answer: null }); });
 ipcMain.on('ai-cancel', (_event, id) => thinker?.postMessage({ type: 'cancel', id }));
 
 // The teachers whose voices the app has learned: {chosen: id or null, list: [{id, name, voice}]}. Kept only on this computer.
@@ -214,6 +214,9 @@ keepList('boards', []);
 
 // What the teacher prepared for lessons: {[pdf]: {[page]: {words, ideas}}}
 keepList('prep', {});
+
+// Names for picking a student and making groups: {[class]: {names, away}}
+keepList('students', {});
 
 // Lines the app got wrong, marked by the teacher: [{id, time, said, did, pages, pdf, made, before, wanted, version}]
 keepList('mistakes', []);

@@ -62,7 +62,7 @@ export function createTimer({ $ }) {
     away = setTimeout(close, 60000);
   }
   function run() { clearInterval(ticking); clearTimeout(away); box.hidden = false; draw(); if (!left) ticking = setInterval(draw, 250); }
-  function close() { clearInterval(ticking); clearTimeout(away); left = 0; box.hidden = true; }
+  function close() { clearInterval(ticking); clearTimeout(away); left = 0; box.hidden = true; box.removeAttribute('style'); }
 
   /** Three soft notes. */
   function ring() {

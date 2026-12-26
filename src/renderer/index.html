@@ -8,37 +8,41 @@
 </head>
 <body>
 <header>
-  <button id="home" hidden>My PDFs</button>
-  <button id="open">Open PDF</button>
-  <button id="undo" disabled>Undo</button>
-  <button id="redo" disabled>Redo</button>
+  <button id="home" class="quiet" data-icon="home" hidden>My PDFs</button>
+  <button id="open" class="quiet" data-icon="open">Open PDF</button>
+  <button id="undo" class="quiet" data-icon="undo" disabled>Undo</button>
+  <button id="redo" class="quiet" data-icon="redo" disabled>Redo</button>
   <span id="file-name"></span>
-  <button id="class-view" data-needs-pdf hidden title="Fill the screen with the page, for the class to see (F11)">Class view</button>
-  <button id="show-tasks">Tasks</button>
   <span class="group" data-needs-pdf hidden>
+    <button id="page-back" class="quiet only" data-icon="back" aria-label="Page before" title="Page before"></button>
     <span id="page-number"></span>
-    <button id="side-by-side" aria-pressed="false" title="Show this page beside the next one">Side by side</button>
-    <button id="zoom-out" aria-label="Zoom out">−</button>
-    <button id="zoom-in" aria-label="Zoom in">+</button>
-    <button id="save">Save a copy</button>
+    <button id="page-next" class="quiet only" data-icon="next" aria-label="Next page" title="Next page"></button>
+    <button id="zoom-out" class="quiet only" aria-label="Zoom out" title="Zoom out">−</button>
+    <button id="zoom-in" class="quiet only" aria-label="Zoom in" title="Zoom in">+</button>
+    <button id="side-by-side" class="quiet" data-icon="pages" aria-pressed="false" title="Show this page beside the next one">Side by side</button>
+    <button id="save" class="quiet" data-icon="save">Save a copy</button>
   </span>
+  <button id="show-tasks" class="quiet" data-icon="tasks"><span id="tasks-label">Tasks</span></button>
+  <button id="class-view" class="primary" data-icon="screen" data-needs-pdf hidden title="Fill the screen with the page, for the class to see (F11)">Class view</button>
 </header>
 
 <div id="toolbar" data-needs-pdf hidden>
   <div class="group" id="tools" role="radiogroup" aria-label="Tools">
-    <button data-tool="move" role="radio" title="Scroll the PDF, and drag or double-click notes">Move</button>
-    <button data-tool="highlight" role="radio" title="Drag over text">Highlighter</button>
-    <button data-tool="underline" role="radio" title="Drag over text">Underline</button>
-    <button data-tool="pen" role="radio" title="Draw or write by hand">Pen</button>
-    <button data-tool="note" role="radio" title="Click where the note should go">Note</button>
-    <button data-tool="eraser" role="radio" title="Click or drag over a mark to remove it">Eraser</button>
+    <button data-tool="move" data-icon="move" role="radio" title="Scroll the PDF, and drag or double-click notes">Move</button>
+    <button data-tool="highlight" data-icon="highlight" role="radio" title="Drag over text">Highlighter</button>
+    <button data-tool="underline" data-icon="underline" role="radio" title="Drag over text">Underline</button>
+    <button data-tool="pen" data-icon="pen" role="radio" title="Draw or write by hand">Pen</button>
+    <button data-tool="note" data-icon="note" role="radio" title="Click where the note should go">Note</button>
+    <button data-tool="eraser" data-icon="eraser" role="radio" title="Click or drag over a mark to remove it">Eraser</button>
   </div>
   <div class="group" id="colors" role="radiogroup" aria-label="Colour"></div>
-  <div class="group">
-    <button id="show-find">Find</button>
-    <button id="show-marks">My marks</button>
-    <button id="show-prep" title="Key words, meanings and main ideas to check before class">Prepare</button>
-    <button id="show-board" aria-pressed="false" title="Mind maps and drawings">Board</button>
+  <div class="group" id="panels">
+    <button id="show-find" class="quiet only" data-icon="find" title="Find in this PDF (Ctrl+F)" aria-label="Find in this PDF"></button>
+    <button id="show-marks" class="quiet" data-icon="marks">My marks</button>
+    <button id="show-prep" class="quiet" data-icon="prepare" title="Key words, meanings and main ideas to check before class">Prepare</button>
+    <button id="show-board" class="quiet" data-icon="board" aria-pressed="false" title="Mind maps and drawings">Board</button>
+    <button id="show-activities" class="quiet" data-icon="activities" title="Questions, a word quiz, picking a student, groups">Activities</button>
+    <button id="show-help" class="quiet" data-icon="help">What can I say?</button>
   </div>
 </div>
 
@@ -99,6 +103,24 @@
     <section id="word" hidden>
       <div class="panel-title"><h2 id="word-title"></h2><button id="word-close">Close</button></div>
       <div id="word-senses"></div>
+    </section>
+    <section id="activities" hidden>
+      <div class="panel-title"><h2>Activities</h2><button id="activities-close">Close</button></div>
+      <div id="activity-buttons">
+        <button id="start-ask">Ask about this passage</button>
+        <button id="start-quiz">Word quiz</button>
+        <button id="start-pick">Pick a student</button>
+        <button id="start-pairs">Make pairs</button>
+        <button id="start-threes">Groups of three</button>
+      </div>
+      <label class="setting">Students in this class <textarea id="names" rows="6" spellcheck="false"></textarea></label>
+      <p id="names-help" class="setting"></p>
+      <div id="names-list" class="chips"></div>
+    </section>
+    <section id="help" hidden>
+      <div class="panel-title"><h2>What can I say?</h2><button id="help-close">Close</button></div>
+      <p class="setting">Say it in your own words while the app listens. Or press one, change it, and press Enter.</p>
+      <div id="help-list"></div>
     </section>
     <section id="prep" hidden>
       <div class="panel-title"><h2>Prepare a lesson</h2><button id="prep-close">Close</button></div>
@@ -187,6 +209,17 @@
 </dialog>
 <script type="module" src="app.mjs"></script>
 <div id="timer" role="timer" hidden><span id="timer-time"></span><span id="timer-buttons"><button id="timer-more">+1 min</button><button id="timer-pause">Pause</button><button id="timer-close">Close</button></span></div>
+<section id="card" aria-label="Activity" hidden>
+  <div id="card-top"><span id="card-label"></span><button id="card-close">Close</button></div>
+  <div id="card-who"></div>
+  <div id="card-title" role="status"></div>
+  <div id="card-options"></div>
+  <ol id="card-groups"></ol>
+  <div id="card-starter"></div>
+  <div id="card-answer" role="status"></div>
+  <div id="card-think" title="Time to think"><span></span></div>
+  <div id="card-buttons"><button id="card-show" class="primary">Show the answer</button><button id="card-next">Next</button><button id="card-pick">Pick a student</button></div>
+</section>
 <div id="reading" role="group" aria-label="Reading aloud" hidden><span>Reading aloud</span><button id="reading-pause">Pause</button><button id="reading-slower">Slower</button><button id="reading-stop" class="primary">Stop</button></div>
 <div id="class-bar" hidden>
   <span id="class-dot" title="Listening"></span>

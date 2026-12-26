@@ -18,6 +18,14 @@ For timeline, each box has a date or an age, and what happened then.
 For compare, first name thing A and thing B in one or two words, then for each box say if it is about A, B or both.`;
 const MEANING = `You are a picture dictionary for children who are learning English. Write what the word means in the sentence, in 2 to 8 very easy words, like a dictionary does. The meaning must be the same kind of word: a describing word for a describing word, a thing for a thing, an action for an action. Do not use the word itself, and do not repeat the sentence.
 Examples: brave = not afraid. heavy = hard to lift. leaped = jumped far. whisper = to speak very quietly. orchard = a place where fruit trees grow.`;
+const QUESTIONS = `You are a kind reading teacher. You write questions about a passage for children who are learning English. The answer to every question must be written in the passage. Never ask about anything that the passage does not say.
+Write 4 questions:
+1. a question about a detail, with who, what, where, when or how many
+2. another question about a different detail
+3. a question that starts with Why or How, about a reason, a result or a way that the passage gives
+4. a question about what the passage is mostly about
+question: one short and easy question of at most 14 words that is clear without other words around it.
+answer: a short answer of at most 12 words, with words from the passage.`;
 
 let ai = null; // a promise of {llama, chat(system, user, schema, options)}
 
@@ -33,6 +41,7 @@ async function load(root, processor) {
   // The graphics card if there is one. If that fails, the window asks again for the processor alone.
   const made = await start(processor ? false : 'auto');
   const { llama, sequences, grammars } = made;
+  sequences.set(QUESTIONS, sequences.get(EXPLAIN)); // they share a place, because nobody explains and asks at once
   const grammarOf = async (schema) => {
     const key = JSON.stringify(schema);
     if (!grammars.has(key)) grammars.set(key, await llama.createGrammarForJsonSchema(schema));
@@ -69,9 +78,14 @@ const asLines = (answer) => ({ ...answer, boxes: (answer.boxes ?? []).map((box) 
 
 const meaningSchema = object({ meaning: text(60) });
 
+const questionsSchema = object({ questions: { type: 'array', minItems: 1, maxItems: 4, items: object({ question: text(110), answer: text(90) }) } });
+
 const jobs = {
   explain({ said, topic, kind }, signal) {
     return ai.then(({ chat }) => chat(EXPLAIN, `${topic ? `Topic: ${topic}\n` : ''}The teacher said: ${said.join(' ').slice(-3500)}`, drawingSchema(kind), { maxTokens: 700, signal })).then(asLines);
+  },
+  questions({ passage }, signal) {
+    return ai.then(({ chat }) => chat(QUESTIONS, `Passage: ${passage.slice(0, 3600)}`, questionsSchema, { maxTokens: 420, signal })).then(({ questions }) => questions);
   },
   meaning({ word, sentence }, signal) {
     return ai.then(({ chat }) => chat(MEANING, `Sentence: ${sentence.slice(0, 500) || word}\nWord: ${word}`, meaningSchema, { maxTokens: 40, signal }));

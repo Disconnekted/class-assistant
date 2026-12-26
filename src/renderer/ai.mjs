@@ -87,9 +87,11 @@ function ask(job, question, patience) {
 }
 
 export const askDrawing = ({ said, topic, kind }) => ask('explain', { said, topic, kind }, 40000);
+/** Questions about a passage, or null. */
+export const askQuestions = (passage) => ask('questions', { passage }, 45000);
 /** Null at once while a drawing is being made: nobody waits for a meaning behind it. */
 export async function askMeaning(word, sentence) {
-  if ([...waiting.values()].some(({ job }) => job === 'explain')) return null;
+  if ([...waiting.values()].some(({ job }) => job !== 'meaning')) return null;
   const answer = await ask('meaning', { word, sentence }, 8000);
   return answer && checkMeaning(answer.meaning, word);
 }

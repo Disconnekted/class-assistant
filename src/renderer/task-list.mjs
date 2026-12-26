@@ -21,7 +21,7 @@ export async function createTaskList({ show, remember }) {
   function draw() {
     const waiting = tasks.filter((task) => !task.done);
     const soon = waiting.some((task) => task.due && daysLeft(task) <= 1);
-    $('show-tasks').textContent = waiting.length ? `Tasks (${waiting.length})` : 'Tasks';
+    $('tasks-label').textContent = waiting.length ? `Tasks (${waiting.length})` : 'Tasks';
     $('show-tasks').classList.toggle('due', soon);
     $('show-tasks').title = soon ? 'Something is due by tomorrow' : '';
     $('tasks-clear').hidden = waiting.length === tasks.length;
