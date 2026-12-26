@@ -8,7 +8,7 @@ export class Listener {
   state = 'off'; // off, starting, on
   #microphone = null;
 
-  /** @param events {onState(state), onLevel(0 to 1), onSpeaking(yes), onHeard({id, text, teacher}), onLearning(part), onLearned(voice), onCorrected(voice), onProgress({step, part}), onFetched(), onProblem(text)} */
+  /** @param events {onState(state), onLevel(0 to 1), onSpeaking(yes), onHeard({id, text, teacher}), onLearning(part), onLearned(voice), onCorrected({id, voice, usual, ease}), onProgress({step, part}), onFetched(), onProblem(text)} */
   constructor(events) {
     this.events = events;
     speech.onMessage((message) => this.#receive(message));
@@ -60,7 +60,7 @@ export class Listener {
     else if (message.type === 'heard') events.onHeard(message);
     else if (message.type === 'learning') events.onLearning(message.part);
     else if (message.type === 'learned') events.onLearned(message.voice);
-    else if (message.type === 'corrected') events.onCorrected(message.voice);
+    else if (message.type === 'corrected') events.onCorrected(message.teacher);
     else if (message.type === 'progress') events.onProgress(message);
     else if (message.type === 'fetched') events.onFetched();
     else if (message.type === 'failed') {

@@ -10,6 +10,7 @@ const profile = path.join(out, `profile-${name}`);
 rmSync(profile, { recursive: true, force: true });
 mkdirSync(profile, { recursive: true });
 symlinkSync(path.resolve(model), path.join(profile, 'speech'));
+if (process.env.TEACHERS) cpSync(process.env.TEACHERS, path.join(profile, 'teachers.json')); // a voice already learned
 const t = await launch({ profile, extra: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${path.resolve(wav)}%noloop`] });
 if (pdf) await t.openFile(path.resolve(pdf)); else { await t.page.click('#sample'); await t.ready(); }
 const began = Date.now();

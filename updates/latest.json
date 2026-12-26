@@ -1,7 +1,7 @@
 {
-  "version": "0.15.0",
+  "version": "0.16.0",
   "needs": 1,
-  "notes": "Instructions stay on the page you are looking at. Knows the introduction, body paragraphs, conclusion and topic sentences, and puts notes above the paragraph you name.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.15.0.update",
-  "sha256": "b5ee1cc974c8d63a5abef2ae9917f8b7b1d104dd2ff0558fec03477d55869083"
+  "notes": "Knows your voice better and keeps learning it. New buttons: That was me, and Mistake. Say Continue the mind map after That's it. Notes hold only the words you want.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.16.0.update",
+  "sha256": "2a9550c91eef75c333ae17f5fd9b1c30abc4c2768cf1c0876ffe59d2163e8a58"
 }

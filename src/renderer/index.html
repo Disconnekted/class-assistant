@@ -82,6 +82,7 @@
       <select id="board-list" aria-label="Drawings for this PDF" hidden></select>
       <form id="board-add"><input id="board-idea" autocomplete="off" maxlength="120" aria-label="Add an idea" placeholder="Add an idea"><button>Add</button></form>
       <button id="board-hide">Hide all</button>
+      <button id="board-continue">Continue</button>
       <button id="board-next" hidden>Show next</button>
       <button id="board-full">Bigger</button>
       <button id="board-delete">Delete</button>
@@ -117,6 +118,7 @@
       <button id="forget-teacher" class="link" hidden>Forget this voice</button>
       <label class="setting">Microphone <select id="microphone"></select></label>
       <label class="setting"><input type="checkbox" id="listen-alone"> Start listening when a PDF opens</label>
+      <p id="mistakes" class="setting" hidden><span id="mistakes-count"></span> <button id="mistakes-copy" class="link">Copy</button> <button id="mistakes-remove" class="link">Remove</button></p>
       <ol id="heard-list"></ol>
     </section>
   </aside>

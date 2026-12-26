@@ -4,13 +4,14 @@
 const path = require('node:path');
 const { realFileOf } = require('./files');
 const { fetchModel, folderOf } = require('./speech-model');
-const { RATE, unit, add, voiced, findTeacher, VoiceLearner } = require('./voice-match');
+const { RATE, unit, voiced, findTeacher, learnMore, VoiceLearner } = require('./voice-match');
 const { FRAME, VoiceGate } = require('./voice-gate');
 
 const gate = new VoiceGate();
 
 let vad = null, recognizer = null, extractor = null, speaking = false;
-let teacher = null; // the voice to act on, or null for anyone
+let teacher = null; // the voice to act on, or null for anyone: {id, voice, usual, ease}
+let unsaved = 0; // how often it has learned more since it was last kept
 let learner = null;
 const recent = new Map(); // voices of the last stretches of speech, in case the user says one was the teacher
 let count = Date.now(); // so that a line heard before a rest is never mistaken for a new one
@@ -74,13 +75,21 @@ function recognize() {
     const text = found.parts.map(toText).filter(Boolean).join(' ');
     if (!text) continue;
     const id = ++count;
-    if (!found.teacher) {
-      recent.set(id, embed(voiced(samples)));
+    if (found.teacher === true && teacher && found.parts[0] === samples && found.score > 0.42 && voiced(samples).length > RATE * 1.5) {
+      // Surely the teacher: this is how the voice sounds today, in this room.
+      const more = learnMore(teacher, embed(voiced(samples)));
+      if (more !== teacher) { teacher = more; if (++unsaved >= 5) keepTeacher(); }
+    }
+    if (found.teacher !== true) {
+      const speech = voiced(samples);
+      recent.set(id, speech.length < RATE * 0.9 ? null : embed(speech));
       if (recent.size > 50) recent.delete(recent.keys().next().value);
     }
     send({ type: 'heard', id, text, teacher: found.teacher });
   }
 }
+
+function keepTeacher() { if (teacher && unsaved) send({ type: 'corrected', teacher }); unsaved = 0; }
 
 function learn(samples) {
   learner.hear(samples, embed);
@@ -105,15 +114,21 @@ const jobs = {
   },
   start({ root }) { load(root); vad.reset(); gate.reset(); waiting = new Float32Array(0); speaking = false; send({ type: 'ready' }); },
   audio({ samples }) { if (vad) hear(samples); },
-  stop() { learner = null; if (vad) { for (let i = 0; i < 6; i++) vad.acceptWaveform(gate.pass(new Float32Array(FRAME))); vad.flush(); recognize(); vad.reset(); } send({ type: 'stopped' }); },
-  teacher({ voice }) { teacher = voice; },
+  stop() { learner = null; if (vad) { for (let i = 0; i < 6; i++) vad.acceptWaveform(gate.pass(new Float32Array(FRAME))); vad.flush(); recognize(); vad.reset(); } keepTeacher(); send({ type: 'stopped' }); },
+  teacher({ voice }) {
+    if (voice && voice.id === teacher?.id) return; // this copy knows at least as much
+    keepTeacher();
+    recent.clear();
+    teacher = voice;
+  },
   learn({ on }) { learner = on ? new VoiceLearner() : null; vad?.reset(); },
   // The user says that this was the teacher after all, so the voice is adjusted to include it.
   correct({ id }) {
     if (!teacher || !recent.has(id)) return;
-    teacher = unit(add(teacher, recent.get(id), 0.35));
+    teacher = learnMore(teacher, recent.get(id), true);
     recent.delete(id);
-    send({ type: 'corrected', voice: teacher });
+    unsaved = 1;
+    keepTeacher();
   },
 };
 

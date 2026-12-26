@@ -29,6 +29,12 @@ const EXPLAIN = new RegExp('^\\W*(?:(?:okay|ok|now|and|so|then|well|alright|righ
 const NOT_EXAMPLE = /\b(?:your|today|name|prize|what\s+(?:we|i)\b|rules?|tests?|quiz|exam|games?|activity|instructions?|video|movie|worksheet|page|paragraph|line|sentence|question|score|grades?|schedule|again|we['’]?(?:re|ll)|you\s+(?:need|have|should|must|will|can|did|got|are|were))\b|(?<!\band\s)\bhomework\b(?!\s+and\b)|^\s*(?:it|this|that)\s+(?!is\b|means\b)\w/i;
 const BACK = all('(?:go\\s+)?back\\s+to\\s+the\\s+(?:book|passage|text|pdf|reading|worksheet|story)');
 const STOP = all('(?:that[\'’]?s\\s+(?:it|all|the\\s+(?:idea|example|whole\\s+(?:idea|thing|story)))|(?:does\\s+(?:that|this|it)|do\\s+(?:you|i)|did\\s+(?:that|you))\\s+(?:all\\s+)?(?:make\\s+sense|understand|get\\s+it|see)|(?:any|do\\s+you\\s+have\\s+(?:any\\s+)?)\\s*questions?(?:\\s+(?:about\\s+(?:that|this|it)|so\\s+far))?|(?:stop|finish(?:ed)?|end|done)\\s*(?:the\\s+|with\\s+the\\s+)?(?:drawing|explaining|explanation|example|diagram|brainstorm(?:ing)?|adding)?|got\\s+it|(?:i[\'’]?m|we[\'’]?re|all)\\s+(?:done|finished))');
+// "Continue the mind map", "Let's add more", "I'm not finished", and, just after "That's it": "Keep going", "One more thing, ...".
+const DRAWING = `(?:${BOARD}|explanation|explaining|brainstorming|example|ideas?)`;
+const CONTINUE = all(`(?:(?:let\\s+me\\s+)?(?:continue|resume|keep\\s+(?:going|working|adding|on)|go\\s+on|carry\\s+on|go\\s+back\\s+to\\s+(?:adding|working|explaining|drawing))(?:\\s+(?:with|on|to|adding|drawing|making|working\\s+on))*\\s+(?:more\\s+)?(?:the|this|that|our|my|your)?\\s*(?:(?:last|same|previous)\\s+)?(?<kind>${DRAWING})(?:\\s+(?:about|of|on|for)\\s+(?<topic>[^.!?]+?))?`
+  + `|(?:add|write|put|draw|explain)\\s+(?:some\\s+|a\\s+few\\s+|a\\s+bit\\s+|a\\s+little\\s+)?(?:more(?:\\s+(?:ideas?|things?|words?|boxes|branches))?|something\\s+else)(?:\\s+(?:to|on|in)\\s+(?:the|this|that|our|my)\\s+(?:last\\s+)?${BOARD})`
+  + `|(?:i[\'’]?m|we[\'’]?re|(?:i|we)\\s+(?:am|are))\\s+not\\s+(?:finished|done)(?:\\s+(?:yet|with\\s+(?:the|this|that|our|my)\\s+${BOARD}))?)`);
+const MORE = all(`(?:let\\s+me\\s+)?(?:continue|resume|keep\\s+(?:going|adding)|go\\s+on|carry\\s+on|(?:add|explain|draw)\\s+(?:some\\s+|a\\s+few\\s+|a\\s+bit\\s+|a\\s+little\\s+)?(?:more(?:\\s+(?:ideas?|things?|words?))?|something(?:\\s+else)?|another\\s+thing)|(?:wait[\\s,.]+)?(?:there[\'’]?s|there\\s+is|i\\s+have)\\s+(?:more|(?:one|another)\\s+(?:more\\s+)?thing)|(?:oh[\\s,.]+)?i\\s+forgot(?:\\s+(?:something|one(?:\\s+thing)?))?|(?:and\\s+)?one\\s+more(?:\\s+(?:thing|idea|reason|example))?|wait)(?:\\s+(?:with\\s+)?(?:it|this|that|here))?`);
 const TURN = all(`(?:make|turn|change)\\s+(?:it|this|that|the\\s+${BOARD})\\s+(?:in)?(?:to\\s+)?(?:a|an)?\\s*(?<kind>${KIND})`);
 const SHOW = all(`(?:show|open|bring\\s+back|see|go\\s+back\\s+to|look\\s+at)\\s+(?:me\\s+)?(?:the|our|my)\\s+(?:last\\s+)?(?:${BOARD})`);
 const CLOSE = all(`(?:close|hide|put\\s+away|leave|minimi[sz]e)\\s+(?:the|this|our|that)\\s+(?:${BOARD})|(?:go\\s+)?back\\s+to\\s+the\\s+(?:book|passage|text|pdf|reading|worksheet)`);
@@ -58,11 +64,12 @@ const listOf = (text) => clean(text).split(/\s*,\s*(?:and\s+|then\s+)?|\s+and\s+
  *   teacher is explaining or brainstorming, and whether some words are on it.
  * @returns {object|null} {do: 'start' | 'explain' | 'stop' | 'turn' | 'show' | ...}
  */
-export function readBoardTalk(text, { open = false, busy = false, spoken = false, has = () => false, isInstruction = () => false } = {}) {
+export function readBoardTalk(text, { open = false, finished = false, busy = false, spoken = false, has = () => false, isInstruction = () => false } = {}) {
   let match;
   if (spoken && isPlan(text)) return null;
   if (busy && BACK.test(text)) return { do: open ? 'close' : 'stop' };
   if (busy && STOP.test(text)) return { do: 'stop' };
+  if (!busy && (match = readContinue(text, { open, finished }))) return match;
   if ((match = text.match(TURN)) && open) return { do: 'turn', kind: kindOf(match.groups.kind) };
   if ((match = text.match(BRAINSTORM)) && !SCHOOL.test(match.groups.topic ?? '')) return { do: 'start', kind: 'map', brainstorm: true, topic: clean(match.groups.topic ?? '') };
   if ((match = text.match(START) ?? text.match(NAMED)) && !(!match.groups.topic && /\b(?:open|show|have)\b/i.test(text))) return { do: 'start', kind: kindOf(match.groups.kind), topic: clean(match.groups.topic ?? '') };
@@ -100,6 +107,21 @@ export function readBoardTalk(text, { open = false, busy = false, spoken = false
     if (!where || PLACE.test(clean(where))) return { do: 'add', what: listOf(what) };
     if (has(where)) return { do: 'add', what: listOf(what), to: clean(where) };
     return { do: 'add', what: listOf(text.slice(text.search(/\b(?:add|write|put|include|have|is)\b/i)).replace(/^\w+\s+/, '')) };
+  }
+  return null;
+}
+
+/**
+ * "Continue the mind map about frogs. They also eat worms." Words that name no drawing count only just after one was finished.
+ * @returns {{do: 'continue', topic: string, explain: boolean, said: string} | null}
+ */
+export function readContinue(text, { open = false, finished = false } = {}) {
+  const end = text.search(/[.!?,:]\s+\S/) + 1;
+  for (const [words, said] of [[text, ''], ...(end ? [[text.slice(0, end), text.slice(end).trim()]] : [])]) {
+    const match = words.match(CONTINUE);
+    if (match ? (open && !/\byour\b/i.test(words)) || new RegExp(BOARD, 'i').test(words) : open && finished && MORE.test(words) && !isManaging(said) && !/^\p{Lu}\p{Ll}+\W*$/u.test(said) && !/\b(?:read|page|paragraph|line|question|book|your|you)\b/i.test(said) && !/^\W*wait\W*$/i.test(text)) {
+      return { do: 'continue', topic: clean(match?.groups.topic ?? ''), explain: /\bexpla|\bexample\b/i.test(words), said };
+    }
   }
   return null;
 }

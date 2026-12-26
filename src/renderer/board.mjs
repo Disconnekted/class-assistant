@@ -4,7 +4,7 @@ import { explain, shorten, titleFrom } from './explain.mjs';
 import { aiIsOn, aiIsSlow, askDrawing, onAi, warmAi } from './ai.mjs';
 import { checkDrawing, looksLikeComparison } from './ai-check.mjs';
 import { layOut } from './board-layout.mjs';
-import { readBoardTalk, readIdea, readQuestion } from './board-talk.mjs';
+import { isStop, readBoardTalk, readContinue, readIdea, readQuestion } from './board-talk.mjs';
 import { isManaging } from './talk.mjs';
 import { pictureFor } from './picture-for.mjs';
 
@@ -25,6 +25,7 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
   let lastWord = 0;
   let warned = false;
   let explaining = null; // the id of the drawing of this explanation
+  let ended = null; // the drawing finished last: {id, time}
   let waiting = null; // the words of an explanation that has nothing to draw yet
   const loaded = desktop.boards.read().then((saved) => { boards = saved; });
 
@@ -33,10 +34,12 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
 
   function setBusy(mode) {
     if (busy === 'explain' && !mode && aiIsSlow()) improve(boards.find(({ id }) => id === explaining)); // on a slow computer, only once it is over
+    if (busy && !mode && board) ended = { id: board.id, time: Date.now() };
     if (!mode) explaining = null;
     busy = mode;
     lastWord = Date.now();
     $('board-busy').hidden = !mode;
+    $('board-continue').hidden = Boolean(mode);
     $('board-busy-text').textContent = mode === 'brainstorm' ? 'Adding your ideas' : 'Drawing what you explain';
   }
   setInterval(() => { if (busy && Date.now() - lastWord > QUIET) { setBusy(null); waiting = null; } }, 5000);
@@ -135,7 +138,10 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
   async function redraw(more = []) {
     explaining = board.id;
     const nlp = await grammar();
-    const said = [...board.said, ...more];
+    const said = [...board.said];
+    // The recogniser puts no full stop where the teacher only paused: "These man-made" "things in the seasoning."
+    if (more.length && said.length && !board.better && !board.edited && /[\p{L}\p{N},]\s*$/u.test(said.at(-1))) more = [`${said.pop().replace(/[\s,]+$/, '')} ${/^(?:I\b|\p{Lu}{2})/u.test(more[0]) ? more[0] : more[0][0].toLowerCase() + more[0].slice(1)}`, ...more.slice(1)];
+    said.push(...more);
     change('the last thing drawn', (now) => {
       now.said = said;
       // What the AI model drew, or the teacher changed, stays. The new words are added to it.
@@ -247,7 +253,22 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
       if (said) await hear(said);
       return { done: true, message: 'Listening to your explanation. I draw it as you talk. Say “that\'s it” when you finish.' };
     },
-    stop() { const was = busy; setBusy(null); waiting = null; return { done: true, message: was === 'brainstorm' ? 'Finished adding ideas.' : board ? 'Finished the drawing. Say “hide the answers” to use it for questions.' : 'Stopped. There was nothing to draw yet.' }; },
+    /** Goes on with a drawing that was finished: the one named, the one on the screen, or the last one. */
+    async continue({ topic, explain: byExplaining, said } = {}) {
+      const named = topic && mine().filter((one) => one.title && (keyOf(one.title).includes(keyOf(topic)) || keyOf(topic).includes(keyOf(one.title)))).at(-1);
+      if (topic && !named) return { done: false, message: `There is no drawing about ${topic} for this PDF.` };
+      const one = named || board || mine().find(({ id }) => id === ended?.id) || mine().at(-1);
+      if (!one) return { done: false, message: 'There is no drawing for this PDF yet. Say “start a mind map about” and the topic.' };
+      waiting = cut = null;
+      if (one !== board) open(one);
+      if (byExplaining && !one.said) { one.said = []; one.edited = true; } // what is there stays, and new sentences are added
+      const mode = one.said ? 'explain' : 'brainstorm';
+      if (mode === 'explain') { warmAi(); explaining = one.id; }
+      setBusy(mode);
+      const first = said ? await take(said, { spoken: true }) : null;
+      return { done: true, message: first?.message || `Going on with ${one.title ? `“${one.title}”` : `the ${NAMES[one.kind].toLowerCase()}`}. ${mode === 'explain' ? 'Keep explaining' : 'Say an idea'}, and say “that's it” when you finish.` };
+    },
+    stop() { const was = busy; setBusy(null); waiting = null; return { done: true, message: was === 'brainstorm' ? 'Finished adding ideas. Say “continue the mind map” to add more.' : board ? 'Finished the drawing. Say “continue” to add more, or “hide the answers” to use it for questions.' : 'Stopped. There was nothing to draw yet.' }; },
     turn({ kind }) {
       if (board.said && !board.edited && !board.items.some((item) => item.hidden)) { board.chosen = kind; board.better = false; return redraw().then(() => ({ done: true, message: `Changed it to ${NAMES[kind].toLowerCase()}.` })); }
       change('changing the kind of drawing', (now) => {
@@ -326,6 +347,7 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
       return { done: true, message: `Added a picture of ${of}, from Wikipedia (${found.title}).` };
     },
   };
+  const justFinished = () => Boolean(ended && ended.id === board?.id && Date.now() - ended.time < 180000);
   const rewrite = (item, to) => { item.first ??= item.text; item.text = capital(to); };
 
   /**
@@ -337,7 +359,8 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     // "Under eating out, what was the second argument?" "That's right, show it."
     const about = board?.items.some((item) => item.hidden) ? readQuestion(text, { sides: board.kind === 'compare' ? board.sides : [], items: board.items }) : null;
     if (about !== null) question = { id: board.items[about].id, time: Date.now() };
-    const talk = readBoardTalk(text, { open: Boolean(board), busy: Boolean(busy), spoken, isInstruction, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 || /^(?:both|the middle)$/i.test(words) });
+    const talk = readBoardTalk(text, { open: Boolean(board), finished: justFinished(), busy: Boolean(busy), spoken, isInstruction, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 || /^(?:both|the middle)$/i.test(words) });
+    if (talk?.do === 'continue' && talk.said && isInstruction(talk.said)) return null; // "Let's continue. Go to page five."
     if (talk && !(busy === 'explain' && talk.do === 'explain')) {
       if (spoken && talk.do === 'explain' && /^imagine\b/i.test(talk.said) && !talk.topic && isReading(text)) return null; // the first words of the passage
       if (talk.do === 'explain' && talk.said && isInstruction(talk.said)) return null; // "Let me explain. Highlight the first sentence."
@@ -475,6 +498,7 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
   $('board-next').onclick = act('next');
   $('board-close').onclick = act('close');
   $('board-delete').onclick = act('delete');
+  $('board-continue').onclick = act('continue');
   $('board-stop').onclick = act('stop');
   $('board-full').onclick = () => act('size', { full: !board.full })();
   $('show-board').onclick = () => { if (board) return open(null); const last = mine().at(-1); if (last) open(last); else act('start', { kind: 'map', topic: '' })(); };
@@ -483,6 +507,13 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
   return {
     take,
     get busy() { return busy; },
+    /** Whether these words name a drawing to go on with. */
+    goesOn: (text) => !busy && Boolean(readContinue(text)),
+    /** Whether these words are for the board. */
+    wants(text) {
+      const talk = readBoardTalk(text, { open: Boolean(board), finished: justFinished(), busy: Boolean(busy), spoken: true, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 });
+      return Boolean(talk) && (talk.do !== 'stop' || isStop(text)) && (talk.do !== 'continue' || Boolean(readContinue(text)) || /\bcontinue\b/i.test(text)); // "Got it" and "I'm not finished" are students' words too
+    },
     get isOpen() { return Boolean(board); },
     /** Another PDF was opened, or none. */
     leave() { waiting = null; setBusy(null); if (board) { board = null; $('board').hidden = true; $('show-board').setAttribute('aria-pressed', false); } },

@@ -1,6 +1,6 @@
 {
   "name": "class-assistant",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "Opens PDFs and marks them from typed or spoken instructions",
   "main": "src/boot.js",
   "scripts": {
@@ -11,6 +11,7 @@
     "update": "node tools/update.mjs",
     "test:lesson": "node test/lesson-check.mjs",
     "test:tryout": "node test/tryout-check.mjs",
+    "test:mistakes": "node test/mistakes-check.mjs",
     "test:power": "node test/power-check.mjs",
     "test:drawing": "node test/drawing-check.mjs",
     "test:ai": "node test/ai-live.mjs",

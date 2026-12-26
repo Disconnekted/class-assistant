@@ -1,8 +1,9 @@
 import { answerNotes, choiceIn, drawn, FINE, findQuestion } from './answers.mjs';
 import { aiIsOn, askMeaning, onAi, restAi, warmAi } from './ai.mjs';
 import { createBoard } from './board.mjs';
+import { createMistakes } from './mistakes.mjs';
 import { createClasses } from './classes.mjs';
-import { COLORS, parseInstruction, readNote, readPiece } from './command.mjs';
+import { COLORS, parseInstruction, readNote, NOTE_IS, readPiece } from './command.mjs';
 import { NUMBER, ORDINALS, toNumber } from './numbers.mjs';
 import { History } from './history.mjs';
 import { findGrammar, wordForms } from './language.mjs';
@@ -589,7 +590,7 @@ const actions = {
     return { done: true, message };
   },
 
-  async note({ anchor, above, text, blank, said, before, symbol, replace, box = null }) {
+  async note({ anchor, above, text, blank, said, before, symbol, replace, box = null, heading = false }) {
     if (said) text = before;
     if (!blank && !text) return { message: said ? "I didn't catch what to write." : 'Tell me what the note should say.' };
     const { read } = current;
@@ -599,7 +600,7 @@ const actions = {
       const [{ place, ...rest } = {}] = message || counted === `highlight ${text}` ? [] : parseInstruction(counted).commands;
       if (place && !rest.readings && !(place.at?.paragraph?.length > 1)) { anchor = counted.replace(/^highlight\s+/, ''); above = true; }
     }
-    const paragraph = anchor && /\b(?:paragraph|sentence|introduction|intro|conclusion|body|hook|thesis)\b/i.test(anchor);
+    const paragraph = heading || anchor && /\b(?:paragraph|sentence|introduction|intro|conclusion|body|hook|thesis)\b/i.test(anchor);
     if (anchor) {
       const last = /^(?:it|this|that|there)$/i.test(anchor) && lastMarked();
       let place = last?.boxes ? null : await holding(read, anchorPlace(read, anchor, true));
@@ -616,7 +617,7 @@ const actions = {
     const written = blank ? 'Note …' : text[0].toUpperCase() + text.slice(1);
     const { page, id } = await addNote(written, box, blank ? { waiting: true } : {}, replace, above, paragraph);
     if (blank) {
-      const mine = { id, box, above, time: Date.now(), change: history.next };
+      const mine = { id, box, above, heading: Boolean(paragraph), time: Date.now(), change: history.next };
       waitingNote = mine;
       setTimeout(() => { if (waitingNote === mine && !document.querySelector('.note-editor')) dropWaiting(); }, 30000);
     }
@@ -1396,7 +1397,7 @@ const listener = new Listener({
     $('listen').disabled = state === 'starting';
     $('class-dot').classList.toggle('on', state === 'on');
     $('listen-label').textContent = { off: 'Listen', starting: 'Starting…', on: 'Listening' }[state];
-    if (state === 'starting') desktop.speech.teacher(chosenTeacher()?.voice ?? null); // before any sound arrives
+    if (state === 'starting') desktop.speech.teacher(chosenTeacher() ?? null); // before any sound arrives
     if (state === 'on') { unfinished = null; showMicrophones(); say('Listening. I act when I hear an instruction.'); }
   },
   onLevel(level) {
@@ -1426,8 +1427,8 @@ const listener = new Listener({
     $('learn-voice').close();
     say(`I know your voice now, ${added.name}, and will only act on it.`);
   },
-  onCorrected(voice) {
-    teachers.list = teachers.list.map((t) => (t.id === teachers.chosen ? { ...t, voice } : t));
+  onCorrected({ id, usual, ease }) {
+    teachers.list = teachers.list.map((t) => (t.id === id ? { ...t, usual, ease } : t));
     desktop.teachers.write(teachers);
   },
   onProblem(text) {
@@ -1448,7 +1449,7 @@ function keepTeachers() {
 }
 
 function showTeachers() {
-  desktop.speech.teacher(chosenTeacher()?.voice ?? null);
+  desktop.speech.teacher(chosenTeacher() ?? null);
   $('teacher').replaceChildren(
     new Option("Anyone's voice", ''), ...teachers.list.map(({ id, name }) => new Option(`Only ${name}`, id)), new Option('Learn my voice…', 'learn'));
   $('teacher').value = teachers.chosen ?? '';
@@ -1487,6 +1488,7 @@ desktop.teachers.read().then((saved) => { teachers = saved; showTeachers(); });
 
 let lastSaid = null; // {text, time}: what anyone said before this, for "write that down"
 
+const mistakes = createMistakes({ desktop, $, say });
 async function respond({ id, text, teacher }) {
   if (!current) return;
   const before = lastSaid && Date.now() - lastSaid.time < 60000 ? lastSaid.text : null;
@@ -1494,23 +1496,46 @@ async function respond({ id, text, teacher }) {
   const item = document.createElement('li');
   const outcome = document.createElement('span');
   outcome.className = 'outcome';
-  item.append(text, outcome);
+  const said = document.createElement('span');
+  said.textContent = text;
+  item.append(said, outcome);
   $('heard-list').prepend(item);
+  const line = { id: newId(), time: Date.now(), said: text, did: '', pages: viewer.pagesShown(), pdf: current.name, made: [], finished: null };
+  mistakes.add(item, line);
+  /** Carries it out, and remembers for the "Mistake" button what came of it. */
+  const act = () => {
+    const had = new Set(marks.map(({ id: mark }) => mark));
+    return (line.finished = follow(text, item, outcome, before).catch((error) => { console.error(error); }).then(() => {
+      line.did = outcome.textContent;
+      line.made = marks.filter((mark) => !had.has(mark.id)).slice(0, 20).map((mark) => ({ type: mark.type, page: pagesOf(mark)[0], text: (mark.text ?? '').slice(0, 200) }));
+    }));
+  };
   while ($('heard-list').children.length > 200) $('heard-list').lastChild.remove();
+  // Not sure whose voice: an instruction is the teacher's, and so are the words it was waiting for. Other talk is left alone.
+  if (teacher === true || (teacher === 'maybe' && await isMeant(text))) return act();
   // Two words are too few to know a voice by, and "that's it" only ends the teacher's own explanation.
-  if (teacher || (board.busy === 'explain' && text.split(/\s+/).length <= 4 && isStop(text))) return follow(text, item, outcome, before);
+  if ((board.busy === 'explain' && text.split(/\s+/).length <= 4 && isStop(text)) || (text.split(/\s+/).length <= 5 && board.goesOn(text))) return act();
   item.className = 'other';
   outcome.textContent = 'Someone else. ';
+  line.did = 'Nothing, because it sounded like someone else';
   const fix = document.createElement('button');
-  fix.className = 'link';
-  fix.textContent = `That was ${chosenTeacher()?.name ?? 'the teacher'}`;
+  fix.className = 'was-me';
+  fix.textContent = 'That was me';
+  fix.title = 'Do what this line says, and know my voice better';
   fix.onclick = () => {
     desktop.speech.correct(id);
     item.className = '';
     outcome.textContent = '';
-    follow(text, item, outcome, before);
+    act();
   };
   outcome.append(fix);
+}
+
+/** Whether some words, from a voice that may be the teacher's, are something to do. */
+async function isMeant(text) {
+  const soon = (said) => said && Date.now() - said.time < PAUSE;
+  if (asks.length) return YES_DELETE.test(text.trim()) || KEEP.test(text.trim()); // a student's "yes" deletes nothing
+  return Boolean(soon(unfinished) || soon(waitingNote) || (board.busy && text.split(/\s+/).length > 4) || board.wants(text) || parseInstruction(text, { spoken: true }).commands.some(({ action }) => action !== 'ignore'));
 }
 
 /** "Um, I think it's the back legs?" is written down as "the back legs". */
@@ -1523,7 +1548,7 @@ let paragraph = null; // the last instruction that marked a whole paragraph, in 
 const BY = /^\W*(?:(?:put|write)\s+(?:it|that)\s+)?(?:right\s+)?(?<way>next\s+to|beside|near|above)\s+(?:the\s+word\s+)?(?<what>[^\s,.]+(?:\s+[^\s,.]+){0,3})\W*$/i;
 /** Writes what was said into the note that is waiting, or moves that note: "next to theory". */
 async function fillNote(text) {
-  const { id, box, above } = waitingNote;
+  const { id, box, above, heading } = waitingNote;
   if (!marks.some((mark) => mark.id === id && mark.waiting)) { waitingNote = null; return null; }
   if (/^\W*(?:(?:no|oh|okay|actually|sorry)[\s,]+)*(?:never\s?mind|cancel(?:\s+(?:it|that))?|forget\s+(?:it|that)|no|stop|nothing)\W*$/i.test(text)) {
     dropWaiting();
@@ -1537,13 +1562,19 @@ async function fillNote(text) {
       const moved = anchor && await actions.note({ anchor, above: over, ...(says ? { text: says } : { blank: true }), replace: id });
       if (moved?.done) { if (says) waitingNote = null; return { done: 1, heard: 1, messages: [moved.message] }; }
     }
+    // "Third paragraph, second body." or "Second body paragraph, above the third paragraph."
+    const spot = readNote(text.trim(), true);
+    if (/\b(?:paragraph|introduction|conclusion)\W*$/i.test(spot.anchor ?? '') && spot.above && !(box && spot.blank)) {
+      const moved = await actions.note({ ...spot, replace: id });
+      if (moved.done) { if (spot.text) waitingNote = null; return { done: 1, heard: 1, messages: [moved.message] }; }
+    }
     if (what) {
       const moved = await actions.note({ anchor: what, above: /above/i.test(way), blank: true, replace: id });
       if (moved.done) return { done: 1, heard: 1, messages: [moved.message] };
     }
-    const words = text.trim().replace(/^(?:(?:and\s+)?(?:say|write|it\s+(?:should\s+)?says?|saying|that\s+says)[\s,:]+)/i, '').replace(/[\s.,]+$/, '').replace(/^["“](.*)["”]$/, '$1');
+    const words = text.trim().replace(NOTE_IS, '').replace(/[\s.,]+$/, '').replace(/^["“](.*)["”]$/, '$1');
     if (!words) return null;
-    const { message } = await actions.note({ text: words, box, above, replace: id });
+    const { message } = await actions.note({ text: words, box, above, heading, replace: id });
     waitingNote = null;
     return { done: 1, heard: 1, messages: [message] };
   } catch (error) { if (error === MOVED) return null; throw error; }
@@ -1559,7 +1590,7 @@ function dropWaiting() {
 async function follow(text, item, outcome, before) {
   const recent = (said) => said && Date.now() - said.time < PAUSE;
   const join = (said) => `${said.text.replace(/[.,!?\s]+$/, '')}, ${text}`;
-  const continued = (said) => { said.item.classList.add('done'); said.item.lastChild.textContent = 'Continued above'; };
+  const continued = (said) => { said.item.classList.add('done'); said.item.querySelector('.outcome').textContent = 'Continued above'; };
   const piece = readPiece(text);
   let whole = text;
   let result = null;
@@ -1765,7 +1796,7 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') { closeFind(); return leaveClassView(); }
   if (!event.ctrlKey && !event.metaKey) return;
   const key = event.key.toLowerCase();
-  const typing = event.target.matches('textarea') || (event.target === $('command') && $('command').value);
+  const typing = event.target.matches('textarea, .wanted') || (event.target === $('command') && $('command').value);
   if (typing && (key === 'z' || key === 'y')) return;
   const action = {
     o: chooseFile, s: saveCopy, f: openFind, z: event.shiftKey ? redo : undo, y: redo,

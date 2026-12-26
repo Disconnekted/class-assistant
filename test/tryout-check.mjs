@@ -37,6 +37,7 @@ const over = async (paragraph) => {
   const top = 792 - Math.max(...corners.map(([, y]) => y)), bottom = mark.y + mark.size * 1.25 * mark.lines.length;
   assert.ok(Math.abs(top - bottom) < mark.size, `the note ends at ${Math.round(bottom)}, the paragraph starts at ${Math.round(top)}`);
 };
+const boxesNow = async () => (await t.page.locator('#board .box .words').allTextContents()).join(' ; ');
 const pageShown = async (number) => { await t.page.waitForTimeout(700); assert.match(await t.page.textContent('#page-number, .page-number, #where').catch(() => t.page.textContent('body')), new RegExp(`Page ${number} of`)); };
 
 const LINES = [
@@ -114,6 +115,21 @@ const LINES = [
   ['However, the second argument says that taking the bus is faster.', /drawing/], ['And there is no rain on the bus.', /drawing/],
   ['*That\'s it.', /^Finished/], ['Hide the answers.', /^Hid/],
   ['What was the first one? Can you tell me? That\'s right. Show the next one.', /^Showing/], ['That\'s right, show it.', /^Showing/], ['Show everything.', /^Showing/],
+  '9. Going on after "That\'s it"',
+  ['Let me explain why people like fast food.', /^Listening/], ["People like fast food because it's addicting.", /drawing/],
+  ["It's full of grease and oil. These man made", /drawing/], ['Things artificial ingredients in seasoning.', /drawing/, async () => { assert.match(await boxesNow(), /man made things artificial/); }],
+  ["That's it.", /^Finished/], ['It is very hot today.', null], ["Let's continue.", /^Going on with/],
+  ["It's cheaper to buy a burger than a steak dinner.", /drawing/, async () => { assert.match(await boxesNow(), /addicting.*cheaper/s); }],
+  ["That's it.", /^Finished/], ['Close the board.', /^Closed/],
+  ['*Continue the mind map.', /^Going on with/, async () => { assert.match(await boxesNow(), /addicting.*cheaper/s); }], ["That's it.", /^Finished/],
+  ['Start a mind map about frogs.', /^Started/], ['Add pond.', /^Added/], ['Continue the mind map.', /^Going on with “Frogs”/], ['They eat insects.', /^Added “Eat insects”/], ["That's it.", /^Finished/],
+  ['One more thing, green skin.', /^Added “Green skin”/], ["That's it.", /^Finished/],
+  ['Continue the mind map about fast food.', /^Going on with “Why people/], ["That's it.", /^Finished/], ['Continue reading.', null], ['Close the board.', /^Closed/],
+  // The third try-out: the words for the place, and "the note is", got into the note.
+  '10. Notes said in two parts',
+  ['Make a note.', /^Note ready/], ['Third paragraph, second body.', /^Note added/, async () => { await note(/^Second body$/); await over(3); }], ['Undo.', /^Undid/],
+  ['Make a note above the third paragraph.', /^Note ready/], ['The note is second body paragraph.', /^Note added/, async () => { await note(/^Second body paragraph$/); await over(3); }], ['Undo.', /^Undid/],
+  ['Make a note that says second body paragraph above the third paragraph.', /^Note added/, async () => { await note(/^Second body paragraph$/); await over(3); }], ['Undo.', /^Undid/],
 ];
 
 let lines = 0;

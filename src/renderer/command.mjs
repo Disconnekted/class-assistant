@@ -355,6 +355,9 @@ function unquote(text) {
 
 const SPOT = `(?:(?:(?:${ORDINALS.join('|')}|last)\\s+)(?:body\\s+)?paragraph|(?:body\\s+)?paragraph\\s+${NUMBER}|introduction|conclusion)`; // a place for a note about a paragraph
 const WHEN = /^(?:the\s+)?(?:(?:next|this|end\s+of)\b|(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|tonight|today|noon|now|weekend|week|month|holidays?|break|\d)/i;
+/** "The note is second body paragraph": only the last three words belong in the note. */
+export const NOTE_IS = /^[\s,.:]*(?:and\s+)?(?:(?:(?:the|this|my)\s+)?note\s+(?:is|says?|reads?|should\s+(?:be|say|read))|it\s+(?:should\s+)?(?:says?|reads?)|say|write|saying|that\s+says)[\s,:]+(?=\S)/i;
+const noteText = (text) => unquote(text.replace(NOTE_IS, ''));
 /** "Make a note" and "make a note next to theory" ask for a note whose words come next: `blank`. */
 export function readNote(rest, spoken) {
   const text = rest.trim();
@@ -363,19 +366,22 @@ export function readNote(rest, spoken) {
   // "Make a note, second paragraph, first body paragraph."
   const spot = text.match(new RegExp(`^[\\s,.:]*(?<by>(?:at|by|on|for|in|above|over|on\\s+top\\s+of)\\s+)?(?:the\\s+)?(?<at>(?!(?:[a-z]+\\s+)?body|intro|concl)${SPOT})(?:(?<pause>[\\s,.:]+)(?<saying>saying\\b|that\\s+says\\b|(?:and\\s+)?(?:say|write|put)\\b)?[\\s,:]*(?<says>\\S.*?))?[\\s.]*$`, 'i'));
   // "Make a note: the first paragraph introduces the topic" is all note.
-  if (spot && (!spot.groups.says || spot.groups.by || spot.groups.saying || /[,.:]/.test(spot.groups.pause)) && !/^(?:is|are|was|about|has|of|by|and|that|which|says?|shows?)\b/i.test(spot.groups.says ?? '')) return { action: 'note', anchor: spot.groups.at, above: true, ...(spot.groups.says ? { text: unquote(spot.groups.says) } : { blank: true }) };
+  if (spot && (!spot.groups.says || spot.groups.by || spot.groups.saying || /[,.:]/.test(spot.groups.pause)) && !/^(?:is|are|was|about|has|of|by|and|that|which|says?|shows?)\b/i.test(spot.groups.says ?? '')) return { action: 'note', anchor: spot.groups.at, above: true, ...(spot.groups.says ? { text: noteText(spot.groups.says) } : { blank: true }) };
   const above = /^(?:right\s+|just\s+)?(?:above|over|on\s+top\s+of)\b/i.test(text) && { above: true };
   let match = text.match(new RegExp(`^${BESIDE}\\s+(?:the\\s+word\\s+)?(.+?)[\\s,]+${SAYS}[\\s,:]+(.+)$`, 'i'))
     ?? text.match(new RegExp(`^${BESIDE}\\s+(?:the\\s+word\\s+)?([^:]+):\\s*(.+)$`, 'i'));
   if (match) return { action: 'note', anchor: unquote(match[1]), text: unquote(match[2]), ...above };
   const plain = text.replace(/[\s.,;!?…]+$/, '').replace(/[\s,]+(?:please|now)$/i, '');
   match = plain.match(/^(?:right\s+)?(?:next to|beside|by|near|under|below|above|over|on\s+top\s+of)\s+(?:the\s+word\s+)?((?:[^,.;]|(?<=\b(?:Mr|Mrs|Ms|Dr|St))\.)+?)(?:\s*(?:[,;]|(?<!\b(?:Mr|Mrs|Ms|Dr|St))\.)+\s*(\S.*))?$/i);
-  if (match && !(/^(?:by|over)\b/i.test(plain) && WHEN.test(match[1]))) return { action: 'note', anchor: unquote(match[1]), ...(match[2] && unquote(match[2]) ? { text: unquote(match[2]) } : { blank: true }), ...above };
+  if (match && !(/^(?:by|over)\b/i.test(plain) && WHEN.test(match[1]))) return { action: 'note', anchor: unquote(match[1]), ...(match[2] && unquote(match[2]) ? { text: noteText(match[2]) } : { blank: true }), ...above };
   if (/^(?:(?:right\s+)?(?:here|there)|(?:on|to)\s+(?:this|the)\s+page|for\s+(?:this|that|it|me)|(?:please|now)|(?:at|on|in)\s+the\s+(?:top|bottom|side|margin|corner|middle)(?:\s+of\s+(?:the|this)\s+page)?)?[\s.,!?…]*$/i.test(plain)) return { action: 'note', blank: true };
   const body = text.replace(new RegExp(`^(?:${SAYS}|of|that|down)?[\\s,:]+`, 'i'), '').replace(new RegExp(`^${SAYS}[\\s,:]+`, 'i'), '');
   match = body.match(/^(.+?)[\s,]+(?:next to|beside)\s+(?:the\s+word\s+)?(.+)$/i);
-  if (match) return { action: 'note', anchor: unquote(match[2]), text: unquote(match[1]) };
-  return unquote(body) ? { action: 'note', text: unquote(body) } : { action: 'note', incomplete: true };
+  if (match) return { action: 'note', anchor: unquote(match[2]), text: noteText(match[1]) };
+  // "Second body paragraph, above the third paragraph."
+  match = body.match(new RegExp(`^(.+?)[\\s,]+(?:right\\s+|just\\s+)?(?:above|on\\s+top\\s+of)\\s+(?:the\\s+)?(${SPOT})[\\s.]*$`, 'i'));
+  if (match) return { action: 'note', anchor: match[2], text: noteText(match[1]), above: true };
+  return unquote(body) ? { action: 'note', text: noteText(body) } : { action: 'note', incomplete: true };
 }
 
 // "Write three sentences for question 4" is work to do, not words to copy.
