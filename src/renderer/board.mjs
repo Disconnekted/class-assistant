@@ -140,12 +140,24 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     const nlp = await grammar();
     const said = [...board.said];
     // The recogniser puts no full stop where the teacher only paused: "These man-made" "things in the seasoning."
-    if (more.length && said.length && !board.better && !board.edited && /[\p{L}\p{N},]\s*$/u.test(said.at(-1))) more = [`${said.pop().replace(/[\s,]+$/, '')} ${/^(?:I\b|\p{Lu}{2})/u.test(more[0]) ? more[0] : more[0][0].toLowerCase() + more[0].slice(1)}`, ...more.slice(1)];
-    said.push(...more);
+    let cutOff = '';
+    if (more.length && said.length && !/^(?:and|but|so|then|because|also|it|they|he|she|we|you|i|this|there)\b/i.test(more[0]) && /[\p{L}\p{N},]\s*$/u.test(said.at(-1))) {
+      const start = said.pop().replace(/[\s,]+$/, '');
+      const joined = (words) => `${words} ${/^(?:I\b|\p{Lu}{2})/u.test(more[0]) ? more[0] : more[0][0].toLowerCase() + more[0].slice(1)}`;
+      cutOff = start.split(/(?<=[.!?])\s+/).at(-1);
+      said.push(joined(start), ...more.slice(1));
+      more = [joined(cutOff), ...more.slice(1)];
+    } else said.push(...more);
     change('the last thing drawn', (now) => {
       now.said = said;
       // What the AI model drew, or the teacher changed, stays. The new words are added to it.
-      if ((now.better || now.edited) && !(now.chosen && !more.length)) append(now, nlp, more);
+      if ((now.better || now.edited) && !(now.chosen && !more.length)) {
+        // The box made of half a sentence makes room for the whole one.
+        const words = (text) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [], half = words(cutOff);
+        const last = now.items.at(-1);
+        if (cutOff && last && !last.own && !last.first && !last.photo && !now.items.some(({ under }) => under === now.items.length - 1) && words(last.text).every((word) => half.includes(word))) now.items.pop();
+        append(now, nlp, more);
+      }
       else fill(now, explain(nlp, said, { ...(now.topic && { topic: now.topic }), ...(now.chosen && { kind: now.chosen }) }));
     });
     if (!aiIsSlow() || !busy) improve(board);

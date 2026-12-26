@@ -1,7 +1,7 @@
 {
-  "version": "0.16.0",
+  "version": "0.17.0",
   "needs": 1,
-  "notes": "Knows your voice better and keeps learning it. New buttons: That was me, and Mistake. Say Continue the mind map after That's it. Notes hold only the words you want.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.16.0.update",
-  "sha256": "2a9550c91eef75c333ae17f5fd9b1c30abc4c2768cf1c0876ffe59d2163e8a58"
+  "notes": "Focus on paragraph 2 dims the rest of the page. Give them five minutes shows a countdown. Drawings join a sentence you paused in.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.17.0.update",
+  "sha256": "17ba98e162f27b00bdeeeb649a3fbdaf83fc90f8a7063411f60a9b2875602b9e"
 }

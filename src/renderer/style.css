@@ -56,6 +56,8 @@ button[role="radio"][aria-checked="true"] { background: var(--chosen); border-co
 #pages.together .focus { outline: 3px solid var(--accent); outline-offset: 2px; }
 .page { position: relative; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 25%); isolation: isolate; user-select: none; }
 .page canvas, .page svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.page svg.dim { z-index: 1; fill: rgb(15 20 25 / 72%); fill-rule: evenodd; animation: dim 0.35s; }
+@keyframes dim { from { opacity: 0; } }
 .page svg.under { mix-blend-mode: multiply; }
 #pages:not([data-tool="move"]) .page { touch-action: none; }
 #pages:is([data-tool="highlight"], [data-tool="underline"]) .page { cursor: text; }
@@ -183,3 +185,11 @@ body.class-view #ask { position: fixed; left: 50%; bottom: 74px; z-index: 5; mar
 body.class-view #board-bar { display: none; }
 #board-sheet.narrow .box { max-width: 176px; }
 #board-sheet.narrow .topic { max-width: 210px; }
+
+#timer { position: fixed; right: 24px; top: 110px; z-index: 6; padding: 10px 20px 12px; text-align: center; border: 1px solid var(--line); border-radius: 12px; background: var(--bar); box-shadow: 0 3px 16px rgb(0 0 0 / 25%); }
+body.class-view #timer { top: 20px; }
+#timer-time { display: block; font-size: 72px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+#timer:is(.last, .over) #timer-time { color: var(--live); }
+#timer.over #timer-time { font-size: 48px; }
+#timer-buttons { display: flex; justify-content: center; gap: 8px; margin-top: 6px; }
+#timer-buttons button { padding: 3px 10px; font-size: 13px; }

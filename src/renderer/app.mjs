@@ -1,6 +1,7 @@
 import { answerNotes, choiceIn, drawn, FINE, findQuestion } from './answers.mjs';
 import { aiIsOn, askMeaning, onAi, restAi, warmAi } from './ai.mjs';
 import { createBoard } from './board.mjs';
+import { createTimer } from './timer.mjs';
 import { createMistakes } from './mistakes.mjs';
 import { createClasses } from './classes.mjs';
 import { COLORS, parseInstruction, readNote, NOTE_IS, readPiece } from './command.mjs';
@@ -394,6 +395,19 @@ const actions = {
     pointAt(located.counted ? located.places.map((one) => boxesFor(read, one)) : [boxes]);
     return { done: true, message: `Here, on page ${nameOfPage(read, pageOf(read, place))}.` };
   },
+  /** Dims everything but a place, until the page is turned: "focus on paragraph two". */
+  async spotlight(command) {
+    const { read } = current;
+    if (command.spoken && command.focus && !command.place) return { ignore: true, message: '' }; // "Let's focus on reading"
+    const located = await holding(read, command.place ? locatePlace(read, command.place) : locate(read, { ...command, about: null }));
+    if (!located.places || !located.sure) return { ignore: command.spoken && !command.place, message: located.message ?? '' };
+    const places = located.counted ? located.places : [nearest(read, located.places)];
+    const boxes = places.flatMap((place) => boxesFor(read, place));
+    viewer.reveal(boxes[0]);
+    viewer.light(boxes);
+    return { done: true, message: 'The rest of the page is dim. Say “show the whole page” to end it.' };
+  },
+  async unfocus() { return viewer.light(null) ? { done: true, message: 'Showing the whole page.' } : { ignore: true, message: '' }; },
   async ignore() { return { ignore: true, message: '' }; },
   async zoom({ closer }) { viewer.zoom(closer ? 1.25 : 1 / 1.25); return { done: true, message: closer ? 'Zoomed in.' : 'Zoomed out.' }; },
   async scroll({ down }) { viewer.scroller.scrollBy({ top: viewer.scroller.clientHeight * (down ? 0.7 : -0.7), behavior: 'smooth' }); return { done: true, message: down ? 'Scrolled down.' : 'Scrolled up.' }; },
@@ -1051,6 +1065,8 @@ async function carryOut(input, options) {
     const yes = YES_DELETE.test(reply) || (soon && YES.test(reply) && !(options?.spoken && /^(?:sure|okay|ok)\b/i.test(reply))), no = KEEP.test(reply) || (soon && NO.test(reply));
     if (yes || no) { answerAsk(yes); return { done: 1, heard: 1, messages: [$('message').textContent] }; }
   }
+  const timed = timer.take(input);
+  if (timed) return { done: 1, heard: 1, messages: [timed.message] };
   rememberPage();
   if (options?.spoken) talked = [...talked.slice(-30), input];
   const forBoard = await board.take(input, { spoken: options?.spoken, isReading, isInstruction: (words) => parseInstruction(words, options).commands.some(({ action }) => action !== 'ignore') });
@@ -1071,7 +1087,7 @@ async function carryOut(input, options) {
   if (doc !== current) return { done: 0, heard: 0, messages: [] };
   const results = [];
   for (const command of commands) {
-    const here = current;
+    const here = current, had = marks;
     let result;
     for (let tries = 0; !result; tries += 1) {
       try { result = await actions[command.action]({ ...command, ...(everywhere && { everywhere }), spoken: options?.spoken, before: options?.before }); } catch (error) {
@@ -1081,6 +1097,11 @@ async function carryOut(input, options) {
       }
     }
     if (!result.ignore) results.push(result);
+    viewer.checkLight();
+    if (result.done && viewer.lit && (command.action === 'show' || marks !== had) && ['mark', 'markWords', 'markIdeas', 'show'].includes(command.action)) {
+      const box = command.action === 'show' ? found?.boxes[0]?.[0] : marks.at(-1)?.boxes?.[0];
+      if (box && !viewer.inLight(box)) viewer.light(null); // the lesson has moved on to another place
+    }
     if (result.done && command.action === 'mark') markedAt = Date.now();
     if (result.done && !['undo', 'redo', 'recolor', 'task'].includes(command.action)) jumped = command.action !== 'page' && command.action !== 'back';
     if (here !== current && command.action !== 'open') break;
@@ -1488,6 +1509,7 @@ desktop.teachers.read().then((saved) => { teachers = saved; showTeachers(); });
 
 let lastSaid = null; // {text, time}: what anyone said before this, for "write that down"
 
+const timer = createTimer({ $ });
 const mistakes = createMistakes({ desktop, $, say });
 async function respond({ id, text, teacher }) {
   if (!current) return;
@@ -1535,7 +1557,7 @@ async function respond({ id, text, teacher }) {
 async function isMeant(text) {
   const soon = (said) => said && Date.now() - said.time < PAUSE;
   if (asks.length) return YES_DELETE.test(text.trim()) || KEEP.test(text.trim()); // a student's "yes" deletes nothing
-  return Boolean(soon(unfinished) || soon(waitingNote) || (board.busy && text.split(/\s+/).length > 4) || board.wants(text) || parseInstruction(text, { spoken: true }).commands.some(({ action }) => action !== 'ignore'));
+  return Boolean(soon(unfinished) || soon(waitingNote) || (board.busy && text.split(/\s+/).length > 4) || timer.wants(text) || board.wants(text) || parseInstruction(text, { spoken: true }).commands.some(({ action }) => action !== 'ignore'));
 }
 
 /** "Um, I think it's the back legs?" is written down as "the back legs". */
@@ -1787,13 +1809,14 @@ $('command-form').onsubmit = async (event) => {
 let pageTimer;
 viewer.scroller.onscroll = () => {
   showPageNumber();
+  viewer.checkLight();
   clearTimeout(pageTimer);
   pageTimer = setTimeout(() => current && store(), 800); // so that the PDF opens at the same page next time
 };
 
 document.addEventListener('keydown', (event) => {
   if (event.key === 'F11') { event.preventDefault(); return document.body.classList.contains('class-view') ? leaveClassView() : enterClassView(); }
-  if (event.key === 'Escape') { closeFind(); return leaveClassView(); }
+  if (event.key === 'Escape') { closeFind(); if (viewer.light(null)) return; return leaveClassView(); }
   if (!event.ctrlKey && !event.metaKey) return;
   const key = event.key.toLowerCase();
   const typing = event.target.matches('textarea, .wanted') || (event.target === $('command') && $('command').value);

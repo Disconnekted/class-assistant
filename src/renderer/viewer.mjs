@@ -106,7 +106,7 @@ export class Viewer {
   }
 
   close() {
-    this.side = this.usual = this.focus = null;
+    this.side = this.usual = this.focus = this.lit = null;
     this.margins = undefined;
     this.holder.classList.remove('together');
     this.observer?.disconnect();
@@ -127,6 +127,40 @@ export class Viewer {
       page.under.replaceChildren(...under);
       page.over.replaceChildren(...over);
     }
+  }
+
+  /** Dims the pages except for some boxes. Null ends it. @returns whether anything changed */
+  light(boxes) {
+    const was = Boolean(this.lit);
+    this.lit = boxes?.length ? { page: boxes[0].page, boxes, seen: false } : null;
+    for (const { element } of this.pages) element.querySelector('.dim')?.remove();
+    if (!boxes) return was;
+    for (const page of this.pages) {
+      const { width, height } = page.viewport, room = 6;
+      const mine = boxes.filter((box) => box.page === page.number).flatMap(({ corners }) => corners.map((corner) => page.viewport.convertToViewportPoint(...corner)));
+      const [left, right, top, bottom] = mine.length ? [Math.min(...mine.map(([x]) => x)) - room, Math.max(...mine.map(([x]) => x)) + room, Math.min(...mine.map(([, y]) => y)) - 4, Math.max(...mine.map(([, y]) => y)) + 4] : [0, 0, 0, 0];
+      const dim = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      dim.setAttribute('viewBox', `0 0 ${width} ${height}`);
+      dim.classList.add('dim');
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', `M0 0H${width}V${height}H0Z${mine.length ? `M${left} ${top}V${bottom}H${right}V${top}Z` : ''}`);
+      dim.append(path);
+      page.element.append(dim);
+    }
+    return true;
+  }
+
+  /** Ends the dimming once its page has been turned away. */
+  checkLight() {
+    if (!this.lit) return;
+    if (this.pagesShown().includes(this.lit.page)) this.lit.seen = true; else if (this.lit.seen) this.light(null);
+  }
+
+  /** Whether a box is in the part that is not dimmed. */
+  inLight({ page, corners }) {
+    const all = this.lit?.boxes.filter((box) => box.page === page).flatMap((box) => box.corners) ?? [];
+    if (!all.length) return false;
+    return corners.every(([x, y]) => x >= Math.min(...all.map(([a]) => a)) - 8 && x <= Math.max(...all.map(([a]) => a)) + 8 && y >= Math.min(...all.map(([, b]) => b)) - 8 && y <= Math.max(...all.map(([, b]) => b)) + 8);
   }
 
   zoom(factor) {

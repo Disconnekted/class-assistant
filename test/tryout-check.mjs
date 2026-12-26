@@ -37,6 +37,7 @@ const over = async (paragraph) => {
   const top = 792 - Math.max(...corners.map(([, y]) => y)), bottom = mark.y + mark.size * 1.25 * mark.lines.length;
   assert.ok(Math.abs(top - bottom) < mark.size, `the note ends at ${Math.round(bottom)}, the paragraph starts at ${Math.round(top)}`);
 };
+const dim = async (count) => { await t.page.waitForTimeout(500); assert.equal(await t.page.locator('.dim').count(), count, 'dimmed pages'); };
 const boxesNow = async () => (await t.page.locator('#board .box .words').allTextContents()).join(' ; ');
 const pageShown = async (number) => { await t.page.waitForTimeout(700); assert.match(await t.page.textContent('#page-number, .page-number, #where').catch(() => t.page.textContent('body')), new RegExp(`Page ${number} of`)); };
 
@@ -130,11 +131,22 @@ const LINES = [
   ['Make a note.', /^Note ready/], ['Third paragraph, second body.', /^Note added/, async () => { await note(/^Second body$/); await over(3); }], ['Undo.', /^Undid/],
   ['Make a note above the third paragraph.', /^Note ready/], ['The note is second body paragraph.', /^Note added/, async () => { await note(/^Second body paragraph$/); await over(3); }], ['Undo.', /^Undid/],
   ['Make a note that says second body paragraph above the third paragraph.', /^Note added/, async () => { await note(/^Second body paragraph$/); await over(3); }], ['Undo.', /^Undid/],
+  '11. The spotlight, and the timer',
+  ['Focus on paragraph two.', /^The rest of the page is dim/, () => dim(4)], ['Circle the second sentence of paragraph two.', /^Circled/, () => dim(4)], ['Undo.', /^Undid/],
+  ['Underline the title.', /^Underlined/, () => dim(0)], ['Undo.', /^Undid/], ['Spotlight the introduction.', /dim/, () => dim(4)], ['Show the whole page.', /whole page/, () => dim(0)],
+  ['Focus on your work.', null, () => dim(0)], ["Let's focus on grammar today.", null, () => dim(0)],
+  ['Focus on the last paragraph.', /dim/, () => dim(4)], ['Go to page two.', /page 2/, () => dim(0)], ['Go back to page one.', /page 1/],
+  ['We have five minutes left.', null], ['Give them five minutes to read it.', /^Timer: 5 minutes/, async () => assert.match(await t.page.textContent('#timer-time'), /^(?:5:00|4:5\d)$/)],
+  ['Give them two more minutes.', /^Added 2 minutes/], ['Pause the timer.', /^Paused/], ['Highlight the title.', /^Highlighted/], ['Undo.', /^Undid/], ['Stop the timer.', /^Stopped/, async () => assert.equal(await t.page.isVisible('#timer'), false)],
+  '12. Half a sentence, on a drawing that was changed by hand',
+  ['Let me explain why people like fast food.', /^Listening/], ["People like fast food because it's addicting.", /drawing/], ['Remove people like fast food.', /^Took out/],
+  ['These man made', /drawing/], ['Things are artificial.', /drawing/, async () => { const all = await boxesNow(); assert.match(all, /man made things are artificial/i); assert.doesNotMatch(all, /man made(?: ;|$)/i); }],
+  ["That's it.", /^Finished/], ['Close the board.', /^Closed/],
 ];
 
 let lines = 0;
 const failed = [];
-for (const line of LINES) {
+for (const line of process.env.FROM ? LINES.slice(LINES.findIndex((one) => typeof one === 'string' && one.startsWith(process.env.FROM))) : LINES) {
   if (typeof line === 'string') { console.log(`\n${line}`); continue; }
   const [said, answer, check] = line;
   lines += 1;

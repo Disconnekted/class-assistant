@@ -23,7 +23,10 @@ const QUESTION = `(?:question|number|q)\\.?\\s*(?<n>${NUMBER.replace('\\d+', '\\
 const WRITE = '(?:write(?:\\s+down)?|put(?:\\s+down)?|fill\\s+in|type(?:\\s+in)?|enter)';
 
 const NOT_A_NOUN = "(?<!\\b(?:the|a|an|my|your|this|that|our|main|biggest)\\s)";
+const LET = '^\\W*(?:(?:okay|ok|so|and|now|then|well|alright|right|please|everyone|everybody|class|can\\s+(?:you|we)|let[\'’]?s|let\\s+(?:me|us)|i\\s+want\\s+(?:you|us)\\s+to)[\\s,.]+)*';
 const VERBS = [
+  { action: 'unfocus', pattern: new RegExp(`${LET}(?:(?:stop|turn\\s+off|switch\\s+off|end|remove|close)\\s+(?:the\\s+)?(?:spot\\s?light|focus(?:ing)?|dimming)|(?:spot\\s?light|focus)\\s+off|(?:show|see|brighten|light\\s+up)\\s+(?:(?:me|us)\\s+)?the\\s+(?:whole|full|entire)\\s+page)(?:\\s+(?:again|please|now))*\\W*$`, 'gi') },
+  { action: 'spotlight', pattern: new RegExp(`${LET}(?:focus(?:ing)?(?:\\s+in)?\\s+(?:on|at)|spot\\s?light(?:\\s+on)?|(?:put|shine|turn|show)\\s+(?:a|the)\\s+(?:spot\\s?)?light\\s+on|(?:dim|darken|hide|cover)\\s+(?:everything|all|the\\s+(?:rest|page))\\s+(?:except|but|apart\\s+from|besides)(?:\\s+for)?)\\s+(?=\\S)`, 'gi') },
   { action: 'recolor', pattern: new RegExp(`\\b(?:make|turn|change|colou?r|do|highlight)\\s+(?:it|that|this|them|those|(?:the|that|my)\\s+(?:last\\s+)?(?:one|highlight|underline|mark|note))\\s+(?:to\\s+|into\\s+|in\\s+)?(?:be\\s+)?(?<color>${COLOR_NAMES})\\b(?!\\s+\\w+\\s+\\w)`, 'gi') },
   { action: 'erase', pattern: /\b(?:delete|erase|remove|clear|rub\s+out|get\s+rid\s+of|take\s+(?:away|off))\b/gi },
   { action: 'erase', pattern: /\b(?:wipe|clean)(?:\s+(?:off|up))?\s+(?=(?:the|this)\s+(?:whole\s+)?page\b)/gi },
@@ -468,7 +471,10 @@ function takeSentences(input, now, spoken) {
     const layout = readLayout(sentence, { spoken });
     if (layout) { tasks.push(layout); return false; }
     const words = readWordTalk(sentence, { spoken });
-    if (words?.action === 'attend') tasks.push(attend(words.what));
+    if (words?.action === 'attend') {
+      const place = attend(words.what);
+      tasks.push(place.action === 'show' && /\bfocus/i.test(sentence) ? { ...place, action: 'spotlight' } : place);
+    }
     else if (words) tasks.push(words);
     return !words;
   });
@@ -518,7 +524,8 @@ export function parseInstruction(input, { spoken = false, now = new Date() } = {
     else if (verb.action === 'symbol') commands.push({ action: 'note', symbol: true, text: { star: '★', asterisk: '★', question: '?', tick: '✓', check: '✓', exclamation: '!' }[verb.groups.symbol.toLowerCase().split(/\s/)[0].replace('checkmark', 'check')], anchor: stripEnds(rest).replace(/^(?:the\s+)?word\s+/i, '') });
     else if (verb.action === 'zoom') commands.push({ action: 'zoom', closer: /in|bigger|larger/i.test(verb.groups.way ?? verb.groups.size) });
     else if (verb.action === 'scroll') commands.push({ action: 'scroll', down: /down/i.test(verb.groups.way) });
-    else if (['another', 'redo', 'back', 'passage'].includes(verb.action)) commands.push({ action: verb.action });
+    else if (verb.action === 'spotlight') { const [found] = readMark('highlight', '', rest, false); commands.push(found && !found.incomplete ? { ...found, action: 'spotlight', focus: /focus/i.test(text.slice(verb.start, verb.end)) } : { action: 'ignore' }); }
+    else if (['another', 'redo', 'back', 'passage', 'unfocus'].includes(verb.action)) commands.push({ action: verb.action });
     else if (verb.action === 'answer') {
       const answer = readAnswer(rest, verb.groups, { told: verb.told || verb.guess });
       if (answer && !(verb.guess && NOT_ANSWER.test(answer.text ?? 'it'))) commands.push(verb.guess ? { ...answer, guess: true, called: /[,:]/.test(verb.groups.comma) } : answer);
