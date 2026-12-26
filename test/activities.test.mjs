@@ -86,3 +86,12 @@ test('the window may ask the AI model for everything that it can do', () => {
 test('finds the sentence that holds the answer', () => {
   assert.equal(bestSentence('Where do small animals sleep?', 'under the sand', passage), 2);
 });
+
+test('in a long book, the pages that share words with the topic are read first', async () => {
+  const { likeliestFirst } = await import('../src/renderer/meaning.mjs');
+  const texts = ['The book is about nature.', 'Birds build a nest.', 'The nature of wind.', 'Rivers carry pollution to the sea.'];
+  const text = texts.join('\n');
+  let at = 0;
+  const pages = texts.map((one) => { const page = { start: at, end: at + one.length }; at += one.length + 1; return page; });
+  assert.deepEqual(likeliestFirst(text, pages, 2, 'pollution in rivers').map((page) => pages.indexOf(page)), [3, 1, 0, 2]);
+});

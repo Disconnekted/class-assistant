@@ -20,11 +20,13 @@ export class Viewer {
     this.side = null; // the numbers of the pages shown side by side
     this.focus = null; // the one of them that instructions are about
     this.onLayout = () => {};
+    for (const type of ['wheel', 'pointerdown', 'touchstart', 'keydown']) scroller.addEventListener(type, () => { this.turning = null; }, { passive: true }); // now the teacher decides where it goes
     holder.addEventListener('pointerdown', (event) => { const page = event.target.closest('.page'); if (page) this.setFocus(Number(page.dataset.number)); }, true);
   }
 
   /** Shows only these pages, next to each other. `margins` has the blank space at the left and right of each page, which is hidden. */
   together(numbers, margins = this.margins) {
+    this.turning = null;
     this.margins = margins;
     const kept = this.side ? this.before : { scale: this.scale, page: this.pageInView() };
     const focus = this.pageInView();
@@ -106,6 +108,7 @@ export class Viewer {
   }
 
   close() {
+    this.turning = null;
     this.side = this.usual = this.focus = this.lit = null;
     this.margins = undefined;
     this.holder.classList.remove('together');
@@ -164,6 +167,7 @@ export class Viewer {
   }
 
   zoom(factor) {
+    this.turning = null;
     const { scroller } = this;
     const middle = (scroller.scrollTop + scroller.clientHeight / 2) / scroller.scrollHeight;
     this.scale = Math.min(4, Math.max(0.4, this.scale * factor));
@@ -220,8 +224,8 @@ export class Viewer {
 
   /** Waits until the pages have stopped moving, after a page turn. */
   async settled() {
-    if (Date.now() - (this.turned ?? 0) > 2000) return;
-    for (let last = null, i = 0; i < 30 && last !== this.scroller.scrollTop; i += 1) { last = this.scroller.scrollTop; await new Promise((resolve) => { setTimeout(resolve, 80); }); }
+    if (this.turning) this.scroller.scrollTo({ top: this.turning.top, behavior: 'instant' });
+    this.turning = null;
   }
 
   /** The pages the class can see now, the one being looked at first. A strip at the edge of the screen doesn't count. */
@@ -234,9 +238,18 @@ export class Viewer {
 
   goTo(number, smooth = true) {
     const page = this.pages[number - 1];
-    this.turned = Date.now();
     if (this.side && page) { if (this.side.includes(number)) return this.setFocus(number); return this.apart(number); }
-    if (page) this.scroller.scrollTo({ top: page.element.offsetTop - 12, behavior: smooth ? 'smooth' : 'instant' });
+    if (page) this.#scrollTo(page.element.offsetTop - 12, smooth, true);
+  }
+
+  /** Glides to a place nearby. Far away it is there at once, because everybody would wait for a blur. */
+  #scrollTo(wanted, smooth = true, turns = false) {
+    const { scroller } = this;
+    const top = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, wanted)), far = Math.abs(top - scroller.scrollTop);
+    const glide = smooth && far > 1 && far < scroller.clientHeight * 2;
+    scroller.scrollTo({ top, behavior: glide ? 'smooth' : 'instant' });
+    const turning = this.turning = glide && turns ? { top } : null;
+    if (turning) scroller.addEventListener('scrollend', () => { if (this.turning === turning) this.turning = null; }, { once: true });
   }
 
   reveal({ page: number, corners }, covered = 0) {
@@ -246,7 +259,7 @@ export class Viewer {
     const { scroller } = this;
     const height = Math.max(120, scroller.clientHeight - covered); // a card may lie over the lower part
     const visible = top > scroller.scrollTop + 40 && top < scroller.scrollTop + height - 80;
-    if (!visible) scroller.scrollTo({ top: top - height / 3, behavior: 'smooth' });
+    if (!visible) this.#scrollTo(top - height / 3);
   }
 
   /** The page under the pointer, with the point as shown (`shown`) and in PDF units (`point`). */

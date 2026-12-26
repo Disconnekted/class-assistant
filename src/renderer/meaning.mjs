@@ -9,7 +9,7 @@ const keywords = (text) => new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) 
 const alike = (a, b) => { let sum = 0; for (let i = 0; i < a.length; i++) sum += a[i] * b[i]; return sum; };
 
 export const LEAST = 0.28; // below this, nothing in the PDF is about the topic
-const AHEAD = 80; // pages to read ahead, so that a long book doesn't keep the computer busy
+const BEHIND = 1, AHEAD = 3; // pages to read around the one on the screen, so that a long book doesn't keep the computer busy
 const SIZE = 384; // numbers for each sentence
 const CONTEXT = 0.4, WORDS = 0.15, SECOND_LOOK = 0.02;
 
@@ -40,24 +40,37 @@ export function rank(list, topic, vectorOf, { least = LEAST, most = 10 } = {}) {
 /** Keeps what the model made of each sentence, so that a question is answered quickly. */
 export class MeaningFinder {
   #vectors = new Map();
+  #learning = new Map(); // text to the work that is under way on it
   #waiting = new Map();
   #worker = null;
   #preparing = 0;
+  #own = new Set(); // the open book's sentences
   #fresh = 0; // sentences worked out since the last time they were kept
 
   #book = 0; // goes up when another PDF is opened
   #saved = null; // where the open PDF's sentences are kept. A new model needs a new file name in library.js.
 
-  async #learn(texts) {
+  /** `ahead`: whole pages, where the order may change. The model rounds each batch a little differently, so small choices keep their order. */
+  async #learn(texts, ahead = false) {
     const book = this.#book;
-    const fresh = [...new Set(texts)].filter((text) => !this.#vectors.has(text));
-    for (let i = 0; i < fresh.length; i += 8) {
-      const batch = fresh.slice(i, i + 8);
-      const vectors = await this.#ask(batch);
+    const all = [...new Set(texts)].filter((text) => !this.#vectors.has(text));
+    const fresh = all.filter((text) => !this.#learning.has(text));
+    if (ahead) fresh.sort((a, b) => a.length - b.length); // a batch takes as long as its longest text
+    const batches = [];
+    for (let i = 0; i < fresh.length; i += 8) batches.push(fresh.slice(i, i + 8));
+    for (const batch of batches) {
       if (book !== this.#book) return;
-      batch.forEach((text, n) => this.#vectors.set(text, vectors[n]));
-      this.#fresh += batch.length;
+      const wanted = batch.filter((text) => !this.#vectors.has(text) && !this.#learning.has(text)); // somebody else may have asked meanwhile
+      if (!wanted.length) continue;
+      const work = this.#ask(wanted).then((vectors) => {
+        if (book !== this.#book) return;
+        wanted.forEach((text, n) => this.#vectors.set(text, vectors[n]));
+        this.#fresh += wanted.length;
+      }).finally(() => { for (const text of wanted) if (this.#learning.get(text) === work) this.#learning.delete(text); });
+      for (const text of wanted) this.#learning.set(text, work);
+      await work;
     }
+    await Promise.all(all.map((text) => this.#learning.get(text)));
   }
 
   #ask(texts, topic) {
@@ -78,8 +91,8 @@ export class MeaningFinder {
     return new Promise((resolve, reject) => { this.#waiting.set(id, { resolve, reject }); this.#worker.postMessage({ id, texts, topic }); });
   }
 
-  /** Reads ahead, nearest pages first, until another PDF is opened. */
-  async prepare(read, from, saved) {
+  /** Reads the page on the screen and the ones around it. Called again when the page is turned. @param {() => number} here */
+  async prepare(read, here, saved) {
     const turn = ++this.#preparing;
     const book = this.#book;
     if (saved) {
@@ -87,18 +100,25 @@ export class MeaningFinder {
       const kept = await saved.read().catch(() => null);
       if (book === this.#book) this.#recall(kept);
     }
-    for (const page of nearestFirst(read.pages, from).slice(0, AHEAD)) {
+    const done = new Set();
+    for (;;) {
       if (turn !== this.#preparing) return;
-      await this.#learn(passages(read.text, page).flatMap((passage) => [passage.text, inContext(passage)]));
+      const from = here() - 1;
+      const number = [from, from + 1, from - BEHIND, ...Array.from({ length: AHEAD - 1 }, (_, i) => from + 2 + i)].find((one) => read.pages[one] && !done.has(one));
+      if (number === undefined) break;
+      done.add(number);
+      const texts = passages(read.text, read.pages[number]).flatMap((passage) => [passage.text, inContext(passage)]);
+      for (const text of texts) this.#own.add(text);
+      await this.#learn(texts, true);
     }
     const keep = this.#saved;
     if (keep && turn === this.#preparing && this.#fresh) {
       this.#fresh = 0;
       // Only the book's own sentences, not what was asked about it.
-      const texts = [...new Set(read.pages.flatMap((page) => passages(read.text, page).flatMap((passage) => [passage.text, inContext(passage)])))].filter((text) => this.#vectors.has(text)), size = SIZE;
+      const texts = [...this.#own].filter((text) => this.#vectors.has(text));
       if (!texts.length) return;
-      const vectors = new Float32Array(texts.length * size);
-      texts.forEach((text, i) => vectors.set(this.#vectors.get(text), i * size));
+      const vectors = new Float32Array(texts.length * SIZE);
+      texts.forEach((text, i) => vectors.set(this.#vectors.get(text), i * SIZE));
       await keep.write({ texts, vectors }).catch((error) => console.error(error));
     }
   }
@@ -107,7 +127,7 @@ export class MeaningFinder {
     if (!kept) return;
     const size = kept.vectors.length / kept.texts.length;
     if (size !== SIZE) return;
-    kept.texts.forEach((text, i) => { if (!this.#vectors.has(text)) this.#vectors.set(text, kept.vectors.slice(i * size, (i + 1) * size)); });
+    kept.texts.forEach((text, i) => { this.#own.add(text); if (!this.#vectors.has(text)) this.#vectors.set(text, kept.vectors.slice(i * size, (i + 1) * size)); });
   }
   /** Frees the memory of the models. The next question loads them again. */
   rest() {
@@ -117,21 +137,23 @@ export class MeaningFinder {
   }
   /** Loads both models. */
   warm() { return Promise.all([this.#ask(['ready']), this.#ask(['ready'], 'ready')]); }
-  forget() { this.#preparing++; this.#book++; this.#saved = null; this.#vectors.clear(); this.#fresh = 0; }
+  forget() { this.#preparing++; this.#book++; this.#saved = null; this.#vectors.clear(); this.#learning.clear(); this.#own.clear(); this.#fresh = 0; }
 
   /** @returns {Promise<{places: object[], unread: number}>} `unread` counts pages there was no time for. */
-  async find(read, topic, { kind, pages = read.pages, from = 1, milliseconds = 6000 }) {
+  async find(read, topic, { kind, pages = read.pages, from = 1, here = () => from, milliseconds = 6000 }) {
     const book = this.#book;
     this.#preparing++;
     await this.#learn([topic]);
     const until = Date.now() + milliseconds;
-    const order = pages.length === read.pages.length ? nearestFirst(pages, from) : pages;
+    const order = pages.length === read.pages.length ? likeliestFirst(read.text, pages, from, topic) : pages;
     const list = [];
     let done = 0;
     for (const page of order) {
       if (done && Date.now() > until) break;
       const found = passages(read.text, page, kind);
-      await this.#learn(found.flatMap((passage) => [passage.text, inContext(passage)]));
+      const texts = found.flatMap((passage) => [passage.text, inContext(passage)]);
+      if (kind !== 'paragraph') for (const text of texts) this.#own.add(text);
+      await this.#learn(texts, true);
       list.push(...found);
       done++;
     }
@@ -141,7 +163,7 @@ export class MeaningFinder {
       likely.forEach((passage, i) => { passage.order = passage.score + SECOND_LOOK * (scores[2 * i] + scores[2 * i + 1]); });
       likely.sort((a, b) => b.order - a.order);
     }
-    if (book === this.#book) this.prepare(read, from).catch(() => {});
+    if (book === this.#book) this.prepare(read, here).catch(() => {});
     return { places: likely, unread: order.length - done };
   }
 
@@ -188,6 +210,11 @@ function clues(sentence, i, list) {
     + (i === 0 ? 0.15 : 0) + (list[i - 1]?.text.endsWith('?') ? 0.2 : 0) + (i > 0 && i <= 2 && i < list.length - 1 && TURN.test(sentence) ? 0.25 : 0);
 }
 
-function nearestFirst(pages, from) {
-  return pages.map((page, i) => ({ page, far: Math.abs(i + 1 - from) })).sort((a, b) => a.far - b.far).map(({ page }) => page);
+/** There may not be time for every page of a long book: first those that share words with the topic, then the nearest. */
+export function likeliestFirst(text, pages, from, topic) {
+  const wanted = [...keywords(topic)];
+  const has = pages.map((page) => { const own = keywords(text.slice(page.start, page.end)); return wanted.map((word) => own.has(word)); });
+  const weight = wanted.map((_, w) => 1 / (1 + has.filter((own) => own[w]).length)); // a word that is on every page says little
+  return pages.map((page, i) => ({ page, shared: has[i].reduce((sum, yes, w) => sum + (yes ? weight[w] : 0), 0), far: Math.abs(i + 1 - from) }))
+    .sort((a, b) => b.shared - a.shared || a.far - b.far).map(({ page }) => page);
 }

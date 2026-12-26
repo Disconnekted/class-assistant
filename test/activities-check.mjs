@@ -20,7 +20,8 @@ const pretend = (questions) => t.app.evaluate(({ ipcMain, BrowserWindow }, made)
   ipcMain.handle('ai-status', () => ({ ready: true, possible: true, gigabytes: 3 }));
   for (const name of ['ai-load', 'ai-ask', 'ai-rest']) ipcMain.removeAllListeners(name);
   ipcMain.on('ai-load', () => setTimeout(send, 50, { type: 'loaded', on: 'pretend' }));
-  ipcMain.on('ai-ask', (_event, { id, job }) => setTimeout(send, 200, { type: 'answer', id, took: 100, answer: job === 'questions' ? made : { meaning: 'an easy word' } }));
+  // The first question is there long before the rest.
+  ipcMain.on('ai-ask', (_event, { id, job }) => { if (job === 'questions') setTimeout(send, 200, { type: 'part', id, answer: made.slice(0, 1) }); setTimeout(send, job === 'questions' ? 2500 : 200, { type: 'answer', id, took: 100, answer: job === 'questions' ? made : { meaning: 'an easy word' } }); });
 }, questions);
 
 // Without the model: a sentence with a gap.
@@ -96,6 +97,8 @@ await page.waitForTimeout(1500);
 await t.hear('Now ask them a question about the second paragraph.');
 await page.waitForFunction(() => !document.querySelector('#card-show').hidden, null, { timeout: 20000 });
 assert.equal(await text('card-title'), 'Why is walking better for the air?');
+assert.doesNotMatch(await text('card-label'), /of/, 'the first one is shown before the others are written');
+await page.waitForFunction(() => /1 of 2/.test(document.querySelector('#card-label').textContent), null, { timeout: 8000 });
 assert.match(await text('card-label'), /1 of 2/, 'the one that the passage does not answer is left out');
 assert.match(await text('card-starter'), /because/);
 await page.click('#class-view');
@@ -108,6 +111,12 @@ assert.match(await text('card-title'), /wake up/);
 // Other instructions go on working behind the card.
 await t.hear('Underline paragraph two line one.');
 assert.ok((await t.marks()).length > marksBefore);
+await t.hear('Close the question.');
+await t.hear('Ask a question about paragraph two.');
+await page.waitForFunction(() => !document.querySelector('#card-show').hidden, null, { timeout: 8000 });
+await t.hear('Next question.');
+assert.match(await text('card-title'), /better for the air/, 'the next one is still being written');
+await page.waitForFunction(() => /wake up/.test(document.querySelector('#card-title').textContent), null, { timeout: 8000 });
 await t.hear('Close the question.');
 await t.hear('Ask a question about paragraph two. Pick a student.');
 await page.waitForFunction(() => !document.querySelector('#card-show').hidden, null, { timeout: 20000 });

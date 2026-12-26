@@ -6,6 +6,7 @@ const { realFileOf } = require('./files');
 const { fetchModel, folderOf } = require('./speech-model');
 const { RATE, unit, voiced, findTeacher, learnMore, VoiceLearner } = require('./voice-match');
 const { FRAME, VoiceGate } = require('./voice-gate');
+const { ListenAhead, isComplete } = require('./listen-ahead');
 
 const gate = new VoiceGate();
 
@@ -55,37 +56,61 @@ function toText(samples) {
   return recognizer.getResult(stream).text.trim();
 }
 
+/** Whose voice it is, and what it says. */
+function understand(samples) {
+  const found = teacher ? findTeacher(samples, teacher, embed) : { teacher: true, parts: [samples] };
+  return { found, text: found.parts.map(toText).filter(Boolean).join(' ') };
+}
+const ahead = new ListenAhead(understand);
+
 let waiting = new Float32Array(0);
 function hear(samples) {
   const all = new Float32Array(waiting.length + samples.length);
   all.set(waiting); all.set(samples, waiting.length);
   let used = 0;
-  for (; used + FRAME <= all.length; used += FRAME) vad.acceptWaveform(gate.pass(all.slice(used, used + FRAME)));
+  for (; used + FRAME <= all.length; used += FRAME) {
+    const frame = gate.pass(all.slice(used, used + FRAME));
+    vad.acceptWaveform(frame);
+    if (learner) continue;
+    if (!vad.isEmpty()) recognize(); // before the next stretch begins
+    const early = ahead.hear(frame, vad.isDetected(), !gate.open, () => gate.rest());
+    if (early && early.result.found.teacher === true && isComplete(early.result.text)) {
+      tell(early.samples, early.result);
+      again();
+    }
+  }
   waiting = all.slice(used);
   if (vad.isDetected() !== speaking) send({ type: 'speaking', value: speaking = vad.isDetected() });
   recognize();
 }
+/** Forgets the stretch of speech that is not over yet. */
+function again() { vad.reset(); vad.clear(); ahead.reset(); }
 
 function recognize() {
+  const learning = Boolean(learner);
   while (!vad.isEmpty()) {
-    const { samples } = vad.front(false);
+    const { samples, start } = vad.front(false);
     vad.pop();
     if (learner) { learn(samples); continue; }
-    const found = teacher ? findTeacher(samples, teacher, embed) : { teacher: true, parts: [samples] };
-    const text = found.parts.map(toText).filter(Boolean).join(' ');
-    if (!text) continue;
-    const id = ++count;
-    if (found.teacher === true && teacher && found.parts[0] === samples && found.score > 0.42 && voiced(samples).length > RATE * 1.5) {
-      // Surely the teacher: this is how the voice sounds today, in this room.
-      const more = learnMore(teacher, embed(voiced(samples)));
-      if (more !== teacher) { teacher = more; if (++unsaved >= 5) keepTeacher(); }
-    }
-    if (found.teacher !== true) {
-      const speech = voiced(samples);
-      recent.set(id, speech.length < RATE * 0.9 ? null : embed(speech));
-      if (recent.size > 50) recent.delete(recent.keys().next().value);
-    }
-    send({ type: 'heard', id, text, teacher: found.teacher });
+    const ready = ahead.take(start);
+    tell(ready?.samples ?? samples, ready?.result ?? understand(samples));
+  }
+  if (learning && !learner) again(); // it didn't count along while it learned the voice
+}
+
+function tell(samples, { found, text }) {
+  if (!text) return;
+  const id = ++count;
+  send({ type: 'heard', id, text, teacher: found.teacher }); // first, because the class is waiting
+  if (found.teacher === true && teacher && found.parts[0] === samples && found.score > 0.42 && voiced(samples).length > RATE * 1.5) {
+    // Surely the teacher: this is how the voice sounds today, in this room.
+    const more = learnMore(teacher, embed(voiced(samples)));
+    if (more !== teacher) { teacher = more; if (++unsaved >= 5) keepTeacher(); }
+  }
+  if (found.teacher !== true) {
+    const speech = voiced(samples);
+    recent.set(id, speech.length < RATE * 0.9 ? null : embed(speech));
+    if (recent.size > 50) recent.delete(recent.keys().next().value);
   }
 }
 
@@ -112,20 +137,22 @@ const jobs = {
     });
     send({ type: 'fetched' });
   },
-  start({ root }) { load(root); vad.reset(); gate.reset(); waiting = new Float32Array(0); speaking = false; send({ type: 'ready' }); },
+  start({ root }) { load(root); again(); gate.reset(); waiting = new Float32Array(0); speaking = false; send({ type: 'ready' }); },
   audio({ samples }) { if (vad) hear(samples); },
-  stop() { learner = null; if (vad) { for (let i = 0; i < 6; i++) vad.acceptWaveform(gate.pass(new Float32Array(FRAME))); vad.flush(); recognize(); vad.reset(); } keepTeacher(); send({ type: 'stopped' }); },
+  stop() { learner = null; if (vad) { for (let i = 0; i < 6; i++) vad.acceptWaveform(gate.pass(new Float32Array(FRAME))); vad.flush(); recognize(); again(); } keepTeacher(); send({ type: 'stopped' }); },
   teacher({ voice }) {
     if (voice && voice.id === teacher?.id) return; // this copy knows at least as much
     keepTeacher();
     recent.clear();
     teacher = voice;
+    ahead.ready = null; // whose voice it is has to be decided again
   },
-  learn({ on }) { learner = on ? new VoiceLearner() : null; vad?.reset(); },
+  learn({ on }) { learner = on ? new VoiceLearner() : null; if (vad) again(); },
   // The user says that this was the teacher after all, so the voice is adjusted to include it.
   correct({ id }) {
     if (!teacher || !recent.has(id)) return;
     teacher = learnMore(teacher, recent.get(id), true);
+    ahead.ready = null;
     recent.delete(id);
     unsaved = 1;
     keepTeacher();

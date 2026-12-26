@@ -42,6 +42,7 @@ ai.onMessage((message) => {
   // Remembered only if the card can't load the model at all. After a card that stopped answering, the next start tries it again.
   if (message.type === 'load-failed') { if (!processor && !cardWorks) localStorage.setItem(NO_CARD, String(Date.now())); ai.stop(); }
   if (message.type === 'stopped') giveUp();
+  if (message.type === 'part') waiting.get(message.id)?.some?.(message.answer);
   if (message.type === 'answer') { const asked = waiting.get(message.id); if (asked && message.took && asked.job === 'explain') slow = message.took > 6000; asked?.done(message.answer); if (message.answer) silent = 0; }
   for (const watch of watchers) watch(message);
 });
@@ -69,7 +70,7 @@ export function restAi() {
 }
 
 /** @returns {Promise<object|null>} null if there is no model, or no answer in time */
-function ask(job, question, patience) {
+function ask(job, question, patience, some) {
   if (state !== 'on') return Promise.resolve(null);
   const id = ++count;
   return new Promise((resolve) => {
@@ -81,14 +82,14 @@ function ask(job, question, patience) {
       finish(null);
       if (silent >= 2 && !processor) ai.stop(); // it hangs: start again without the graphics card
     }, patience);
-    waiting.set(id, { done: finish, job });
+    waiting.set(id, { done: finish, job, some });
     ai.ask({ id, job, ask: question });
   });
 }
 
 export const askDrawing = ({ said, topic, kind }) => ask('explain', { said, topic, kind }, 40000);
-/** Questions about a passage, or null. */
-export const askQuestions = (passage) => ask('questions', { passage }, 45000);
+/** Questions about a passage, or null. `some` gets the ones that are finished, while the rest is being written. */
+export const askQuestions = (passage, some) => ask('questions', { passage }, 45000, some);
 /** Null at once while a drawing is being made: nobody waits for a meaning behind it. */
 export async function askMeaning(word, sentence) {
   if ([...waiting.values()].some(({ job }) => job !== 'meaning')) return null;

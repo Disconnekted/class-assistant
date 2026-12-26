@@ -1,7 +1,7 @@
 {
-  "version": "0.21.0",
+  "version": "0.22.0",
   "needs": 1,
-  "notes": "A clearer look with icons. New: Ask a question about paragraph 2, Quiz them on the words, Pick a student, Make groups of three. Ask What can I say? to see everything.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.21.0.update",
-  "sha256": "f7bcb3a5fa83cc91536d7896a9f19fc78de0f7dccb804025510b797cc161441e"
+  "notes": "Acts sooner after you speak. The first question and quiz word come at once. Quicker page jumps. Much less work with long books. Better word meanings.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.22.0.update",
+  "sha256": "988dff88dd18f75f4880e7ce26bc5dac1250aad86ab5b69785d4ee71ebd2709d"
 }

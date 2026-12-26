@@ -4,7 +4,7 @@ import * as ort from '/node_modules/onnxruntime-web/dist/ort.wasm.min.mjs';
 import { createTokenizer } from './word-pieces.mjs';
 
 ort.env.wasm.wasmPaths = '/node_modules/onnxruntime-web/dist/';
-ort.env.wasm.numThreads = 1;
+ort.env.wasm.numThreads = 1; // more would be done sooner, but for a fifth more work
 const MODEL = '/src/models/meaning';
 const once = (make) => { let made; return () => (made ??= make()); };
 const session = (file) => once(async () => ort.InferenceSession.create(await (await fetch(`${MODEL}/${file}`)).arrayBuffer()));

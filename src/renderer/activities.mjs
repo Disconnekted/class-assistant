@@ -26,8 +26,8 @@ export function draggable(box) {
 /**
  * @param {{$: Function, desktop: object, say: Function, warn: Function, open(): void, classId(): string,
  *   passage(what: string | null, options): Promise<{name: string, sentences: {text, start, end}[]} | {message: string}>,
- *   write(sentences: string[]): Promise<{question, answer, sentence}[]>, gaps(sentences): Promise<{question, answer, sentence}[]>,
- *   words(): Promise<{list: {word, meaning}[], others: string[]}>, point(sentence | null): void}} app
+ *   write(sentences: string[], some: (made: object[]) => void): Promise<{question, answer, sentence}[]>, gaps(sentences): Promise<{question, answer, sentence}[]>,
+ *   words(): AsyncGenerator<{word, meaning} | {others: string[]}>, point(sentence | null): void}} app
  */
 export function createActivities({ $, desktop, say, warn, open, classId, passage, write, gaps, words, point }) {
   const card = $('card');
@@ -85,8 +85,8 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
       bar.replaceWith(bar.cloneNode());
     }
     $('card-show').hidden = !item || shown;
-    $('card-next').hidden = items.length < 2;
-    $('card-next').textContent = index + 1 < items.length ? 'Next' : 'Start again';
+    $('card-next').hidden = items.length < 2 && !deck.more;
+    $('card-next').textContent = index + 1 < items.length || deck.more ? 'Next' : 'Start again';
     $('card-pick').hidden = Boolean(deck.groups) || (kind !== 'pick' && here().length < 2);
     $('card-pick').textContent = kind === 'pick' || deck.who ? 'Pick another' : 'Pick a student';
   }
@@ -101,9 +101,19 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
   function next() {
     if (!deck?.items?.length) return;
     point(null);
-    if (deck.index + 1 >= deck.items.length && deck.kind === 'quiz') deck.items = mix(deck.items);
+    if (deck.index + 1 >= deck.items.length) {
+      if (deck.more) { deck.waiting = true; return void say('The next one is coming.'); }
+      if (deck.kind === 'quiz') deck.items = mix(deck.items);
+    }
     Object.assign(deck, { index: (deck.index + 1) % deck.items.length, shown: false, chosen: undefined, who: null, thinking: null });
     draw();
+  }
+
+  /** Another item has joined the card, or `more` is false: that was all. */
+  function joined(more = true) {
+    const wanted = deck.waiting;
+    Object.assign(deck, { more, waiting: false });
+    if (wanted && deck.index + 1 < deck.items.length) next(); else draw();
   }
 
   /** Works on a card while the lesson goes on, and says how it went. */
@@ -112,40 +122,62 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
     point(null);
     show({ kind, label, busy });
     // More of a scan may have been read meanwhile, and then the places are looked up again.
-    const attempt = (left) => work(my).catch((error) => { if (!left || my !== run) throw error; return new Promise((resolve) => setTimeout(resolve, 600)).then(() => attempt(left - 1)); });
+    /** Shows a card before all of it is there. */
+    let begun = false;
+    const begin = (made, message) => {
+      if (my !== run) return;
+      begun = true;
+      show({ ...made, who: deck?.who, more: Boolean(made.items) });
+      say(message);
+    };
+    const attempt = (left) => work(my, begin).catch((error) => { if (!left || begun || my !== run) throw error; return new Promise((resolve) => setTimeout(resolve, 600)).then(() => attempt(left - 1)); });
     attempt(2).catch((error) => { console.warn(error); return { message: 'That did not work. Please say it again in a moment.' }; }).then((result) => {
-      if (my !== run || !result) return;
+      if (my !== run) return;
+      if (begun) return joined(false);
+      if (!result) return;
       const { message, card: made } = result;
       if (!made) { close(); return void (message && warn(message)); }
-      show({ ...made, who: deck?.who });
-      say(message);
+      begin(made, message);
     });
     return { done: true, message: busy };
   }
 
   const actions = {
-    ask: ({ what }, options) => later('ask', 'Question', 'Thinking of questions…', async (my) => {
+    ask: ({ what }, options) => later('ask', 'Question', 'Thinking of questions…', async (my, begin) => {
       const found = await passage(what, options);
       if (my !== run) return null;
       if (!found.sentences?.length) return found;
       const { name, sentences } = found, texts = sentences.map(({ text }) => text);
-      let made = await write(texts);
+      const itemsOf = (made) => made.slice(0, 5).map(({ question, answer, sentence, gap }) => ({ question, answer, starter: gap ? null : starterFor(question), place: sentences[sentence] }));
+      const message = 'Here is a question. Say “show the answer” or “next question”.';
+      let items = null;
+      /** The first question is shown at once. The others join it when they are written. */
+      const some = (made) => {
+        if (my !== run || made.length <= (items?.length ?? 0)) return;
+        if (items) { items.push(...itemsOf(made).slice(items.length)); joined(); } else begin({ kind: 'ask', label: `Question about ${name}`, items: items = itemsOf(made), index: 0 }, message);
+      };
+      let made = await write(texts, some);
       if (my !== run) return null;
       if (made.length < 2) made = [...made, ...await gaps(sentences)];
       if (!made.length) return { message: "I couldn't make a question about that part. It may be too short." };
-      const items = made.slice(0, 5).map(({ question, answer, sentence, gap }) => ({ question, answer, starter: gap ? null : starterFor(question), place: sentences[sentence] }));
-      return { card: { kind: 'ask', label: `Question about ${name}`, items, index: 0 }, message: 'Here is a question. Say “show the answer” or “next question”.' };
+      some(made);
+      return null;
     }),
-    quiz: () => later('quiz', 'Word quiz', 'Getting the words ready…', async () => {
-      const { list, others } = await words();
+    quiz: () => later('quiz', 'Word quiz', 'Getting the words ready…', async (my, begin) => {
       const root = (word) => word.toLowerCase().slice(0, Math.max(4, word.length - 3)); // "village" and "villages" are not two choices
-      const pool = [...list.map(({ word }) => word), ...others].filter((word, i, whole) => whole.findIndex((other) => root(other) === root(word)) === i);
-      const items = mix(list).slice(0, 10).map(({ word, meaning, place }) => {
+      const items = [];
+      let pool = [];
+      for await (const { others, word, meaning } of words()) {
+        if (my !== run) return null;
+        if (others) { pool = others.filter((one, i) => others.findIndex((other) => root(other) === root(one)) === i); continue; }
+        if (items.length >= 10) break;
         const wrong = mix(pool.filter((one) => root(one) !== root(word) && !one.startsWith(root(word)))).slice(0, CHOICES - 1);
-        return { question: meaning, answer: word, options: mix([word, ...wrong]), place };
-      }).filter(({ options }) => options.length > 1);
-      if (!items.length) return { message: 'I found no words for a quiz here. Press Prepare to choose some, or ask what a few words mean first.' };
-      return { card: { kind: 'quiz', label: 'Word quiz: which word is it?', items, index: 0 }, message: 'Which word is it? Say “show the answer” or “next word”.' };
+        if (!wrong.length) continue;
+        items.push({ question: meaning, answer: word, options: mix([word, ...wrong]) });
+        // The first word is shown at once. The others join it when their meanings are found.
+        if (items.length === 1) begin({ kind: 'quiz', label: 'Word quiz: which word is it?', items, index: 0 }, 'Which word is it? Say “show the answer” or “next word”.'); else joined();
+      }
+      return items.length ? null : { message: 'I found no words for a quiz here. Press Prepare to choose some, or ask what a few words mean first.' };
     }),
     async pick() {
       await ready;
@@ -215,7 +247,7 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
     async take(text, options) {
       const talk = deck && readCardTalk(text, { choices: Boolean(deck.items?.[deck.index]?.options) });
       if (talk?.do === 'close') { close(); return { done: true, message: 'Closed the card.' }; }
-      if (talk?.do === 'next' && deck.items?.length > 1) { next(); return { done: true, message: 'Here is the next one.' }; }
+      if (talk?.do === 'next' && (deck.items?.length > 1 || deck.more)) { next(); return { done: true, message: deck.waiting ? 'The next one is coming.' : 'Here is the next one.' }; }
       if (talk && ['answer', 'letter'].includes(talk.do) && deck.items) { reveal(talk.index); return { done: true, message: 'Here is the answer.' }; }
       const wish = readActivity(text);
       return wish && actions[wish.do](wish, options);

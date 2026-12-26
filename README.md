@@ -23,6 +23,7 @@ A Windows app that keeps PDFs, marks them by hand, and carries out typed or spok
 - `activity-talk.mjs`: hears "ask a question about paragraph 2", "word quiz", "pick a student", "make groups". `activities.mjs`: the card for them.
   `questions.mjs`: keeps only questions of the AI model that the passage answers. Without the model, a sentence with a gap. Names stay in `students.json` on the PC.
 - `help.mjs`: "What can I say?"; a test checks that the app understands every phrase on the list. `icons.mjs`: the pictures on the buttons, drawn for this app.
+- `src/listen-ahead.js`: works out the words during a pause, so that they are ready when it counts as the end. Short whole instructions don't wait for that.
 - `src/voice-gate.js`: silences chatter and raises a quiet voice, on the copy of the sound only. The app must never move the microphone level in Windows.
 - `src/photo-check.js`: which photos a class of children may see; in doubt none. `tools/photo-words.mjs` builds its word list from WordNet.
 - `mistakes.mjs`: the "Mistake" button on each heard line; the reports stay in `mistakes.json` on the PC.

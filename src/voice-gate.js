@@ -40,6 +40,14 @@ class VoiceGate {
     return pass ? this.louder(oldest) : SILENCE;
   }
 
+  /** The frames that are still held back, as they will be handed on if nobody goes on talking. */
+  rest() {
+    const { gain } = this;
+    const frames = this.held.map(({ frame, pass }) => (pass ? this.louder(frame) : SILENCE));
+    this.gain = gain;
+    return frames;
+  }
+
   /** Brings a quiet talker up to a usual loudness. Only the copy that the app listens to changes, not the microphone. */
   louder(frame) {
     const wanted = 10 ** (Math.min(MOST, Math.max(0, TARGET - this.level)) / 20);

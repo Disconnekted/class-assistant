@@ -199,7 +199,9 @@ async function prepare(doc) {
     keepVocabulary(doc);
     if (!resting) { warmUp(); warmAi(); }
     const saved = doc.id && { read: () => desktop.meanings.read(doc.id), write: (kept) => desktop.meanings.write({ id: doc.id, ...kept }) };
-    await meanings.prepare(doc.read, viewer.pageInView(), saved);
+    preparedAt = viewer.pageInView();
+    await meanings.prepare(doc.read, () => (current === doc ? viewer.pageInView() : 1), saved);
+    doc.prepared = true;
   } catch (error) {
     console.error(error);
     if (current === doc) warn("I can show this PDF, but I couldn't read its text.");
@@ -400,6 +402,7 @@ const actions = {
     else if (located.idea) message = `${word} the main idea on page ${page}.`;
     else if (!sure || located.closest) message = `${word} the closest match on page ${page}: “${shorten(text)}”`;
     else if (all.length > 1) message = `${word} on page ${page}. Those words appear ${all.length} times.`;
+    if (located.unread && command.everywhere) message += ` I only had time to check ${plural(read.pages.length - located.unread, 'page')}.`;
     if (chosen.length === 1 && all.length > 1) choice = { options: all.slice(0, sure ? undefined : 5), index: all.indexOf(chosen[0]), before, made, word, all: sure };
     return { done: true, message };
   },
@@ -939,7 +942,7 @@ async function locateWithin(read, { readings, within, about }) {
   }
   const target = readings?.[0]?.target ?? '';
   if (about) try {
-    const found = await meanings.find(read, target, { kind: 'sentence', from: viewer.pageInView(), pages: ranges });
+    const found = await meanings.find(read, target, { kind: 'sentence', from: viewer.pageInView(), here: () => viewer.pageInView(), pages: ranges });
     const places = found.places.filter(({ score, start }) => score >= 0.45 && ranges.some((range) => start >= range.start && start < range.end)).slice(0, 1);
     if (places.length) return { places, options: { ...within, all: false }, sure: false };
   } catch (error) { console.error(error); }
@@ -954,14 +957,14 @@ async function locate(read, command) {
   if (!about || command.unsure || (command.loose && !about.named)) return words;
   let found;
   const pages = command.everywhere ? undefined : (about.page ? pagesNamed(read, about.page) : viewer.pagesShown()).map((page) => read.pages[page - 1]);
-  try { found = await meanings.find(read, about.topic, { kind: about.kind, from: viewer.pageInView(), ...(pages && { pages }) }); } catch (error) {
+  try { found = await meanings.find(read, about.topic, { kind: about.kind, from: viewer.pageInView(), here: () => viewer.pageInView(), ...(pages && { pages }) }); } catch (error) {
     console.error(error);
     return words;
   }
   const places = found.places.filter(({ score }) => about.named || score >= 0.45).map(({ start, end, score }) => ({ start, end, score }));
   if (words.places && !about.named) places.unshift(...words.places.filter((place) => !places.some((p) => p.start < place.end && place.start < p.end)).slice(0, 2));
-  if (places.length) return { places, options: { color: about.color, all: about.all }, sure: false };
-  const partly = found.unread ? ` I only had time to check the ${plural(read.pages.length - found.unread, 'nearest page')}. Try again, or say which page.` : '';
+  if (places.length) return { places, options: { color: about.color, all: about.all }, sure: false, unread: found.unread };
+  const partly = found.unread ? ` I only had time to check ${plural(read.pages.length - found.unread, 'page')}. Try again, or say which page.` : '';
   return { message: about.named ? `I couldn't find anything about “${shorten(about.topic)}”${about.page ? ` on page ${about.page}` : command.everywhere ? ' in this PDF' : ' on this page'}.${partly}` : words.message ?? notFound(read, command.readings, command.everywhere) };
 }
 
@@ -1243,8 +1246,11 @@ async function showWord(word, wantsOpposite, writeIt) {
   const read = current?.read;
   const find = () => { const { places, sure } = current?.read ? locateWords(current.read, { readings: [{ target: word }] }) : {}; return places && sure ? nearest(current.read, places) : null; };
   const place = find();
-  const sentence = place && neighbour(current.read, place, 0, 'sentence');
-  const senses = await define(word, sentence ? current.read.text.slice(sentence.start, sentence.end).replace(/\s+/g, ' ') : '', meanings);
+  // Not on this page? Then its sentence on another page still tells which meaning is asked for.
+  const other = place || !read ? null : locateWords(read, { readings: [{ target: word }], everywhere: true });
+  const used = place ?? (other?.sure && other.places ? nearest(read, other.places) : null);
+  const sentence = used && neighbour(read, used, 0, 'sentence');
+  const senses = await define(word, sentence ? read.text.slice(sentence.start, sentence.end).replace(/\s+/g, ' ') : '', meanings);
   const around = sentence ? read.text.slice(sentence.start, sentence.end).replace(/\s+/g, ' ') : '';
   const known = prep.word([word.toLowerCase(), ...wordForms(await grammar(), word)], viewer.pageInView()); // what the teacher prepared
   const listed = await holding(read, listedMeaning(word));
@@ -1294,7 +1300,7 @@ async function showWord(word, wantsOpposite, writeIt) {
   if (writeIt && !wantsOpposite && place && known?.synonym) return { done: true, message: await noteByWord(place, `= ${known.synonym}`, `${word} = ${known.synonym}`, (page) => `Wrote “= ${known.synonym}” by “${word}” on page ${page}.`) };
   if (writeIt && place && senses.length) {
     // "Synonym for damp" while teaching: write the best one by the word. The others stay on the buttons.
-    const best = wantsOpposite ? [against].filter(Boolean) : (await holding(read, Promise.all(senses.filter(({ part }) => part === senses[0].part).slice(0, 3).map((sense) => everyday(synonymsOf(sense), word))))).find((list) => list.length)?.slice(0, 2) ?? [];
+    const best = wantsOpposite ? [against].filter(Boolean) : (await holding(read, Promise.all(senses.filter(({ part }) => part === senses[0].part).slice(0, 4).map((sense) => everyday(synonymsOf(sense), word))))).find((list) => list.length)?.slice(0, 2) ?? [];
     if (best.length) {
       const sign = wantsOpposite ? '≠' : '=', words = best.join(', ');
       return { done: true, message: await noteByWord(place, `${sign} ${words}`, `${word} ${sign} ${words}`, (page) => `Wrote “${sign} ${words}” by “${word}” on page ${page}.`) };
@@ -1611,8 +1617,9 @@ const prep = createPrep({
     for (const until = Date.now() + 60000; doc.unread.has(page) && Date.now() < until && doc === current;) await sleep(200); // a scan
     warmAi();
     if ((await desktop.ai.status()).ready) for (const until = Date.now() + 30000; !aiIsOn() && Date.now() < until && doc === current;) await sleep(200);
-    const words = await suggestWords(doc, page), { read } = doc, parts = passageOf(read, page);
-    if (!words) return null;
+    const words = await Array.fromAsync(suggestWords(doc, page));
+    if (doc !== current) return null;
+    const { read } = doc, parts = passageOf(read, page);
     const ideas = [];
     for (const part of parts) {
       if (unitsOf(read.text, part, 'sentence').length < 2) continue;
@@ -1622,9 +1629,9 @@ const prep = createPrep({
     return { words, ideas };
   },
 });
-/** Words of a page that students may not know, each with an easy meaning. Null if the PDF was closed. */
-async function suggestWords(doc, page) {
-  const { read } = doc, parts = passageOf(read, page);
+/** The words of a page that are worth learning, without their meanings. */
+async function chooseWords({ read }, page) {
+  const parts = passageOf(read, page);
   const rare = (await Promise.all(parts.map((part) => rareWords(read.text, part)))).flat();
   const key = (await Promise.all(parts.map((part) => keyWords(read.text, part, meanings)))).flat().sort((x, y) => y.fit - x.fit);
   // The book may name its key words itself. After those come words that students may not know: no "walk" or "school".
@@ -1636,13 +1643,17 @@ async function suggestWords(doc, page) {
   for (const one of [...named.map((word) => ({ word, forms: wordForms(nlp, word) })), ...others]) {
     if (chosen.length < PREPARED && !chosen.some((old) => old.forms.some((form) => one.forms.includes(form)))) chosen.push(one);
   }
-  const words = [];
+  return chosen;
+}
+/** Words of a page that students may not know, one by one, each with an easy meaning. Stops if the PDF is closed. */
+async function* suggestWords(doc, page, chosen) {
+  const { read } = doc, parts = passageOf(read, page);
+  chosen ??= await chooseWords(doc, page);
   for (const { word, forms, start, end } of chosen) {
-    if (doc !== current) return null;
+    if (doc !== current) return;
     const at = start === undefined ? parts.map((part) => read.text.slice(part.start, part.end).toLowerCase().indexOf(word.toLowerCase()) + part.start).find((place, i) => place >= parts[i].start) : start;
-    words.push({ word, ...await easyMeaning(word, at === undefined ? '' : sentenceOf(read, { start: at, end: end ?? at + word.length })), forms, ok: false });
+    yield { word, ...await easyMeaning(word, at === undefined ? '' : sentenceOf(read, { start: at, end: end ?? at + word.length })), forms, ok: false };
   }
-  return words;
 }
 /** The main idea that the teacher ticked for a paragraph, or null. */
 function preparedIdea(read, part) {
@@ -1730,9 +1741,9 @@ const activities = createActivities({
     const nth = whole.length === 1 ? countedParagraphs(read.text, read.pages[pageOf(read, whole[0]) - 1]).findIndex(({ start }) => start === whole[0].start) + 1 : 0;
     return { sentences, message: message ?? '', name: nth ? `paragraph ${nth}` : 'the passage' };
   },
-  async write(sentences) {
+  async write(sentences, some) {
     warmAi();
-    return aiIsOn() ? checkQuestions(await askQuestions(sentences.join(' ')), sentences) : [];
+    return aiIsOn() ? checkQuestions(await askQuestions(sentences.join(' '), (made) => some(checkQuestions(made, sentences))), sentences) : [];
   },
   /** Without the AI model: a sentence of the passage with a word left out. */
   async gaps(sentences) {
@@ -1746,17 +1757,25 @@ const activities = createActivities({
       return question.includes('______') ? [{ question, answer: word, sentence: at, gap: true }] : [];
     });
   },
-  /** The words that were prepared and asked about. Too few? Then harder words of this page as well. */
-  async words() {
+  /** What the choices of a quiz can be, and then the words that were prepared and asked about, one by one. Too few? Then harder words of this page as well. */
+  async* words() {
     const doc = current, page = viewer.pageInView();
     await readHere(doc);
-    const list = [], add = (word, meaning) => { if (word && meaning && !list.some((one) => one.word.toLowerCase() === word.toLowerCase()) && !new RegExp(`\\b${word.replace(/[^\p{L}\p{N} ]/gu, '.')}`, 'iu').test(meaning)) list.push({ word: word.toLowerCase(), meaning: meaning[0].toUpperCase() + meaning.slice(1) }); };
-    for (const { word, meaning } of prep.learned(page)) add(word, meaning);
-    for (const [word, meaning] of learnt) add(word, meaning);
-    if (list.length < 4) for (const { word, meaning } of (doc.suggested ??= new Map()).get(page) ?? await suggestWords(doc, page).then((words) => { if (words?.length) doc.suggested.set(page, words); return words ?? []; })) add(word, meaning);
-    if (doc !== current) return { list: [], others: [] };
-    const content = (await Promise.all(passageOf(doc.read, page).map((part) => keyWords(doc.read.text, part, meanings)))).flat().map(({ start, end }) => doc.read.text.slice(start, end).toLowerCase());
-    return { list, others: content };
+    const seen = new Set();
+    const good = ({ word, meaning }) => {
+      if (!word || !meaning || seen.has(word.toLowerCase()) || new RegExp(`\\b${word.replace(/[^\p{L}\p{N} ]/gu, '.')}`, 'iu').test(meaning)) return [];
+      seen.add(word.toLowerCase());
+      return [{ word: word.toLowerCase(), meaning: meaning[0].toUpperCase() + meaning.slice(1) }];
+    };
+    const known = mix([...prep.learned(page), ...[...learnt].map(([word, meaning]) => ({ word, meaning }))].flatMap(good));
+    const key = (await Promise.all(passageOf(doc.read, page).map((part) => keyWords(doc.read.text, part, meanings)))).flat();
+    const kept = (doc.suggested ??= new Map()).get(page), found = [];
+    const chosen = known.length >= 4 ? [] : kept ?? await chooseWords(doc, page);
+    yield { others: [...[...known, ...chosen].map(({ word }) => word.toLowerCase()), ...key.map(({ start, end }) => doc.read.text.slice(start, end).toLowerCase())] };
+    yield* known;
+    if (known.length >= 4) return;
+    for await (const one of kept ?? suggestWords(doc, page, chosen)) { found.push(one); yield* good(one); }
+    if (doc === current && found.length) doc.suggested.set(page, found);
   },
 });
 draggable($('timer'));
@@ -2082,12 +2101,18 @@ $('command-form').onsubmit = async (event) => {
   $('command').select();
   show(await carryOut(text));
 };
-let pageTimer;
+let pageTimer, preparedAt = 0;
 viewer.scroller.onscroll = () => {
   showPageNumber();
   viewer.checkLight();
   clearTimeout(pageTimer);
-  pageTimer = setTimeout(() => current && store(), 800); // so that the PDF opens at the same page next time
+  pageTimer = setTimeout(() => {
+    if (!current) return;
+    store(); // so that the PDF opens at the same page next time
+    // The pages around this one are read ahead, but not while the app rests.
+    const doc = current, page = viewer.pageInView();
+    if (doc.prepared && page !== preparedAt && !resting) { preparedAt = page; meanings.prepare(doc.read, () => (current === doc ? viewer.pageInView() : 1)).catch((error) => console.error(error)); }
+  }, 800);
 };
 
 document.addEventListener('keydown', (event) => {

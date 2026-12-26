@@ -49,10 +49,10 @@ async function load(root, processor) {
   };
   return {
     on: llama.gpu || 'processor',
-    async chat(system, user, schema, { maxTokens, signal }) {
+    async chat(system, user, schema, { maxTokens, signal, onText }) {
       const chat = new LlamaChatSession({ contextSequence: sequences.get(system), systemPrompt: system });
       try {
-        const text = await chat.prompt(user, { temperature: 0, grammar: await grammarOf(schema), maxTokens, signal, budgets: { thoughtTokens: 0 } });
+        const text = await chat.prompt(user, { temperature: 0, grammar: await grammarOf(schema), maxTokens, signal, ...(onText && { onTextChunk: onText }), budgets: { thoughtTokens: 0 } });
         const from = text.indexOf('{');
         return JSON.parse(from < 0 || !/^\s*\{/.test(text) ? `{${text}` : text);
       } finally { chat.dispose({ disposeSequence: false }); }
@@ -84,8 +84,15 @@ const jobs = {
   explain({ said, topic, kind }, signal) {
     return ai.then(({ chat }) => chat(EXPLAIN, `${topic ? `Topic: ${topic}\n` : ''}The teacher said: ${said.join(' ').slice(-3500)}`, drawingSchema(kind), { maxTokens: 700, signal })).then(asLines);
   },
-  questions({ passage }, signal) {
-    return ai.then(({ chat }) => chat(QUESTIONS, `Passage: ${passage.slice(0, 3600)}`, questionsSchema, { maxTokens: 420, signal })).then(({ questions }) => questions);
+  /** `some` gets the questions that are finished, so that the class can begin with the first one. */
+  questions({ passage }, signal, some) {
+    let written = '', finished = 0;
+    const onText = (chunk) => {
+      written += chunk;
+      const made = [...written.matchAll(/\{\s*"question"\s*:\s*"(?:[^"\\]|\\.)*"\s*,\s*"answer"\s*:\s*"(?:[^"\\]|\\.)*"\s*\}/g)];
+      if (made.length > finished) { finished = made.length; some(made.map(([one]) => JSON.parse(one))); }
+    };
+    return ai.then(({ chat }) => chat(QUESTIONS, `Passage: ${passage.slice(0, 3600)}`, questionsSchema, { maxTokens: 420, signal, onText })).then(({ questions }) => questions);
   },
   meaning({ word, sentence }, signal) {
     return ai.then(({ chat }) => chat(MEANING, `Sentence: ${sentence.slice(0, 500) || word}\nWord: ${word}`, meaningSchema, { maxTokens: 40, signal }));
@@ -127,7 +134,7 @@ port.on('message', async ({ data: { type, id, root, processor, job, ask } }) => 
     queue = queue.then(async () => {
       if (stop.signal.aborted) return send({ type: 'answer', id, answer: null });
       const from = Date.now();
-      try { send({ type: 'answer', id, answer: await jobs[job](ask, stop.signal), took: Date.now() - from }); } catch (error) { if (!stop.signal.aborted) console.error(error); send({ type: 'answer', id, answer: null }); }
+      try { send({ type: 'answer', id, answer: await jobs[job](ask, stop.signal, (answer) => send({ type: 'part', id, answer })), took: Date.now() - from }); } catch (error) { if (!stop.signal.aborted) console.error(error); send({ type: 'answer', id, answer: null }); }
     }).finally(() => running.delete(id));
   }
 });
