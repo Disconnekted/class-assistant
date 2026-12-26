@@ -20,6 +20,9 @@ const MIME = {
 };
 const PAGE = 'app://main/src/renderer/index.html';
 
+// Chromium may never move the microphone level in Windows, which every other app shares. Its own list has the name with a k.
+app.commandLine.appendSwitch('disable-features', 'WebRtcAllowInputVolumeAdjustment,kWebRtcAllowInputVolumeAdjustment');
+
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);

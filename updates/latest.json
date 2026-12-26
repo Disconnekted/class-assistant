@@ -1,7 +1,7 @@
 {
-  "version": "0.19.0",
+  "version": "0.19.1",
   "needs": 1,
-  "notes": "New: Prepare. Before class it suggests key words, easy meanings and main ideas for your pages. Tick what is right, and class uses it.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.19.0.update",
-  "sha256": "adcfa6337212500b30fd9bffb5e06849cded2a8ab4cc4d74f324b27d22400fa8"
+  "notes": "The app no longer changes the microphone level in Windows, so Discord and other apps are left alone. Quiet voices are made louder inside the app only.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.19.1.update",
+  "sha256": "4177a1499a79f5fe65368980216b80c375747b05768defc2617439496633eee4"
 }

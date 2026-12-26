@@ -3,7 +3,8 @@
 export async function openMicrophone(deviceId, onSamples) {
   const stream = await navigator.mediaDevices.getUserMedia({
     // The usual clean-up is made for a headset. It can remove a voice from across a room, so it stays off.
-    audio: { deviceId: deviceId ? { exact: deviceId } : undefined, channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true },
+    // Automatic volume moves the level of the microphone in Windows itself, for every other app too. voice-gate.js does it instead.
+    audio: { deviceId: deviceId ? { exact: deviceId } : undefined, channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
   });
   const context = new AudioContext({ sampleRate: 16000 });
   try {

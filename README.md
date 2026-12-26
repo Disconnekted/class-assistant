@@ -19,6 +19,8 @@ A Windows app that keeps PDFs, marks them by hand, and carries out typed or spok
 - `meaning.mjs`, `meaning-worker.mjs`, `word-pieces.mjs`: finds the sentence about a topic, on this computer.
 - `timer.mjs`: the countdown ("Give them five minutes"). The spotlight is `light` in `viewer.mjs`.
 - `reader.mjs`: reads a place aloud with a Windows voice, and tells its own voice from "stop".
+- `prep.mjs`: lesson prep: suggests key words, easy meanings and main ideas, and keeps what the teacher ticked.
+- `src/voice-gate.js`: silences chatter and raises a quiet voice, on the copy of the sound only. The app must never move the microphone level in Windows.
 - `mistakes.mjs`: the "Mistake" button on each heard line; the reports stay in `mistakes.json` on the PC.
 - `scans.mjs`: reads scanned pages (kept in the library as `scans.json`). `answers.mjs`: finds a question and the space for its answer.
 - `tasks.mjs`: hears homework and dates. `task-list.mjs`: the list. Marks are made at once with "Show another"; only deleting asks first (`app.mjs`).

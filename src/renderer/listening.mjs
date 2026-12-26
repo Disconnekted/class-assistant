@@ -7,6 +7,7 @@ const { speech } = window.desktop;
 export class Listener {
   state = 'off'; // off, starting, on
   #microphone = null;
+  #turn = 0; // one more for each start, so that a microphone that opens late is let go
 
   /** @param events {onState(state), onLevel(0 to 1), onSpeaking(yes), onHeard({id, text, teacher}), onLearning(part), onLearned(voice), onCorrected({id, voice, usual, ease}), onProgress({step, part}), onFetched(), onProblem(text)} */
   constructor(events) {
@@ -19,23 +20,27 @@ export class Listener {
   start(deviceId) {
     if (this.state !== 'off') return;
     this.deviceId = deviceId;
+    this.#turn++;
     this.#set('starting');
     speech.start();
   }
 
   async #open() {
+    const turn = this.#turn;
     try {
       const microphone = await openMicrophone(this.deviceId, (samples) => {
         speech.audio(samples);
         let sum = 0;
         for (const sample of samples) sum += sample * sample;
-        this.events.onLevel(Math.min(1, Math.sqrt(sum / samples.length) * 9));
+        // A quiet microphone still moves the meter: -65 dB is empty and -20 dB is full.
+        this.events.onLevel(Math.min(1, Math.max(0, (10 * Math.log10(sum / samples.length + 1e-9) + 65) / 45)));
       });
-      if (this.state !== 'starting') return microphone.close();
+      if (this.state !== 'starting' || turn !== this.#turn || this.#microphone) return microphone.close();
       this.#microphone = microphone;
       microphone.lost(() => { this.stop(); this.events.onProblem('The microphone was disconnected, so I stopped listening.'); });
       this.#set('on');
     } catch (error) {
+      if (turn !== this.#turn) return;
       this.stop();
       const blocked = error.name === 'NotAllowedError' && await speech.microphone().catch(() => 'unknown');
       this.events.onProblem({
