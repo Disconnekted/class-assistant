@@ -1,6 +1,7 @@
 import { answerNotes, choiceIn, drawn, FINE, findQuestion } from './answers.mjs';
 import { aiIsOn, askMeaning, onAi, restAi, warmAi } from './ai.mjs';
 import { createBoard } from './board.mjs';
+import { createReader, readAloudWish } from './reader.mjs';
 import { createTimer } from './timer.mjs';
 import { createMistakes } from './mistakes.mjs';
 import { createClasses } from './classes.mjs';
@@ -79,6 +80,7 @@ async function showHome() {
   history.closePdf();
   marks = []; choice = null; asks = []; paragraph = unfinished = null; closeFind();
   showAsk();
+  reader.stop();
   showPdfControls(false);
   await (await classes).draw();
 }
@@ -142,6 +144,7 @@ async function openPdf({ id, name, bytes, classId, marks: saved = [], page = 1 }
   marked = waitingNote = null;
   talked = [];
   board.leave();
+  reader.forget();
   meanings.forget();
   history.closePdf();
   marks = saved; choice = null; asks = []; paragraph = unfinished = null; closeFind();
@@ -1065,6 +1068,8 @@ async function carryOut(input, options) {
     const yes = YES_DELETE.test(reply) || (soon && YES.test(reply) && !(options?.spoken && /^(?:sure|okay|ok)\b/i.test(reply))), no = KEEP.test(reply) || (soon && NO.test(reply));
     if (yes || no) { answerAsk(yes); return { done: 1, heard: 1, messages: [$('message').textContent] }; }
   }
+  const reading = reader.control(input);
+  if (reading) return { done: 1, heard: 1, messages: [reading] };
   const timed = timer.take(input);
   if (timed) return { done: 1, heard: 1, messages: [timed.message] };
   rememberPage();
@@ -1079,6 +1084,8 @@ async function carryOut(input, options) {
     await viewer.settled();
   }
   if (doc !== current) return { done: 0, heard: 0, messages: [] };
+  const aloud = !board.isOpen && readAloudWish(input);
+  if (aloud) { await doc.reading; await viewer.settled(); const { done, message } = await readAloud(aloud, options); return { done: done ? 1 : 0, heard: 1, messages: [message] }; }
   const { text: words, message: missing, everywhere } = plainWords(input, options);
   noteParagraph(words);
   const { commands, message } = parseInstruction(words, options);
@@ -1427,7 +1434,11 @@ const listener = new Listener({
     $('level').style.setProperty('--loud', level.toFixed(2));
   },
   onSpeaking(yes) { if (yes) used(); },
-  onHeard(heard) { turn = turn.then(() => respond(heard)).catch((error) => console.error(error)); },
+  onHeard(heard) {
+    // The microphone hears the reading voice too.
+    if (reader.talking) { if (reader.on && !reader.paused) { const did = reader.control(heard.text); if (did) say(did); return; } if (reader.isOwn(heard.text)) return; }
+    turn = turn.then(() => respond(heard)).catch((error) => console.error(error));
+  },
   onProgress({ step: stage, part }) {
     $('speech-progress').value = stage === 'download' ? part * 0.8 : 0.8 + part * 0.2;
     $('speech-setup-text').textContent = stage === 'download' ? `Downloading… ${Math.round(part * 100)}%` : 'Unpacking. This takes a minute or two.';
@@ -1510,6 +1521,42 @@ desktop.teachers.read().then((saved) => { teachers = saved; showTeachers(); });
 let lastSaid = null; // {text, time}: what anyone said before this, for "write that down"
 
 const timer = createTimer({ $ });
+const reader = createReader({
+  $,
+  show(sentence) {
+    clearTimeout(pointing);
+    found = sentence && { places: [sentence.boxes], boxes: [sentence.boxes], index: 0 };
+    refresh();
+    if (sentence) viewer.reveal(sentence.boxes[0]);
+  },
+});
+
+/** Reads a place aloud: "paragraph two", "this page", "it". */
+async function readAloud(what, options) {
+  const { read } = current;
+  const page = viewer.pageInView();
+  let places, message = "I couldn't find that part on this page.";
+  if (/^(?:(?:it|this|that)|(?:the|this)\s+(?:whole\s+)?(?:page|passage|text))$/i.test(what)) {
+    const last = /^(?:it|this|that)$/i.test(what) && rangeOf(lastMarked()), here = talkedAbout?.page === page && /^(?:it|this|that)$/i.test(what);
+    const blocks = countedParagraphs(read.text, read.pages[page - 1]).filter(({ start, end }) => !TASK.test(read.text.slice(start, end)));
+    const again = reader.last;
+    places = /^(?:it|that)$/i.test(what) && again && viewer.pagesShown().includes(pageOf(read, again)) ? [again] : last ? [last] : here ? countedParagraphs(read.text, read.pages[page - 1]).slice(talkedAbout.index, talkedAbout.index + 1) : blocks;
+  } else {
+    const { text, message: missing } = plainWords(`highlight ${what}`, options);
+    noteParagraph(what);
+    const [command] = parseInstruction(text).commands;
+    if (missing) message = missing; else if (command?.place) { const located = await holding(read, locatePlace(read, command.place)); places = located.places; message = located.message ?? message; }
+  }
+  // Whole sentences, except where only a line or a title was asked for.
+  const sentences = (places ?? []).flatMap((place) => { const inside = unitsOf(read.text, place, 'sentence'); return inside.length ? inside : [place]; })
+    
+    .map(({ start, end }) => ({ start, end, text: read.text.slice(start, end), boxes: boxesFor(read, { start, end }) })).filter(({ text, boxes }) => /\p{L}/u.test(text) && boxes.length);
+  if (!sentences.length) return { done: false, message };
+  viewer.light(null);
+  if (!await reader.start(sentences)) return { done: false, message: 'Windows has no English voice yet. Add one in Settings > Time & language > Speech, then open Class Assistant again.' };
+  return { done: true, message: 'Reading aloud. Say “stop” or press Esc to end it.' };
+}
+
 const mistakes = createMistakes({ desktop, $, say });
 async function respond({ id, text, teacher }) {
   if (!current) return;
@@ -1557,7 +1604,7 @@ async function respond({ id, text, teacher }) {
 async function isMeant(text) {
   const soon = (said) => said && Date.now() - said.time < PAUSE;
   if (asks.length) return YES_DELETE.test(text.trim()) || KEEP.test(text.trim()); // a student's "yes" deletes nothing
-  return Boolean(soon(unfinished) || soon(waitingNote) || (board.busy && text.split(/\s+/).length > 4) || timer.wants(text) || board.wants(text) || parseInstruction(text, { spoken: true }).commands.some(({ action }) => action !== 'ignore'));
+  return Boolean(soon(unfinished) || soon(waitingNote) || (board.busy && text.split(/\s+/).length > 4) || timer.wants(text) || readAloudWish(text) || board.wants(text) || parseInstruction(text, { spoken: true }).commands.some(({ action }) => action !== 'ignore'));
 }
 
 /** "Um, I think it's the back legs?" is written down as "the back legs". */
@@ -1816,7 +1863,7 @@ viewer.scroller.onscroll = () => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key === 'F11') { event.preventDefault(); return document.body.classList.contains('class-view') ? leaveClassView() : enterClassView(); }
-  if (event.key === 'Escape') { closeFind(); if (viewer.light(null)) return; return leaveClassView(); }
+  if (event.key === 'Escape') { if (reader.on) return reader.stop(); closeFind(); if (viewer.light(null)) return; return leaveClassView(); }
   if (!event.ctrlKey && !event.metaKey) return;
   const key = event.key.toLowerCase();
   const typing = event.target.matches('textarea, .wanted') || (event.target === $('command') && $('command').value);

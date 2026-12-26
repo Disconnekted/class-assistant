@@ -1,7 +1,7 @@
 {
-  "version": "0.17.0",
+  "version": "0.18.0",
   "needs": 1,
-  "notes": "Focus on paragraph 2 dims the rest of the page. Give them five minutes shows a countdown. Drawings join a sentence you paused in.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.17.0.update",
-  "sha256": "17ba98e162f27b00bdeeeb649a3fbdaf83fc90f8a7063411f60a9b2875602b9e"
+  "notes": "Read paragraph 2 aloud: the app reads it with the voice in Windows and highlights each sentence. Say stop to end it.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.18.0.update",
+  "sha256": "613a2a52438c0674938a798a4ed6d678b029f4f3f696facb0a994be978477be1"
 }
