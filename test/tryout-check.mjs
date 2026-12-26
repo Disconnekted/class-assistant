@@ -142,7 +142,27 @@ const LINES = [
   ['Let me explain why people like fast food.', /^Listening/], ["People like fast food because it's addicting.", /drawing/], ['Remove people like fast food.', /^Took out/],
   ['These man made', /drawing/], ['Things are artificial.', /drawing/, async () => { const all = await boxesNow(); assert.match(all, /man made things are artificial/i); assert.doesNotMatch(all, /man made(?: ;|$)/i); }],
   ["That's it.", /^Finished/], ['Close the board.', /^Closed/],
+  // The fourth try-out: the paragraph said first, and a photo that was not for children.
+  '13. The paragraph before the words',
+  ['Delete all.', null], ['Delete it.', /^Deleted/, () => total(0)],
+  ['Highlight third paragraph winter.', /^Highlighted/, () => last('highlight', 'winter')], ['Undo.', /^Undid/],
+  ['Third paragraph, highlights third paragraph winter.', /^Highlighted/, () => last('highlight', 'winter')], ['Undo.', /^Undid/],
+  ['In the third paragraph, highlight everything.', /^Highlighted/, () => last('highlight', 'On the other hand')], ['Undo.', /^Undid/],
+  ['Highlight everything in paragraph two.', /^Highlighted/, () => last('highlight', 'Some students believe')], ['Undo.', /^Undid/],
+  ['Underline third paragraph all transition words.', /^Underlined [2-9]/, () => last('underline', 'As a result')], ['Undo.', /^Undid/],
+  '14. Photos that suit children, or none',
+  ['Start a mind map about dragons.', /^Started/], ['Add a picture of a dragon.', /can't be sure.*small drawing/, async () => assert.equal(await photos(), 0)],
+  ['Add a picture of a frog.', /^Added a picture/, async () => assert.equal(await photos(), 1)], ['Take that picture away.', /^Removed the photo/, async () => assert.equal(await photos(), 0)],
+  ['Undo.', /^Undid/, async () => assert.equal(await photos(), 1)], ['Remove the picture of the frog.', /^Removed the photo/, async () => assert.equal(await photos(), 0)], ['Close the board.', /^Closed/],
 ];
+
+// Wikipedia itself is not asked in this test; whether a topic is fit is decided by the real code.
+await t.app.evaluate(({ ipcMain }) => {
+  const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  ipcMain.removeHandler('photo');
+  ipcMain.handle('photo', (_event, topic) => (/frog/i.test(topic) ? { picture: image, title: 'Frog', url: '' } : { unfit: true }));
+});
+const photos = () => t.page.locator('#board-sheet img').count();
 
 let lines = 0;
 const failed = [];

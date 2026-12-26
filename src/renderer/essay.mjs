@@ -58,7 +58,23 @@ export function nameParts(input, look) {
   return message ? { text, message } : { text };
 }
 
-/** "Underline at the second paragraph the transition words" is "underline the transition words in the second paragraph". */
+const THERE = `(?:(?:at|in|from|on|of)\\s+)?(?:the\\s+)?(?<where>${PARAGRAPH})`;
+const WHOLE = /^(?:absolutely\s+)?(?:everything|(?:all|the\s+whole)(?:\s+(?:of\s+)?(?:it|that|this|thing|paragraph|text|words))?)(?:\s+(?:in|inside|of)(?:\s+(?:it|that|there))?)?$/i;
+const LATER = /\b(?:highlight\w*|underlin\w*|circle|cross|remove|delete|undo|erase|go|turn|open|show|make|write|add|put|look|find|read|tell|give|start|stop|what|who|why|how|please|now|next|again|also|too|here|thanks?|thank|well|okay|ok|class|everyone|everybody|guys|quickly|slowly|carefully|instead|only|first|start|page)\b/i;
+const ONLY_COLOR = /^(?:(?:in|with|light|dark|bright)\s+)*(?:yellow|green|blue|pink|orange|red|purple|black|gr[ae]y|brown)$/i;
+/**
+ * "Underline (at) the second paragraph the transition words" is "underline the transition words in the second paragraph",
+ * and "in the third paragraph, highlight everything" is "highlight the third paragraph".
+ */
 export function placeLast(text) {
-  return text.replace(new RegExp(`\\b(highlight|underline|circle)\\s+(?:at|in|from|on)\\s+(?:the\\s+)?(${PARAGRAPH})[\\s,]+(?!(?:and|to|line|sentence)\\b)(\\S.*?)([\\s.!?]*)$`, 'i'), '$1 $3 in $2$4');
+  const unit = `(?:the\\s+)?(?:(?:${NTH}|${NUMBER})\\s+(?:${NUMBER}\\s+)?)?(?:lines?|sentences?|paragraphs?)\\b`;
+  // Only a few words, said in the same breath: never a second instruction, a page, a colour or "also".
+  let moved = text.replace(new RegExp(`\\b(?<verb>highlight|underline|circle)s?\\s+${THERE}(?:['’]s)?[\\s,:]+(?!(?:and|to|through|until|or|but|then|that|this|it|which|where|when|about|because|is|was|has|of|from|at|for|with|by|as|if|on|in)\\b|${unit})(?<what>[^\\s.!?;][^.!?;]*?)(?<end>[\\s.!?]*)$`, 'i'), (all, ...rest) => {
+    const { verb, where, what, end } = rest.at(-1);
+    if (what.split(/\s+/).length > 6 || LATER.test(what) || ONLY_COLOR.test(what)) return all;
+    return `${verb} ${what} in ${/^paragraph/i.test(where) ? '' : 'the '}${where}${end}`;
+  });
+  moved = moved.replace(new RegExp(`^${THERE}[\\s,.:]+(?=(?:highlight|underline|circle)\\b.*\\bin\\s+(?:the\\s+)?\\k<where>[\\s.!?]*$)`, 'i'), '');
+  moved = moved.replace(new RegExp(`\\b(?<verb>highlight|underline|circle)s?\\s+(?<what>\\S.*?)\\s+(?:in|of)\\s+(?:the\\s+)?(?<where>${PARAGRAPH})(?<end>[\\s.!?]*)$`, 'i'), (all, ...rest) => { const { verb, what, where, end } = rest.at(-1); return WHOLE.test(what.trim()) ? `${verb} ${where}${end}` : all; });
+  return moved.replace(new RegExp(`^(?<lead>.*?)${THERE}[\\s,.:]+(?:(?:and|please|can\\s+you|let['’]?s|now)\\s+)*(?<verb>highlight|underline|circle)s?\\s+(?<what>[^.!?]+?)(?<end>[\\s.!?]*)$`, 'i'), (all, ...rest) => { const { lead, where, verb, what, end } = rest.at(-1); return WHOLE.test(what.trim()) ? `${lead}${verb} ${where}${end}` : all; });
 }

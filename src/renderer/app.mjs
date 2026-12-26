@@ -836,13 +836,13 @@ function plainWords(input, options) {
   const [, named] = text.match(new RegExp(`\\bpage\\s+(${NUMBER})`, 'i')) ?? [];
   const page = (named && pagesNamed(read, toNumber(named))[0]) || viewer.pageInView() + (commands[0]?.action === 'page' && commands.length > 1 ? commands[0].step ?? 0 : 0);
   // Only when a part of the essay is all that is asked for: "highlight the human body" and "came to the conclusion that" are words on the page.
-  const { text: counted, message } = nameParts(placeLast(text), () => partsOn(page));
+  const placed = placeLast(text), { text: counted, message } = nameParts(placed, () => partsOn(page));
   const found = counted !== text && parseInstruction(counted, options).commands;
   const asSaid = commands.map((command) => JSON.stringify(command));
   const isPlace = found?.length && found.every((command) => {
     if (asSaid.includes(JSON.stringify(command))) return true; // "Highlight the introduction and underline theory"
     if (command.action === 'erase') return !command.about || parseInstruction(`highlight ${command.about}`).commands.every(({ place }) => place);
-    return command.action !== 'note' && !command.readings && !command.incomplete && !command.about;
+    return command.action !== 'note' && (!command.readings || (command.within && placed !== text)) && !command.incomplete && (!command.about || command.within);
   });
   return isPlace ? { text: counted, message, everywhere } : { text, everywhere };
 }
@@ -913,8 +913,8 @@ async function locatePlace(read, place) {
   return at(findPlace(read.text, range, place, countedParagraphs(read.text, range)), `I couldn't find that ${place.kind} on page ${nameOfPage(read, page)}.`);
 }
 
-/** Finds words in a place given by counting: "the word frog in paragraph 2, line 1". */
-async function locateWithin(read, { readings, within }) {
+/** Finds words in a place given by counting: "the word frog in paragraph 2, line 1", or the sentences there that mean the same. */
+async function locateWithin(read, { readings, within, about }) {
   const { places: ranges, message } = await locatePlace(read, within);
   if (!ranges) return { message };
   for (const { target, partial } of readings ?? []) {
@@ -922,7 +922,13 @@ async function locateWithin(read, { readings, within }) {
     const hit = findText(read.normalized, target, (at) => ranges.some((range) => at.start >= range.start && at.start < range.end));
     if (hit) return { places: hit.ranges.slice(0, 1), options: { ...within, all: false }, sure: true };
   }
-  return { message: `I couldn't find “${shorten(readings?.[0]?.target ?? '')}” in ${sayPosition(within.at)}.` };
+  const target = readings?.[0]?.target ?? '';
+  if (about) try {
+    const found = await meanings.find(read, target, { kind: 'sentence', from: viewer.pageInView(), pages: ranges });
+    const places = found.places.filter(({ score, start }) => score >= 0.45 && ranges.some((range) => start >= range.start && start < range.end)).slice(0, 1);
+    if (places.length) return { places, options: { ...within, all: false }, sure: false };
+  } catch (error) { console.error(error); }
+  return { message: `I couldn't find “${shorten(target)}” in ${sayPosition(within.at)}.` };
 }
 
 /** Finds the words that were said, or if they aren't there, the sentences that mean the same. */
@@ -1022,7 +1028,7 @@ const board = createBoard({
     if (!$('board').hidden) { $('word').hidden = $('lookup').hidden = $('marks').hidden = $('prep').hidden = true; $('panel').hidden = $('tasks').hidden && $('heard').hidden; }
     viewer.makeRoom(!$('board').hidden);
   } },
-  async findPicture(topic) { const found = await desktop.lookup(topic).catch(() => []); return found.find(({ picture }) => picture) ?? null; },
+  findPicture: (topic) => desktop.photo(topic).catch(() => null),
 });
 
 let talked = []; // the last things that were heard

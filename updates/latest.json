@@ -1,7 +1,7 @@
 {
-  "version": "0.19.1",
+  "version": "0.20.0",
   "needs": 1,
-  "notes": "The app no longer changes the microphone level in Windows, so Discord and other apps are left alone. Quiet voices are made louder inside the app only.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.19.1.update",
-  "sha256": "4177a1499a79f5fe65368980216b80c375747b05768defc2617439496633eee4"
+  "notes": "Photos are shown only of things that suit children, otherwise a small drawing or nothing. Say Remove the picture to take one away. Highlight third paragraph imagination now works.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.20.0.update",
+  "sha256": "e20413c324f97ae55c24cf545a867ddd2bc9c78f75f8d64513da421f6c964532"
 }

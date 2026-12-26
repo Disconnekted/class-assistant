@@ -7,6 +7,7 @@ const { pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { createLibrary, readSaved, writeSaved } = require('./library');
 const { createLookup } = require('./lookup');
+const { topicFits } = require('./photo-check');
 const { lookUpWord, howCommon } = require('./thesaurus');
 const { MODEL, isReady, tidySpeech } = require('./speech-model');
 const ai = require('./ai-model');
@@ -144,6 +145,8 @@ ipcMain.handle('words-common', (_event, lists) => howCommon(lists));
 
 const lookup = createLookup((url, options) => net.fetch(url, options));
 ipcMain.handle('lookup', (_event, topic) => lookup(String(topic)));
+ipcMain.handle('photo', (_event, topic) => lookup.photo(String(topic)));
+ipcMain.handle('photo-topic', (_event, topic) => topicFits(String(topic)));
 ipcMain.handle('open-link', (_event, url) => {
   if (new URL(url).protocol === 'https:') return shell.openExternal(url);
 });

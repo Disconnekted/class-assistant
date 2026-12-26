@@ -27,7 +27,22 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
   let explaining = null; // the id of the drawing of this explanation
   let ended = null; // the drawing finished last: {id, time}
   let waiting = null; // the words of an explanation that has nothing to draw yet
-  const loaded = desktop.boards.read().then((saved) => { boards = saved; });
+  const hasPhoto = () => Boolean(board && (board.photo || board.items.some(({ photo }) => photo)));
+  let lastPhoto = null; // the box that got the newest photo, or 'title'
+  const loaded = desktop.boards.read().then(async (saved) => {
+    boards = saved;
+    // Photos from before 0.20 were not checked. They go at once, and come back if a fresh one passes the check.
+    const old = boards.filter((one) => !one.photosChecked && (one.photo || one.items.some(({ photo }) => photo)));
+    const again = old.flatMap((one) => [one.photo && { id: one.id, words: one.title }, ...one.items.map((item) => item.photo && { id: one.id, item: item.id, words: item.text })]).filter(Boolean);
+    for (const one of old) { delete one.photo; for (const item of one.items) delete item.photo; one.photosChecked = true; }
+    if (old.length) (async () => {
+      for (const { id, item, words: topic } of again) {
+        const found = await findPicture(topic), one = boards.find((other) => other.id === id), to = item ? one?.items.find((other) => other.id === item) : one;
+        if (found?.picture && to && !to.photo) { to.photo = found.picture; if (board?.id === id) draw(); }
+      }
+      keep();
+    })();
+  });
 
   const keep = () => desktop.boards.write(boards.slice(-200)).catch(() => { if (!warned) warn("I couldn't keep that drawing. It will be gone when the app closes."); warned = true; });
   const mine = () => boards.filter((one) => one.pdf === pdf());
@@ -347,16 +362,30 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
       return { done: true, message: `Looking for a picture of ${of}…` };
     },
     place(found, { of, on }) {
-      if (!found) return { done: false, message: `I couldn't find a picture of ${of}.` };
+      if (!found) return { done: false, message: `I couldn't get a picture of ${of}. Check the internet connection.` };
       const name = capital(of.replace(/^(?:the|a|an|some)\s+/i, ''));
       if (!board) start({ kind: 'map', topic: name });
       let at = on ? find(on) : find(of);
       changeByHand(`the picture of ${of}`, (now) => {
-        if (at < 0 && isTitle(on ?? of)) { now.photo = found.picture; return; }
+        lastPhoto = 'title';
+        now.photosChecked = true;
+        if (at < 0 && isTitle(on ?? of)) { if (found.unfit) delete now.photo; else now.photo = found.picture; return; }
         if (at < 0) { at = now.items.length; now.items.push({ id: newId(), text: name, own: true, ...(now.kind === 'compare' && { side: 0 }), ...(now.kind === 'cause' && { after: at ? at - 1 : null }) }); }
-        now.items[at].photo = found.picture;
+        lastPhoto = now.items[at].id;
+        if (found.unfit) delete now.items[at].photo; else now.items[at].photo = found.picture;
       });
+      if (found.unfit) return { done: true, message: `I can't be sure that a photo of ${of} suits children, so I added ${pictureFor(name) ? 'a small drawing' : 'only the words'}.` };
       return { done: true, message: `Added a picture of ${of}, from Wikipedia (${found.title}).` };
+    },
+    /** "Remove the picture": the one named, or the newest. At once, because the class is looking at it. */
+    unpicture({ of, all }) {
+      if (all) { changeByHand('removing the photos', (now) => { delete now.photo; for (const item of now.items) delete item.photo; }); return { done: true, message: 'Removed the photos.' }; }
+      const has = [...board.items.keys()].filter((i) => board.items[i].photo);
+      const at = of ? find(of) : has.length ? (has.find((i) => board.items[i].id === lastPhoto) ?? has.at(-1)) : -1;
+      const onTitle = of ? isTitle(of) : board.photo && (lastPhoto === 'title' || !has.length);
+      if (onTitle ? !board.photo : !board.items[at]?.photo) return { done: false, message: of ? `There is no photo of ${of} on the board.` : 'There is no photo on the board.' };
+      changeByHand('removing a photo', (now) => { if (onTitle) delete now.photo; else delete now.items[at].photo; });
+      return { done: true, message: 'Removed the photo.' };
     },
   };
   const justFinished = () => Boolean(ended && ended.id === board?.id && Date.now() - ended.time < 180000);
@@ -371,7 +400,7 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     // "Under eating out, what was the second argument?" "That's right, show it."
     const about = board?.items.some((item) => item.hidden) ? readQuestion(text, { sides: board.kind === 'compare' ? board.sides : [], items: board.items }) : null;
     if (about !== null) question = { id: board.items[about].id, time: Date.now() };
-    const talk = readBoardTalk(text, { open: Boolean(board), finished: justFinished(), busy: Boolean(busy), spoken, isInstruction, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 || /^(?:both|the middle)$/i.test(words) });
+    const talk = readBoardTalk(text, { open: Boolean(board), photos: hasPhoto(), finished: justFinished(), busy: Boolean(busy), spoken, isInstruction, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 || /^(?:both|the middle)$/i.test(words) });
     if (talk?.do === 'continue' && talk.said && isInstruction(talk.said)) return null; // "Let's continue. Go to page five."
     if (talk && !(busy === 'explain' && talk.do === 'explain')) {
       if (spoken && talk.do === 'explain' && /^imagine\b/i.test(talk.said) && !talk.topic && isReading(text)) return null; // the first words of the passage
@@ -523,7 +552,7 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     goesOn: (text) => !busy && Boolean(readContinue(text)),
     /** Whether these words are for the board. */
     wants(text) {
-      const talk = readBoardTalk(text, { open: Boolean(board), finished: justFinished(), busy: Boolean(busy), spoken: true, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 });
+      const talk = readBoardTalk(text, { open: Boolean(board), photos: hasPhoto(), finished: justFinished(), busy: Boolean(busy), spoken: true, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 });
       return Boolean(talk) && (talk.do !== 'stop' || isStop(text)) && (talk.do !== 'continue' || Boolean(readContinue(text)) || /\bcontinue\b/i.test(text)); // "Got it" and "I'm not finished" are students' words too
     },
     get isOpen() { return Boolean(board); },

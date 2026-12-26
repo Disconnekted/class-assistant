@@ -48,6 +48,16 @@ const HIDE = all('(?:hide|cover(?:\\s+up)?)\\s+(?:the\\s+(?:word|box|idea|part)\
 const REVEAL = all('(?:reveal|show|uncover)\\s+(?:the\\s+(?:word|box|idea|part)\\s+)?(?<what>.+?)');
 const REMOVE = all('(?:remove|delete|erase|take\\s+(?:away|off|out)|cross\\s+out|get\\s+rid\\s+of)\\s+(?<what>.+?)(?:\\s+(?:from|on)\\s+the\\s+\\w+(?:\\s+\\w+)?)?');
 const RENAME = all('(?:change|rename)\\s+(?<what>.+?)\\s+(?:to|into)\\s+(?<to>.+?)');
+const PHOTO = '(?:picture|photo|image)', TAKE = '(?:remove|delete|erase|hide|clear|lose|get\\s+rid\\s+of|take\\s+(?:away|off|down|out))';
+const AWAY = "(?:\\s+(?:away|off|down|out|please|now|(?:from|off|on)\\s+the\\s+(?:board|screen|map|drawing)))*[\\s.!?]*$";
+const SOFT = "^\\W*(?:(?:okay|ok|oh|no|wait|sorry|please|and|now|so|then|let['’]?s|(?:can|could)\\s+you|quick(?:ly)?)[\\s,.!]+)*";
+const UNPICTURE = [
+  new RegExp(`${SOFT}(?:${TAKE}|take)\\s+(?:(?<all>all)\\s+(?:of\\s+)?)?(?:the\\s+|that\\s+|this\\s+|those\\s+|these\\s+)?(?:last\\s+|new\\s+)?${PHOTO}(?<many>s)?${AWAY}`, 'i'),
+  new RegExp(`${SOFT}(?:${TAKE}|take)\\s+(?:the\\s+|that\\s+|this\\s+)?${PHOTO}s?\\s+(?:of|for|from)\\s+(?:the\\s+|an?\\s+)?(?<what>[^.!?,]+?)${AWAY}`, 'i'),
+  new RegExp(`${SOFT}(?:${TAKE}|take)\\s+(?:the\\s+|that\\s+|this\\s+)(?<what>[^.!?,]+?)(?:['’]s)?\\s+${PHOTO}s?${AWAY}`, 'i'),
+];
+/** "Remove the picture", "take the dragon picture away", "remove all the pictures" */
+const readUnpicture = (text) => { const match = UNPICTURE.map((pattern) => text.match(pattern)).find(Boolean); return match && { do: 'unpicture', ...((match.groups.all || match.groups.many) && { all: true }), ...(match.groups.what && { of: clean(match.groups.what) }) }; };
 const PICTURE = all('(?:add|put|show|find|get|draw)\\s+(?:me\\s+|us\\s+)?(?:a|an|the|some)?\\s*(?:picture|photo|image)s?\\s+(?:of\\s+)(?<what>.+?)(?:\\s+(?:on|to|in|next\\s+to|beside|under|by)\\s+(?:the\\s+)?(?<where>.+?))?');
 const ADD = all('(?:add|write|put|include|we\\s+have|another\\s+(?:one|idea)\\s+is)\\s+(?:another\\s+(?:branch|idea|word|box|step|one)[\\s,:]*|an?\\s+(?:branch|idea|box|step)\\s+(?:called|for|about|saying)\\s+|(?:the\\s+)?(?:words?|ideas?|branch(?:es)?|steps?)\\s+)?(?<what>.+?)(?:\\s+(?:under|below|beneath|to|onto|on|in|next\\s+to|for|beside|as\\s+part\\s+of|inside)\\s+(?:the\\s+)?(?<where>[^,]+?))?');
 const ADD_TO = all('(?:under|for|to|next\\s+to|in|on\\s+the\\s+side\\s+of)\\s+(?:the\\s+)?(?<where>[^,]+?)[\\s,]+(?:add|write|put|we\\s+have)\\s+(?<what>.+?)');
@@ -64,7 +74,7 @@ const listOf = (text) => clean(text).split(/\s*,\s*(?:and\s+|then\s+)?|\s+and\s+
  *   teacher is explaining or brainstorming, and whether some words are on it.
  * @returns {object|null} {do: 'start' | 'explain' | 'stop' | 'turn' | 'show' | ...}
  */
-export function readBoardTalk(text, { open = false, finished = false, busy = false, spoken = false, has = () => false, isInstruction = () => false } = {}) {
+export function readBoardTalk(text, { open = false, photos = false, finished = false, busy = false, spoken = false, has = () => false, isInstruction = () => false } = {}) {
   let match;
   if (spoken && isPlan(text)) return null;
   if (busy && BACK.test(text)) return { do: open ? 'close' : 'stop' };
@@ -82,6 +92,7 @@ export function readBoardTalk(text, { open = false, finished = false, busy = fal
   const picture = text.match(PICTURE);
   if (picture && (open || /^\W*(?:\w+[\s,]+){0,3}?(?:add|put|draw)\b/i.test(text)) && !PDF_WORDS.test(text) && !(spoken && SCHOOL.test(text))) return { do: 'picture', of: clean(picture.groups.what), ...(picture.groups.where && !PLACE.test(picture.groups.where) && { on: clean(picture.groups.where) }) };
   if (!open) return null;
+  if (photos && (match = readUnpicture(text))) return match;
   if (DELETE.test(text)) return { do: 'delete' };
   if (CLOSE.test(text)) return { do: 'close' };
   if (FULL.test(text)) return { do: 'size', full: true };
@@ -91,7 +102,7 @@ export function readBoardTalk(text, { open = false, finished = false, busy = fal
   // "In home cooking, what was the first one? Can you tell me? That's right. Show the next one."
   const [final, ...earlier] = text.trim().split(/(?<=[.!?])\s+/).reverse();
   const before = earlier.reverse().join(' ');
-  if (spoken && before && !isInstruction(before) && !readBoardTalk(before, { open, busy, spoken, has }) && /\b(?:show|reveal|uncover)\b/i.test(final) && SHOW_NEXT.test(final)) return readBoardTalk(final, { open, busy, spoken, has });
+  if (spoken && before && !isInstruction(before) && !readBoardTalk(before, { open, photos, busy, spoken, has }) && /\b(?:show|reveal|uncover)\b/i.test(final) && SHOW_NEXT.test(final)) return readBoardTalk(final, { open, photos, busy, spoken, has });
   if (SHOW_NEXT.test(text) && !(spoken && /^\W*(?:(?:okay|ok|so|and|now|then|the|well|alright|right|good|great)[\s,.]+)*(?:next|first)\W*$/i.test(text))) return { do: 'next', ...(/\b(?:it|that\s+one|the\s+answer)\W*(?:please|now)?\W*$/i.test(text) && { asked: true }) };
   if (PDF_WORDS.test(text)) return null;
   if ((match = text.match(HIDE)) && has(match.groups.what)) return { do: 'hide', what: clean(match.groups.what) };

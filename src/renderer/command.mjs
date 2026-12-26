@@ -315,6 +315,12 @@ function readMark(style, lead, rest, spoken) {
   // "Find the part about lungs and highlight it"
   const earlier = /^\s*(?:it|that|this|them)\b[\s.,!]*(?:in\s+\w+)?[\s.,!]*$/i.test(rest) && lead.match(/\b(?:find|see|look\s+at|read|take)\s+(.+?)[\s,]*(?:\band\b|\bthen\b|,|\.)[\s,]*(?:\w+\s+){0,3}$/i);
   if (earlier) return readMark(style, '', `${earlier[1]} ${rest.replace(/^\s*(?:it|that|this|them)\b/i, '')}`, spoken);
+  // "Imagination in the third paragraph"
+  const inside = splitPosition(stripEnds(rest).replace(new RegExp(`[\\s,]+${FILLER}$`, 'i'), ''));
+  if (inside?.places.length === 1 && inside.places[0].at.paragraph && /^\S+(?:\s+\S+){0,5}$/.test(inside.words) && !/\b(?:and|about|says?|where|which|that|sentence|paragraph|line|part)\b/i.test(inside.words)) {
+    const words = inside.words.replace(/\s+(?:in|of|from|inside)$/i, '');
+    return [{ action: 'mark', style, readings: readingsOfClauses(words, start, spoken), ...colorIn(rest.match(/\b(?:in|with)\s+\w+[\s.!]*$/i)?.[0] ?? ''), within: { ...start, ...inside.places[0] }, ...(readMeaning(rest) && { about: { ...start, ...readMeaning(rest) } }) }];
+  }
   const found = readingsOfClauses(rest, start, spoken);
   const about = readMeaning(rest);
   return [found.length ? { action: 'mark', style, readings: found, ...(about && { about: { ...start, ...about } }) } : { action: 'mark', style, incomplete: true }];
