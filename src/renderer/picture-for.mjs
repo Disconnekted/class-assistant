@@ -1,7 +1,7 @@
 // Chooses the small picture beside some words on the board.
 import { PICTURES } from './pictures.mjs';
 
-const PLAIN = new Set('people person man woman day time water food place animal animals home house world person child children work big small eat drink go make good bad day night year air part'.split(' '));
+const PLAIN = new Set('people person man woman day time water food place animal animals home house world fast slow person child children work big small eat drink go make good bad day night year air part'.split(' '));
 const NOT = /\b(?:no|not|never|without|nothing|none|cannot|\w+n['’]t)\b/i;
 
 // "Rain falls", "plants store water" and "watch the video" are something you do, not autumn, a shop or a clock.

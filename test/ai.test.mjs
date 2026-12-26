@@ -124,3 +124,16 @@ test('words the teacher said in another form stay', () => {
   assert.deepEqual(texts(['It costs one hundred and five'], 'It costs one hundred and five.'), ['It costs one hundred and five']);
   for (const boxes of [['Hot water: burns', 'Cold water: feels nice'], ['Cold water: feels nice', 'Hot water: burns']]) assert.deepEqual(checkDrawing({ kind: 'compare', title: '', boxes }, ['Water can be hot or cold.', 'Hot water burns.', 'Cold water feels nice.'], { topic: 'water' }).sides, ['Hot water', 'Cold water']);
 });
+
+test('a side with an everyday word in its name only gets what is about it', () => {
+  const said = ['Playing at home is better because it is cheap and safe.', 'A ball can feed the fun of a whole street for years.', "So children who can't pay for a club still play well.", 'However, going out is exciting.', 'You go to new places.'];
+  const made = checkDrawing({ kind: 'compare', title: 'Playing', boxes: ['Playing home: Cheap and safe.', 'Playing home: A ball feeds the fun for years.', 'Going out: Exciting.', 'Going out: You go to new places.'] }, said);
+  assert.deepEqual(made.items.map(({ side }) => side), [0, 0, 1, 1]);
+});
+
+test('part of a side\'s name is no reason to move a box', () => {
+  const made = checkDrawing({ kind: 'compare', title: 'Life', boxes: ['Life in the city: Busy.', 'Life in the city: Many cinemas.', 'Life in the country: Calm.'] }, ['Life in the city is busy.', 'Life in the country is calm.', 'The city has many cinemas.']);
+  assert.deepEqual(made.items.map(({ side }) => side), [0, 0, 1]);
+  const eating = checkDrawing({ kind: 'compare', title: 'Dinner', boxes: ['Cooking: Costs less.', 'Eating out: No dishes.'] }, ['Cooking costs less.', 'When you eat out there are no dishes.']);
+  assert.deepEqual(eating.items.map(({ side }) => side), [0, 1]);
+});

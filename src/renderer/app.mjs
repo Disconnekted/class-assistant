@@ -2,7 +2,8 @@ import { answerNotes, choiceIn, drawn, FINE, findQuestion } from './answers.mjs'
 import { aiIsOn, askMeaning, onAi, restAi, warmAi } from './ai.mjs';
 import { createBoard } from './board.mjs';
 import { createClasses } from './classes.mjs';
-import { COLORS, parseInstruction, readPiece } from './command.mjs';
+import { COLORS, parseInstruction, readNote, readPiece } from './command.mjs';
+import { NUMBER, ORDINALS, toNumber } from './numbers.mjs';
 import { History } from './history.mjs';
 import { findGrammar, wordForms } from './language.mjs';
 import { Listener } from './listening.mjs';
@@ -15,8 +16,10 @@ import { boxesFor, nameOfPage, pagesNamed, readText, textRightEdge } from './pdf
 import { countedParagraphs, TASK, placesAt, neighbour, titleOf, unitsOf } from './places.mjs';
 import { openReader, pagesWithoutText, readScan } from './scans.mjs';
 import { createTaskList } from './task-list.mjs';
-import { addTools, placeAbove, placeFree, placeNote } from './tools.mjs';
+import { addTools, placeAbove, placeFree, placeHeading, placeNote } from './tools.mjs';
 import { nameSides } from './layout.mjs';
+import { essayParts, nameParts, placeLast } from './essay.mjs';
+import { isStop } from './board-talk.mjs';
 import { loadPdf, Viewer } from './viewer.mjs';
 import { define, findSynonyms, grammar, keyWords, rareWords } from './words.mjs';
 
@@ -343,7 +346,8 @@ function rangeOf(mark) {
   const page = read.pages[pagesOf(mark)[0] - 1];
   return findText(read.normalized, mark.text, (hit) => hit.start >= page.start && hit.start < page.end, 0)?.ranges[0] ?? null;
 }
-const lastMarked = () => marks.findLast((mark) => mark.text && mark.type !== 'note');
+/** The last words marked on a page that is on the screen. */
+const lastMarked = () => { const shown = viewer.pagesShown(); return marks.findLast((mark) => mark.text && mark.type !== 'note' && pagesOf(mark).some((page) => shown.includes(page))); };
 
 /** What each instruction does. Each returns {done?, message, ignore?}. */
 const actions = {
@@ -357,15 +361,10 @@ const actions = {
     if (!located.places) return { message: `${located.message}${unread.size ? ` I still have ${plural(unread.size, 'scanned page')} to read.` : ''}` };
     const { places, options, sure } = located;
     const { style } = command, word = DONE[style];
-    // Words that are only nearly right are not worth leaving the page for.
-    if (command.spoken && located.closest && !options.page && !options.all) {
-      const closest = nearest(read, places), here = viewer.pageInView();
-      if (Math.abs(pageOf(read, closest) - here) > 1) return { message: `I couldn't find “${shorten(options.target ?? '')}” on this page. The closest words are on page ${nameOfPage(read, pageOf(read, closest))}.` };
-    }
     const color = colorFor(style, options.color);
     const all = places.map((place) => ({ box: boxesFor(read, place)[0], page: nameOfPage(read, pageOf(read, place)), marks: marksFor(style, place, color) }));
     const isMarked = (option) => option.marks.every((mark) => mark.boxes && marks.some((m) => m.boxes && m.type === mark.type && !m.strike === !mark.strike && m.color === mark.color && mark.boxes.every((box) => m.boxes.some((other) => covers(other, box)))));
-    const chosen = options.all ? (sure ? all : all.filter((_, i) => i === 0 || places[i].score >= 0.45)) : [all[sure ? places.indexOf(nearest(read, places)) : 0]];
+    const chosen = options.all || (command.everywhere && sure) ? (sure ? all : all.filter((_, i) => i === 0 || places[i].score >= 0.45)) : [all[sure ? places.indexOf(nearest(read, places)) : 0]];
     const fresh = chosen.filter((option) => !isMarked(option));
     const { page, box } = chosen[0];
     viewer.reveal(box);
@@ -391,7 +390,7 @@ const actions = {
     const place = nearest(read, located.places);
     const boxes = boxesFor(read, place);
     viewer.reveal(boxes[0]);
-    pointAt([boxes]);
+    pointAt(located.counted ? located.places.map((one) => boxesFor(read, one)) : [boxes]);
     return { done: true, message: `Here, on page ${nameOfPage(read, pageOf(read, place))}.` };
   },
   async ignore() { return { ignore: true, message: '' }; },
@@ -399,12 +398,13 @@ const actions = {
   async scroll({ down }) { viewer.scroller.scrollBy({ top: viewer.scroller.clientHeight * (down ? 0.7 : -0.7), behavior: 'smooth' }); return { done: true, message: down ? 'Scrolled down.' : 'Scrolled up.' }; },
 
   /** Marks every verb, say, or the words that mean something. */
-  async markWords({ style, grammar: rule, synonymOf, every, scope, color, within }) {
+  async markWords({ style, grammar: rule, synonymOf, every, scope, color, within, pick, everywhere }) {
     const { read } = current;
     const inside = within && await holding(read, locatePlace(read, within));
     if (inside?.message) return inside;
     const range = inside ? inside.places[0] : scopeRange(read, scope);
     if (!range) return { message: `I couldn't find that ${scope.kind ?? 'page'}.` };
+    const ranges = scope.list ? scope.list.map((index) => scopeRange(read, { ...scope, index })).filter(Boolean) : everywhere ? read.pages : [range];
     let places, name;
     if (synonymOf) {
       places = await holding(read, findSynonyms(read.text, range, synonymOf, meanings));
@@ -420,13 +420,25 @@ const actions = {
       }
       places = places.filter((place) => place.sure || place.score >= 0.6).concat(places.slice(0, 1)).filter((place, i, all) => all.indexOf(place) === i);
     } else {
-      places = await holding(read, rule.rare ? rareWords(read.text, range) : rule.key ? keyWords(read.text, range, meanings) : grammar().then((nlp) => findGrammar(nlp, read.text, range, rule)));
+      places = (await holding(read, Promise.all(ranges.map((one) => (rule.rare ? rareWords(read.text, one) : rule.key ? keyWords(read.text, one, meanings) : grammar().then((nlp) => findGrammar(nlp, read.text, one, rule))))))).flat();
       name = rule.name;
       if (!places.length) return { message: `I found no ${name} there.` };
+      if (pick) {
+        // "The first transition word" is one in the passage, not one in the task above it.
+        const passage = scope.kind || inside ? [] : countedParagraphs(read.text, range).filter((part) => !TASK.test(read.text.slice(part.start, part.end)));
+        const told = places.filter((place) => passage.some((part) => place.start >= part.start && place.end <= part.end));
+        const all = told.length ? told : places, last = pick.next && rangeOf(lastMarked());
+        const from = pick.next ? (last ? all.findIndex((place) => place.start >= last.end) : 0) : pick.index < 0 ? Math.max(0, all.length - pick.count) : pick.index;
+        places = from < 0 ? [] : all.slice(from, from + pick.count);
+        if (!places.length) return { message: pick.next ? `There are no more ${name} on this page.` : `There ${all.length === 1 ? 'is' : 'are'} only ${all.length} ${all.length === 1 ? name.replace(/s$/, '') : name} there.` };
+        change([...marks, ...places.flatMap((place) => marksFor(style, place, colorFor(style, color)))], '', places.length > 1 ? `the ${name}` : 'that word');
+        viewer.reveal(boxesFor(read, places[0])[0]);
+        return { done: true, message: `${DONE[style]} ${places.map(({ start, end }) => `“${read.text.slice(start, end).replace(/\s+/g, ' ')}”`).join(' and ')} on page ${nameOfPage(read, pageOf(read, places[0]))}.` };
+      }
     }
     change([...marks, ...places.flatMap((place) => marksFor(style, place, colorFor(style, color)))], '', synonymOf ? 'those words' : `the ${name}`);
     viewer.reveal(boxesFor(read, places[0])[0]);
-    return { done: true, message: synonymOf ? `${DONE[style]} ${plural(places.length, 'word')} for “${synonymOf}”.` : `${DONE[style]} ${places.length} ${name} on page ${nameOfPage(read, pageOf(read, range))}.` };
+    return { done: true, message: synonymOf ? `${DONE[style]} ${plural(places.length, 'word')} for “${synonymOf}”.` : `${DONE[style]} ${places.length} ${name} ${everywhere ? 'in the whole book' : `on page ${nameOfPage(read, pageOf(read, range))}`}.` };
   },
 
   /** Main ideas and supporting details, paragraph by paragraph. */
@@ -434,7 +446,7 @@ const actions = {
     const { read } = current;
     const range = scopeRange(read, scope);
     if (!range) return { message: `I couldn't find that ${scope.kind ?? 'page'}.` };
-    const parts = countedParagraphs(read.text, range).filter((part) => !/^\s*\(?\d+\s*[.)]|_{3}/.test(read.text.slice(part.start, part.end)) && unitsOf(read.text, part, 'sentence').length >= 2);
+    const parts = (scope.list ? scope.list.map((index) => scopeRange(read, { ...scope, index })).filter(Boolean) : countedParagraphs(read.text, range)).filter((part) => !/^\s*\(?\d+\s*[.)]|_{3}/.test(read.text.slice(part.start, part.end)) && unitsOf(read.text, part, 'sentence').length >= 2);
     if (!parts.length) return { message: 'I need a paragraph with a few sentences for that.' };
     const own = colorFor(style, color), other = style === 'highlight' ? COLORS.green : INKS.blue;
     const made = [], counts = { main: 0, details: 0 };
@@ -464,7 +476,7 @@ const actions = {
     return { done: true, message: `Made it ${color}.` };
   },
 
-  async erase({ types, page, about, last, first }) {
+  async erase({ types, page, about, last, first, everywhere }) {
     const { read } = current;
     const kindOf = (mark) => (mark.strike ? 'strike' : mark.type);
     let going = marks.filter((mark) => !types.length || types.includes(kindOf(mark)));
@@ -472,20 +484,24 @@ const actions = {
       const [number] = page === 'here' ? [viewer.pageInView()] : pagesNamed(read, page);
       going = going.filter((mark) => pagesOf(mark).includes(number));
     }
+    const all = going, shown = viewer.pagesShown();
+    if (!page && !everywhere) going = going.filter((mark) => pagesOf(mark).some((number) => shown.includes(number)));
     if (about) {
       // "the title" and "paragraph two" are places; anything else is words in the PDF or in a note.
       const { place } = parseInstruction(`highlight ${about}`).commands[0] ?? {};
-      const ranges = (place && (await holding(read, locatePlace(read, place))).places) || findBestReading(read.normalized, [{ target: about }], () => [])?.ranges || [];
+      const ranges = (place && (await holding(read, locatePlace(read, place))).places) || findBestReading(read.normalized, [{ target: about }], () => [], everywhere ? undefined : shown.map((number) => read.pages[number - 1]))?.ranges || [];
       const says = about.toLowerCase();
       going = going.filter((mark) => { const range = rangeOf(mark); return (range && ranges.some((r) => r.start < range.end && range.start < r.end)) || (mark.type === 'note' && mark.text.toLowerCase().includes(says)); });
     }
     if (last) going = going.slice(-1);
     if (first) going = going.sort((a, b) => pagesOf(a)[0] - pagesOf(b)[0] || (a.start ?? 0) - (b.start ?? 0)).slice(0, 1);
-    if (!going.length) return { message: marks.length ? 'There is nothing like that to delete.' : 'There are no marks in this PDF to delete.' };
+    if (!going.length) return { message: !marks.length ? 'There are no marks in this PDF to delete.' : all.length ? 'There is nothing like that to delete on this page. To delete marks on every page, say “in the whole book”.' : 'There is nothing like that to delete.' };
     const one = going.length === 1 && going[0].text ? `the ${{ pen: 'circle', strike: 'crossing out of' }[kindOf(going[0])] ?? going[0].type} “${shorten(going[0].text)}”` : null;
     const kinds = new Set(going.map(kindOf));
     const what = one ?? (kinds.size === 1 ? plural(going.length, { pen: 'drawing', strike: 'crossing-out' }[[...kinds][0]] ?? [...kinds][0]) : plural(going.length, 'mark'));
-    asks = [{ marks: going, question: `Delete ${what}?`, what, time: Date.now() }];
+    const inBook = everywhere && !one ? ' in the whole book' : '';
+    const others = one || about || last || first || page || everywhere ? 0 : all.length - going.length;
+    asks = [{ marks: going, question: `Delete ${what}${others ? ` on this page? The other ${others} in this book will stay.` : `${inBook}?`}`, what, time: Date.now() }];
     refresh();
     showAsk();
     viewer.goToMark(going.at(-1));
@@ -537,13 +553,13 @@ const actions = {
     if (said) text = earlier;
     if (!text) return { message: "I didn't catch what to write." };
     const name = `question ${number}${part ?? ''}`;
-    const allowed = page && pagesNamed(read, page);
+    const allowed = page ? pagesNamed(read, page) : viewer.pagesShown();
     const here = viewer.pageInView();
-    const found = findQuestion(read, { number, part }).filter((question) => !allowed || allowed.includes(question.page))
+    const found = findQuestion(read, { number, part }).filter((question) => allowed.includes(question.page))
       .sort((a, b) => Math.abs(a.page - here) - Math.abs(b.page - here)).slice(0, 4);
     // "Number four, Mina" calls on a student; "number four, theory" is an answer if theory is a word on the page.
     if (guess && (!found.length || found[0].page !== here || (called && !findText(read.normalized, text, (hit) => pageOf(read, hit) === here, 0)))) return { ignore: true, message: '' };
-    if (!found.length) return { message: `I couldn't find ${name}${page ? ` on page ${page}` : ''}.` };
+    if (!found.length) return { message: `I couldn't find ${name} on ${page ? `page ${page}` : 'this page'}.` };
     const options = [];
     for (const question of found) {
       const key = `${question.page}:${number}${part ?? ''}`;
@@ -577,6 +593,13 @@ const actions = {
     if (said) text = before;
     if (!blank && !text) return { message: said ? "I didn't catch what to write." : 'Tell me what the note should say.' };
     const { read } = current;
+    // "Make a note. Introduction." names a part of the essay, and goes above it.
+    if (!anchor && !box && text && text.split(/\s+/).length <= 5) {
+      const { text: counted, message } = nameParts(`highlight ${text.replace(/^(?:(?:this|that|it)(?:['’]s|\s+is)\s+)?(?:called\s+)?/i, '')}`, partsHere);
+      const [{ place, ...rest } = {}] = message || counted === `highlight ${text}` ? [] : parseInstruction(counted).commands;
+      if (place && !rest.readings && !(place.at?.paragraph?.length > 1)) { anchor = counted.replace(/^highlight\s+/, ''); above = true; }
+    }
+    const paragraph = anchor && /\b(?:paragraph|sentence|introduction|intro|conclusion|body|hook|thesis)\b/i.test(anchor);
     if (anchor) {
       const last = /^(?:it|this|that|there)$/i.test(anchor) && lastMarked();
       let place = last?.boxes ? null : await holding(read, anchorPlace(read, anchor, true));
@@ -591,7 +614,7 @@ const actions = {
       if (symbol && place) return { done: true, message: await noteByWord(place, text, text, (page) => `Put ${text} on page ${page}.`) };
     }
     const written = blank ? 'Note …' : text[0].toUpperCase() + text.slice(1);
-    const { page, id } = await addNote(written, box, blank ? { waiting: true } : {}, replace, above);
+    const { page, id } = await addNote(written, box, blank ? { waiting: true } : {}, replace, above, paragraph);
     if (blank) {
       const mine = { id, box, above, time: Date.now(), change: history.next };
       waitingNote = mine;
@@ -706,13 +729,13 @@ const actions = {
 let waitingNote = null; // a note whose words are still to be said: {id, box, time}
 
 /** Puts a note where the page is empty, next to a box if there is one, in place of the note `replace`. */
-async function addNote(text, box, more, replace, above) {
+async function addNote(text, box, more, replace, above, paragraph) {
   const { read } = current;
   const page = box?.page ?? marks.find(({ id }) => id === replace)?.page ?? viewer.pageInView();
   const shown = viewer.pages[page - 1];
   const inkAt = await holding(read, drawn(shown));
   const others = marks.filter(({ id }) => id !== replace);
-  const free = (above && box && placeOver(shown, inkAt, box, text, others)) || placeFree(shown, (x, y) => inkAt(x * FINE, y * FINE), others, text, box, viewer.middleOf(page));
+  const free = (above && box && paragraph && placeHeading(shown, (x, y) => inkAt(x * FINE, y * FINE), others, text, box)) || (above && box && placeOver(shown, inkAt, box, text, others)) || placeFree(shown, (x, y) => inkAt(x * FINE, y * FINE), others, text, box, viewer.middleOf(page));
   const note = { id: newId(), color: INKS[colors.note], ...(free ?? placeNote(shown, others, text, box, textRightEdge(read, page, shown.viewport))), ...more };
   if (replace && waitingNote?.id === replace && history.next === waitingNote.change) history.undo(); // one undo takes the whole note away
   change([...marks.filter(({ id }) => id !== replace), note], '', 'the note');
@@ -740,7 +763,7 @@ async function noteByWord(place, short, long, tell) {
 
 /** Where a note goes: by some words, "paragraph two", "that". */
 async function anchorPlace(read, anchor, mustBeSure) {
-  const [{ place }] = parseInstruction(`highlight ${anchor}`).commands;
+  const [{ place }] = parseInstruction(nameParts(`highlight ${anchor}`, partsHere).text).commands;
   const located = place ? await locatePlace(read, place) : locateWords(read, { readings: [{ target: anchor }] });
   return located.places && (!mustBeSure || located.sure || place) ? nearest(read, located.places) : null;
 }
@@ -755,11 +778,60 @@ function pointAt(boxes) {
   pointing = setTimeout(() => { if (found === mine) { found = null; refresh(); } }, 4000);
 }
 
+/** The parts of the essay on the page being looked at, or on the page that is named, and the paragraph talked about last. */
+let talkedAbout = null; // {page, index, time}
+function partsOn(page) {
+  const { read } = current, range = read.pages[page - 1];
+  const blocks = range ? countedParagraphs(read.text, range).filter(({ start, end }) => !TASK.test(read.text.slice(start, end))) : [];
+  const all = range ? countedParagraphs(read.text, range) : [];
+  // Counted like "paragraph 2" is, also when a task stands above the passage.
+  const { body, conclusion } = essayParts(read.text, blocks), real = (i) => all.findIndex(({ start }) => start === blocks[i].start);
+  const recent = talkedAbout && talkedAbout.page === page && Date.now() - talkedAbout.time < 180000;
+  return { count: blocks.length, first: blocks.length ? real(0) : 0, parts: { body: body.map(real), conclusion: conclusion === null ? null : real(conclusion) }, here: recent ? talkedAbout.index : null };
+}
+const partsHere = () => partsOn(viewer.pageInView());
+/** Remembers which paragraph is being talked about: "Second paragraph." "Underline the topic sentence." */
+function noteParagraph(text) {
+  if (!current?.read) return;
+  const named = [...text.matchAll(new RegExp(`\\b(?:(?<nth>${ORDINALS.join('|')}|last)\\s+paragraph|paragraph\\s+(?<n>${NUMBER}))\\b`, 'gi'))].at(-1)?.groups;
+  if (!named) return;
+  const page = viewer.pageInView(), count = countedParagraphs(current.read.text, current.read.pages[page - 1]).length;
+  const index = named.n ? toNumber(named.n) - 1 : /last/i.test(named.nth) ? count - 1 : ORDINALS.indexOf(named.nth.toLowerCase());
+  if (index >= 0 && index < count) talkedAbout = { page, index, time: Date.now() };
+}
+
+const WHOLE_BOOK = /[\s,]*\b(?:(?:in|on|from|across|through(?:out)?)\s+(?:the|this|my)\s+(?:whole|entire)\s+(?:pdf|book|document|file)|(?:on|from)\s+(?:every|each|all(?:\s+(?:of\s+)?the)?)\s+pages?|everywhere)\b/i;
+/** Puts what was said in words that are found by counting: page numbers, and "the hook" as a sentence of paragraph 1. */
+function plainWords(input, options) {
+  const { read } = current;
+  if (!read) return { text: input };
+  let text = viewer.side ? nameSides(input, viewer.side.map((number) => nameOfPage(read, number))) : input;
+  text = text.replace(/\bon\s+the\s+(next|previous)\s+page\b/gi, (whole, way) => { const page = viewer.pageInView() + (/next/i.test(way) ? 1 : -1); return viewer.pages[page - 1] ? `on page ${nameOfPage(read, page)}` : whole; });
+  const { commands } = parseInstruction(text, options);
+  // The words of a note stay as they were said, and so does what a mark to delete says.
+  if ((commands.length === 1 && commands[0].action === 'note') || (commands.some(({ action }) => action === 'erase') && /\bsay(?:s|ing)?\b/i.test(text))) return { text };
+  let everywhere = commands.length === 1 && ['mark', 'markWords', 'erase'].includes(commands[0].action) && WHOLE_BOOK.test(text);
+  if (everywhere) { const less = text.replace(WHOLE_BOOK, ''); if (parseInstruction(less, options).commands.some(({ incomplete }) => incomplete)) everywhere = false; else text = less; }
+  const [, named] = text.match(new RegExp(`\\bpage\\s+(${NUMBER})`, 'i')) ?? [];
+  const page = (named && pagesNamed(read, toNumber(named))[0]) || viewer.pageInView() + (commands[0]?.action === 'page' && commands.length > 1 ? commands[0].step ?? 0 : 0);
+  // Only when a part of the essay is all that is asked for: "highlight the human body" and "came to the conclusion that" are words on the page.
+  const { text: counted, message } = nameParts(placeLast(text), () => partsOn(page));
+  const found = counted !== text && parseInstruction(counted, options).commands;
+  const asSaid = commands.map((command) => JSON.stringify(command));
+  const isPlace = found?.length && found.every((command) => {
+    if (asSaid.includes(JSON.stringify(command))) return true; // "Highlight the introduction and underline theory"
+    if (command.action === 'erase') return !command.about || parseInstruction(`highlight ${command.about}`).commands.every(({ place }) => place);
+    return command.action !== 'note' && !command.readings && !command.incomplete && !command.about;
+  });
+  return isPlace ? { text: counted, message, everywhere } : { text, everywhere };
+}
+
 const GENERAL = new Set(['the', 'your', 'our', 'pdf', 'book', 'worksheet', 'sheet', 'page', 'file', 'please', 'about', 'and', 'of', 'on', 'to', 'for', 'now', 'a']);
 const keyOf = (name) => (name.toLowerCase().replace(/\.pdf$/, '').match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => !GENERAL.has(word)).map((word) => word.replace(/s$/, ''));
 
 /** The stretch of text that "in the second paragraph" means. Without one, the page being looked at. */
-function scopeRange(read, { kind, index, next, page }) {
+function scopeRange(read, { kind, index, next, page, list }) {
+  index ??= list?.[0];
   const [number] = page ? pagesNamed(read, page) : [viewer.pageInView()];
   if (!number) return null;
   const whole = read.pages[number - 1];
@@ -785,8 +857,9 @@ async function locatePlace(read, place) {
     return ranges ? { places: ranges, options: { ...place, all: true }, sure: true, counted: sayPosition(place.at) } : { message };
   }
   if (place.question) {
-    const near = findQuestion(read, place.question).sort((a, b) => Math.abs(a.page - page) - Math.abs(b.page - page))[0];
-    return at(near && { start: near.start, end: near.start + read.text.slice(near.start, near.stop).split(/\n\n\n/)[0].trimEnd().length }, `I couldn't find question ${place.question.number}.`);
+    const allowed = place.page ? [page] : viewer.pagesShown();
+    const near = findQuestion(read, place.question).filter((question) => allowed.includes(question.page)).sort((a, b) => Math.abs(a.page - page) - Math.abs(b.page - page))[0];
+    return at(near && { start: near.start, end: near.start + read.text.slice(near.start, near.stop).split(/\n\n\n/)[0].trimEnd().length }, `I couldn't find question ${place.question.number} on ${place.page ? `page ${place.page}` : 'this page'}.`);
   }
   if (place.from) {
     const start = locateWords(read, { readings: [{ target: place.from }] });
@@ -811,7 +884,8 @@ async function locatePlace(read, place) {
   if (place.relative !== undefined) {
     const last = rangeOf(lastMarked());
     if (!last) return { message: 'Mark something first, so I know where to go from.' };
-    return at(place.kind ? neighbour(read, last, place.relative, place.kind) : last, 'There is nothing there.');
+    const next = place.kind ? neighbour(read, last, place.relative, place.kind) : last;
+    return at(next && viewer.pagesShown().includes(pageOf(read, next)) ? next : null, `There is no other ${place.kind ?? 'place'} on this page.`);
   }
   return at(findPlace(read.text, range, place, countedParagraphs(read.text, range)), `I couldn't find that ${place.kind} on page ${nameOfPage(read, page)}.`);
 }
@@ -835,7 +909,8 @@ async function locate(read, command) {
   if (words.sure && (!about?.named || words.exact)) return words;
   if (!about || command.unsure || (command.loose && !about.named)) return words;
   let found;
-  try { found = await meanings.find(read, about.topic, { kind: about.kind, from: viewer.pageInView(), ...(about.page && { pages: pagesNamed(read, about.page).map((page) => read.pages[page - 1]) }) }); } catch (error) {
+  const pages = command.everywhere ? undefined : (about.page ? pagesNamed(read, about.page) : viewer.pagesShown()).map((page) => read.pages[page - 1]);
+  try { found = await meanings.find(read, about.topic, { kind: about.kind, from: viewer.pageInView(), ...(pages && { pages }) }); } catch (error) {
     console.error(error);
     return words;
   }
@@ -843,13 +918,14 @@ async function locate(read, command) {
   if (words.places && !about.named) places.unshift(...words.places.filter((place) => !places.some((p) => p.start < place.end && place.start < p.end)).slice(0, 2));
   if (places.length) return { places, options: { color: about.color, all: about.all }, sure: false };
   const partly = found.unread ? ` I only had time to check the ${plural(read.pages.length - found.unread, 'nearest page')}. Try again, or say which page.` : '';
-  return { message: about.named ? `I couldn't find anything about “${shorten(about.topic)}”${about.page ? ` on page ${about.page}` : ' in this PDF'}.${partly}` : words.message ?? notFound(read, command.readings) };
+  return { message: about.named ? `I couldn't find anything about “${shorten(about.topic)}”${about.page ? ` on page ${about.page}` : command.everywhere ? ' in this PDF' : ' on this page'}.${partly}` : words.message ?? notFound(read, command.readings, command.everywhere) };
 }
 
-function locateWords(read, { readings, unsure }) {
+/** Looks on the pages that are on the screen, unless the teacher names a page or says "in the whole book". */
+function locateWords(read, { readings, unsure, everywhere }) {
   const rangesOfPage = (number) => pagesNamed(read, number).map((page) => read.pages[page - 1]);
-  const found = findBestReading(read.normalized, readings, rangesOfPage);
-  if (!found || (unsure && (found.letters < 12 || found.mistakes > found.letters * 0.15))) return { message: notFound(read, readings) };
+  const found = findBestReading(read.normalized, readings, rangesOfPage, everywhere ? undefined : viewer.pagesShown().map((number) => read.pages[number - 1]));
+  if (!found || (unsure && (found.letters < 12 || found.mistakes > found.letters * 0.15))) return { message: notFound(read, readings, everywhere) };
   const { reading, mistakes, letters } = found;
   const grow = reading.wholeSentence ? wholeSentence : mistakes || reading.skipped ? mostOfSentence : withPunctuation;
   return {
@@ -866,11 +942,13 @@ function covers(outer, inner) {
   return a.every((edge, i) => edge <= b[i] + 1.5);
 }
 
-function notFound(read, readings) {
+function notFound(read, readings, everywhere) {
   const whole = readings.filter((reading) => !reading.partial);
   const { target, page } = whole.at(-1) ?? readings[0];
   if (page && !pagesNamed(read, page).length) return `I couldn't find page ${page}. This PDF has ${plural(read.pages.length, 'page')}.`;
-  return `I couldn't find “${shorten(target)}”${page ? ` on page ${page}` : ' in this PDF'}.`;
+  if (page || everywhere) return `I couldn't find “${shorten(target)}”${page ? ` on page ${page}` : ' in this PDF'}.`;
+  const other = target.length > 3 && findText(read.normalized, target, undefined, 0)?.ranges.sort((a, b) => Math.abs(pageOf(read, a) - viewer.pageInView()) - Math.abs(pageOf(read, b) - viewer.pageInView()))[0];
+  return `I couldn't find “${shorten(target)}” on this page.${other ? ` It is on page ${nameOfPage(read, pageOf(read, other))}.` : ''}`;
 }
 
 const pageOf = (read, { start }) => read.pages.findIndex((page) => start < page.end) + 1;
@@ -958,7 +1036,7 @@ function rememberPage() { const here = viewer.pageInView(); if (current && trail
 function isReading(text, exactly) {
   const read = current?.read;
   if (!read?.normalized?.codes.length || text.split(/\s+/).length < 4) return false;
-  const { places, sure, exact, options } = locateWords(read, { readings: [{ target: text.replace(/[\s.!?]+$/, '') }] });
+  const { places, sure, exact, options } = locateWords(read, { readings: [{ target: text.replace(/[\s.!?]+$/, '') }], everywhere: true });
   return Boolean(places && sure && !options.partial && !options.skipped && (exact || !exactly) && Math.abs(pageOf(read, nearest(read, places)) - viewer.pageInView()) <= 1);
 }
 
@@ -976,20 +1054,26 @@ async function carryOut(input, options) {
   if (options?.spoken) talked = [...talked.slice(-30), input];
   const forBoard = await board.take(input, { spoken: options?.spoken, isReading, isInstruction: (words) => parseInstruction(words, options).commands.some(({ action }) => action !== 'ignore') });
   if (forBoard) return { done: forBoard.done ? 1 : 0, drawn: forBoard.heard, heard: forBoard.heard && options?.spoken ? 0 : 1, messages: forBoard.message ? [forBoard.message] : forBoard.heard ? ['Added to the drawing.'] : [] };
-  const { commands, message } = parseInstruction(viewer.side && doc.read ? nameSides(input, viewer.side.map((number) => nameOfPage(doc.read, number))) : input, options);
-  if (!commands.length) return { done: 0, heard: 0, messages: message ? [message] : [] };
-  if (commands.some(({ action }) => action !== 'another')) choice = null;
-  if (commands.some(({ action }) => action !== 'task' && action !== 'lookup' && action !== 'define')) {
-    try { await doc.reading; } catch { return { done: 0, heard: commands.length, messages: ["I couldn't read the text in this PDF."] }; }
-    for (const until = Date.now() + 25000; doc.unread.has(viewer.pageInView()) && Date.now() < until && doc === current;) await sleep(150);
+  const asked = parseInstruction(input, options).commands;
+  if (asked.some(({ action }) => action !== 'another')) choice = null;
+  if (/\b(?:body|introduction|conclusion|paragraph)/i.test(input) || asked.some(({ action }) => action !== 'task' && action !== 'lookup' && action !== 'define')) {
+    try { await doc.reading; } catch { return { done: 0, heard: asked.length, messages: asked.length ? ["I couldn't read the text in this PDF."] : [] }; }
+    if (asked.length) for (const until = Date.now() + 25000; doc.unread.has(viewer.pageInView()) && Date.now() < until && doc === current;) await sleep(150);
+    await viewer.settled();
   }
+  if (doc !== current) return { done: 0, heard: 0, messages: [] };
+  const { text: words, message: missing, everywhere } = plainWords(input, options);
+  noteParagraph(words);
+  const { commands, message } = parseInstruction(words, options);
+  if (!commands.length) return { done: 0, heard: 0, messages: message ? [message] : [] };
+  if (missing) return { done: 0, heard: 1, messages: [missing] };
   if (doc !== current) return { done: 0, heard: 0, messages: [] };
   const results = [];
   for (const command of commands) {
     const here = current;
     let result;
     for (let tries = 0; !result; tries += 1) {
-      try { result = await actions[command.action]({ ...command, spoken: options?.spoken, before: options?.before }); } catch (error) {
+      try { result = await actions[command.action]({ ...command, ...(everywhere && { everywhere }), spoken: options?.spoken, before: options?.before }); } catch (error) {
         if (error !== MOVED) throw error;
         if (here !== current) return { done: 0, heard: 0, messages: [] };
         if (tries === 3) result = { message: 'I am still reading these pages. Please say that again in a moment.' };
@@ -999,6 +1083,7 @@ async function carryOut(input, options) {
     if (result.done && command.action === 'mark') markedAt = Date.now();
     if (result.done && !['undo', 'redo', 'recolor', 'task'].includes(command.action)) jumped = command.action !== 'page' && command.action !== 'back';
     if (here !== current && command.action !== 'open') break;
+    if (command !== commands.at(-1)) await viewer.settled(); // "Go to the next page and highlight theory"
   }
   return { done: results.filter((r) => r.done).length, heard: results.length, messages: results.map((r) => r.message).filter(Boolean) };
 }
@@ -1412,7 +1497,8 @@ async function respond({ id, text, teacher }) {
   item.append(text, outcome);
   $('heard-list').prepend(item);
   while ($('heard-list').children.length > 200) $('heard-list').lastChild.remove();
-  if (teacher) return follow(text, item, outcome, before);
+  // Two words are too few to know a voice by, and "that's it" only ends the teacher's own explanation.
+  if (teacher || (board.busy === 'explain' && text.split(/\s+/).length <= 4 && isStop(text))) return follow(text, item, outcome, before);
   item.className = 'other';
   outcome.textContent = 'Someone else. ';
   const fix = document.createElement('button');
@@ -1445,6 +1531,12 @@ async function fillNote(text) {
   }
   const { way, what } = text.match(BY)?.groups ?? {};
   try {
+    // "Above the introduction, introduction."
+    if (/^\W*(?:(?:put|write)\s+(?:it|that)\s+)?(?:right\s+)?(?:(?:above|next\s+to|beside|near|under|below)\s+(?!all\b)(?:(?:the\s+)?(?:\w+\s+)?(?:paragraph|introduction|conclusion)\b|[^,.:]{2,40}[,.:]\s*\S)|(?:at|by|on|for|over)\s+(?:the\s+)?(?:\w+\s+)?(?:paragraph|introduction|conclusion)\b)/i.test(text)) {
+      const { anchor, text: says, above: over } = readNote(text.trim().replace(/^(?:put|write)\s+(?:it|that)\s+/i, ''), true);
+      const moved = anchor && await actions.note({ anchor, above: over, ...(says ? { text: says } : { blank: true }), replace: id });
+      if (moved?.done) { if (says) waitingNote = null; return { done: 1, heard: 1, messages: [moved.message] }; }
+    }
     if (what) {
       const moved = await actions.note({ anchor: what, above: /above/i.test(way), blank: true, replace: id });
       if (moved.done) return { done: 1, heard: 1, messages: [moved.message] };

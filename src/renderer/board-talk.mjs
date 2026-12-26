@@ -3,7 +3,7 @@
 
 import { isManaging, isPlan } from './talk.mjs';
 
-const POLITE = '(?:(?:okay|ok|now|and|so|then|good|great|right|well|alright|please|everyone|everybody|class|can\\s+(?:you|we)|could\\s+(?:you|we)|let\\s+(?:me|us)|let[\'’]?s|i\\s+want\\s+(?:you\\s+)?to|we\\s+(?:can|will|need\\s+to)|i[\'’]?(?:ll|m\\s+going\\s+to))[\\s,.]+)*';
+const POLITE = '(?:(?:okay|ok|now|and|so|then|good|great|right|well|alright|please|yes|yeah|exactly|perfect|excellent|correct|very\\s+good|that[\'’]?s\\s+(?:right|correct|good|it)|everyone|everybody|class|can\\s+(?:you|we)|could\\s+(?:you|we)|let\\s+(?:me|us)|let[\'’]?s|i\\s+want\\s+(?:you\\s+)?to|we\\s+(?:can|will|need\\s+to)|i[\'’]?(?:ll|m\\s+going\\s+to))[\\s,.]+)*';
 const all = (body, flags = 'i') => new RegExp(`^\\W*${POLITE}(?:${body})[\\s,.!?]*(?:please|now|again|for\\s+(?:me|us))?[\\s.!?]*$`, flags);
 const KINDS = [
   ['map', /mind\s*-?\s*maps?|word\s+webs?|idea\s+webs?|webs?|spider\s+(?:diagram|web)|concept\s+maps?|brainstorm(?:ing)?|bubble\s+map/i],
@@ -37,7 +37,7 @@ const FULL = all(`(?:make\\s+(?:the\\s+)?(?:it|this|${BOARD})\\s+(?:bigger|full\
 const HALF = all(`make\\s+(?:the\\s+)?(?:it|this|${BOARD})\\s+smaller|(?:show\\s+)?(?:the\\s+)?(?:board|diagram)\\s+(?:next\\s+to|beside)\\s+the\\s+(?:book|passage|text|pdf|page)`);
 const HIDE_ALL = all('(?:hide|cover(?:\\s+up)?)\\s+(?:all(?:\\s+of)?\\s+)?(?:everything|all|them(?:\\s+all)?|it\\s+all|(?:the|all\\s+the)\\s+(?:answers?|ideas?|words?|boxes|steps?|branches|parts?|causes?|effects?|dates?|rest))');
 const SHOW_ALL = all('(?:reveal|show|uncover|open)\\s+(?:all(?:\\s+of)?\\s+)?(?:everything|all|them(?:\\s+all)?|it\\s+all|(?:the|all\\s+the)\\s+(?:answers|ideas|words|boxes|steps|branches|parts|causes|effects|dates|rest))');
-const SHOW_NEXT = all('(?:(?:reveal|show|uncover|open)(?:\\s+(?:me|us))?\\s+)?(?:the\\s+)?(?:next|first)\\s*(?:one|box|step|idea|answer|part|word|branch|event|cause|effect)?|(?:reveal|uncover)(?:\\s+(?:it|one|the\\s+answer))?|show\\s+(?:the\\s+answer|another\\s+one)');
+const SHOW_NEXT = all('(?:(?:reveal|show|uncover|open)(?:\\s+(?:me|us))?\\s+)?(?:the\\s+)?(?:next|first)\\s*(?:one|box|step|idea|answer|part|word|branch|event|cause|effect)?|(?:reveal|uncover)(?:\\s+(?:it|one|the\\s+answer))?|show\\s+(?:(?:me|us)\\s+)?(?:it|that\\s+one|the\\s+answer|another\\s+one)');
 const HIDE = all('(?:hide|cover(?:\\s+up)?)\\s+(?:the\\s+(?:word|box|idea|part)\\s+)?(?<what>.+?)');
 const REVEAL = all('(?:reveal|show|uncover)\\s+(?:the\\s+(?:word|box|idea|part)\\s+)?(?<what>.+?)');
 const REMOVE = all('(?:remove|delete|erase|take\\s+(?:away|off|out)|cross\\s+out|get\\s+rid\\s+of)\\s+(?<what>.+?)(?:\\s+(?:from|on)\\s+the\\s+\\w+(?:\\s+\\w+)?)?');
@@ -58,7 +58,7 @@ const listOf = (text) => clean(text).split(/\s*,\s*(?:and\s+|then\s+)?|\s+and\s+
  *   teacher is explaining or brainstorming, and whether some words are on it.
  * @returns {object|null} {do: 'start' | 'explain' | 'stop' | 'turn' | 'show' | ...}
  */
-export function readBoardTalk(text, { open = false, busy = false, spoken = false, has = () => false } = {}) {
+export function readBoardTalk(text, { open = false, busy = false, spoken = false, has = () => false, isInstruction = () => false } = {}) {
   let match;
   if (spoken && isPlan(text)) return null;
   if (busy && BACK.test(text)) return { do: open ? 'close' : 'stop' };
@@ -81,7 +81,11 @@ export function readBoardTalk(text, { open = false, busy = false, spoken = false
   if (HALF.test(text)) return { do: 'size', full: false };
   if (HIDE_ALL.test(text)) return { do: 'hide' };
   if (SHOW_ALL.test(text)) return { do: 'reveal' };
-  if (SHOW_NEXT.test(text) && !(spoken && /^\W*(?:(?:okay|ok|so|and|now|then|the|well|alright|right|good|great)[\s,.]+)*(?:next|first)\W*$/i.test(text))) return { do: 'next' };
+  // "In home cooking, what was the first one? Can you tell me? That's right. Show the next one."
+  const [final, ...earlier] = text.trim().split(/(?<=[.!?])\s+/).reverse();
+  const before = earlier.reverse().join(' ');
+  if (spoken && before && !isInstruction(before) && !readBoardTalk(before, { open, busy, spoken, has }) && /\b(?:show|reveal|uncover)\b/i.test(final) && SHOW_NEXT.test(final)) return readBoardTalk(final, { open, busy, spoken, has });
+  if (SHOW_NEXT.test(text) && !(spoken && /^\W*(?:(?:okay|ok|so|and|now|then|the|well|alright|right|good|great)[\s,.]+)*(?:next|first)\W*$/i.test(text))) return { do: 'next', ...(/\b(?:it|that\s+one|the\s+answer)\W*(?:please|now)?\W*$/i.test(text) && { asked: true }) };
   if (PDF_WORDS.test(text)) return null;
   if ((match = text.match(HIDE)) && has(match.groups.what)) return { do: 'hide', what: clean(match.groups.what) };
   if ((match = text.match(REVEAL)) && has(match.groups.what)) return { do: 'reveal', what: clean(match.groups.what) };
@@ -98,6 +102,21 @@ export function readBoardTalk(text, { open = false, busy = false, spoken = false
     return { do: 'add', what: listOf(text.slice(text.search(/\b(?:add|write|put|include|have|is)\b/i)).replace(/^\w+\s+/, '')) };
   }
   return null;
+}
+
+/** "That's it", at the end of an explanation. */
+export const isStop = (text) => /^\W*(?:(?:okay|ok|so|and|well|right|alright)[\s,.]+)*that['’]?s\s+(?:it|all)\W*$/i.test(text);
+
+/** Which box a question is about: "under eating out, what was the second argument?" is box 1 of side 1. Null if it names none. */
+export function readQuestion(text, { sides = [], items }) {
+  const [, nth] = text.match(/\b(first|second|third|fourth|fifth|last)\b(?=[^.!?]*\?)/i) ?? [];
+  if (!nth) return null;
+  const words = (name) => name.toLowerCase().match(/\p{L}{3,}/gu) ?? [];
+  const said = words(text);
+  const named = sides.map((side, i) => ({ i, share: words(side).filter((word) => said.includes(word)).length })).filter(({ share }) => share).sort((a, b) => b.share - a.share);
+  if (sides.length && (!named.length || named[1]?.share === named[0].share)) return null;
+  const all = items.map((item, i) => i).filter((i) => !sides.length || items[i].side === named[0].i);
+  return (/last/i.test(nth) ? all.at(-1) : all[['first', 'second', 'third', 'fourth', 'fifth'].indexOf(nth.toLowerCase())]) ?? null;
 }
 
 /** While brainstorming, a short answer that the teacher repeats, such as "Good, they eat insects." Null for other talk. */

@@ -234,3 +234,26 @@ export function placeAbove(page, inkAt, box, text, taken, underlined = []) {
   }
   return null;
 }
+
+/** Where a note about a paragraph goes: above its first line, as large as fits, or beside that line in the left margin. Null if there is no room. */
+export function placeHeading(page, inkAt, marks, text, box) {
+  const { width, height } = page.viewport;
+  const big = Math.max(1, width / 700);
+  const inkIn = inkCounter(inkAt, width, height);
+  const shown = box.corners.map((corner) => page.viewport.convertToViewportPoint(...corner));
+  const left = Math.min(...shown.map(([x]) => x)), top = Math.min(...shown.map(([, y]) => y)), bottom = Math.max(...shown.map(([, y]) => y));
+  const taken = marks.filter((mark) => mark.type === 'note' && mark.page === page.number).map((mark) => { const size = noteSize(mark); return [mark.x, mark.y, mark.x + size.width, mark.y + size.height]; });
+  let best = null;
+  for (const [step, points] of [12, 10.5, 9, 8, 7].entries()) {
+    const size = points * big;
+    for (const wide of [220, 90, 60]) {
+      const lines = wrapNote(text, size, wide * big), one = noteSize({ lines, size });
+      // Writing is lower than its box, so it may come close to the line above it.
+      const free = (x, y) => inkIn(x - 3, y + size * 0.25, x + one.width + 3, y + one.height - size * 0.2) === 0 && !taken.some((other) => x < other[2] && other[0] < x + one.width && y < other[3] && other[1] < y + one.height);
+      const consider = (x, y, cost) => { if (x >= 4 && y >= 4 && x + one.width <= width - 4 && !(best && cost >= best.cost) && free(x, y)) best = { cost, note: { type: 'note', page: page.number, text, lines, size, x, y } }; };
+      for (let y = top - one.height + size * 0.2; y > top - one.height - 30 * big; y -= big) for (let x = left; x + one.width <= width - 4; x += 4 * big) consider(x, y, step * 9 + (top - y - one.height) * 1.5 + (x - left) * 0.06 + lines.length * 4);
+      for (let x = left - one.width - 5 * big; x >= 4; x -= 4 * big) consider(x, (top + bottom - one.height) / 2, step * 9 + 45 + (left - x - one.width) * 0.12 + lines.length * 4);
+    }
+  }
+  return best?.note ?? null;
+}

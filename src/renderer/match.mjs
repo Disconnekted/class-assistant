@@ -96,8 +96,9 @@ export function findText(doc, target, inRange = () => true, limit = Infinity) {
 /**
  * Tries every reading of an instruction and returns the one that explains the most words.
  * @param rangesOfPage Gives the text ranges that a page number can mean.
+ * @param shown The pages on the screen. Without a page number, words are only looked for there.
  */
-export function findBestReading(doc, readings, rangesOfPage) {
+export function findBestReading(doc, readings, rangesOfPage, shown) {
   let best = null, bestWorth = 0;
   const namesPage = readings.some((reading) => reading.page);
   const lengthOf = (reading) => normalize(reading.target).codes.length;
@@ -105,8 +106,8 @@ export function findBestReading(doc, readings, rangesOfPage) {
     const letters = lengthOf(reading);
     if (letters < bestWorth) break; // even a perfect match would explain less
     let inRange;
-    if (reading.page) {
-      const pages = rangesOfPage(reading.page);
+    const pages = reading.page ? rangesOfPage(reading.page) : shown;
+    if (pages) {
       if (!pages.length) continue;
       inRange = (hit) => pages.some((page) => hit.start >= page.start && hit.start < page.end);
     }

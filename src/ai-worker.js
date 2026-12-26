@@ -13,7 +13,7 @@ compare = the teacher talks about two things in turn, such as frogs and toads, o
 cause = a story where one event makes the next one happen
 map = parts or ideas of one topic
 title: the topic, at most 5 words.
-boxes: 3 to 8, in order. Each is a short simple sentence of at most 8 words that makes sense alone.
+boxes: 3 to 8, in order, with a box for every reason and every example the teacher gives. Each is a short simple sentence of at most 8 words that makes sense alone.
 For timeline, each box has a date or an age, and what happened then.
 For compare, first name thing A and thing B in one or two words, then for each box say if it is about A, B or both.`;
 const MEANING = `You are a picture dictionary for children who are learning English. Write what the word means in the sentence, in 2 to 8 very easy words, like a dictionary does. The meaning must be the same kind of word: a describing word for a describing word, a thing for a thing, an action for an action. Do not use the word itself, and do not repeat the sentence.

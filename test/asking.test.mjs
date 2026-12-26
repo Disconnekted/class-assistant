@@ -207,7 +207,8 @@ test('vocabulary lists', () => {
 
 test('deleting marks and undoing, in many words', () => {
   const read = (said) => parseInstruction(said, { now }).commands[0];
-  for (const said of ['Delete all annotations', 'delete all', 'remove annotations', 'please delete all of the annotations', 'clear everything', 'delete everything in this pdf']) assert.deepEqual(read(said), { action: 'erase', types: [] }, said);
+  for (const said of ['Delete all annotations', 'delete all', 'remove annotations', 'please delete all of the annotations', 'clear everything']) assert.deepEqual(read(said), { action: 'erase', types: [] }, said);
+  assert.deepEqual(read('delete everything in this pdf'), { action: 'erase', types: [], everywhere: true });
   assert.deepEqual(read('wipe the page'), { action: 'erase', types: [], page: 'here' });
   assert.deepEqual(read('delete the first highlight'), { action: 'erase', types: ['highlight'], first: true });
   assert.deepEqual(read('unhighlight the title'), { action: 'erase', types: ['highlight'], about: 'the title' });

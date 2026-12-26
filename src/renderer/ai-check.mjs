@@ -5,7 +5,7 @@ import { inFigures } from './figures.mjs';
 const SMALL = new Set('a an the and or but so then to of in on at for with by from up down out it its they them their he him his she her we us our you your i me my this that these those is are was were be been being has have had do does did will would can could may must very too also as if when than there here who which what all some more one 1 s t re ve ll'.split(' '));
 const HARMLESS = new Set('now just again well people person everyone everybody someone get gets got go goes'.split(' ')); // may be added, but still count when "not" is checked
 const NOT = /\b(?:no|not|never|nobody|nothing|none|without|cannot|\w+n['’]t)\b/i;
-const stem = (word) => (/\d/.test(word) ? word : word.replace(/['’]s$/, '').replace(/(?:ies|ied)$/, 'y').replace(/(?:ing|ed|es|s|ly|e)$/, '').replace(/([a-z])\1$/, '$1'));
+const stem = (word) => (/\d/.test(word) ? word : word.replace(/['’]s$/, '').replace(/(?:ies|ied)$/, 'y').replace(/(?:ing|(?<!e)ed|es|s|ly|(?<!e)e)$/, '').replace(/([a-z])\1$/, '$1'));
 const wordsOf = (text) => (inFigures(text.toLowerCase()).match(/[\p{L}\p{N}'’]+/gu) ?? []).filter((word) => !SMALL.has(word) && !NOT.test(word));
 const alike = (a, b) => a === b || (!/\d/.test(a + b) && a.length > 3 && b.length > 3 && a.slice(0, 5) === b.slice(0, 5));
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -57,22 +57,30 @@ export function checkDrawing(answer, said, { topic, chosen } = {}) {
     const names = [...keys.keys()].sort((a, b) => first(a) - first(b));
     sides = names.map((key) => keys.get(key));
     // The model sometimes puts a box on the wrong side, so the teacher's own sentence decides wherever it names one of the two.
-    const mentions = (roots) => names.map((name) => name.split(' ').some((part) => roots.some((root) => alike(part, root))));
+    // "Families still eat well" is not about "eating out": every word that sets a name apart must be there.
+    const apart = names.map((name) => { const parts = name.split(' '), own = parts.filter((part) => !shared.includes(part)); return own.length ? own : parts; });
+    const phrase = names.map((name, i) => { const small = keys.get(name).toLowerCase().split(' ').at(-1); return SMALL.has(small) ? new RegExp(`\\b${apart[i].at(-1)}\\w*\\s+${small}\\b`, 'i') : null; }); // "eating out", "eat out"
+    const has = (roots) => (part) => roots.some((root) => alike(part, root));
+    const sure = (roots, text) => apart.map((parts, i) => (phrase[i] ? phrase[i].test(text) : parts.every(has(roots))));
+    /** Which of the two some words name. `unsure` if only a part of the name is there. */
+    const mentions = (roots, text) => { const all = sure(roots, text); return all.some(Boolean) ? { found: all } : { found: apart.map((parts) => parts.some(has(roots))), unsure: true }; };
     let about = -1;
     const sources = said.flatMap((sentence) => sentence.split(/(?<=[.!?;,])\s+|\s+(?=(?:but|while|whereas)\b)/i)).filter((part) => part.trim()).map((sentence) => {
-      const roots = wordsOf(sentence).map(stem), [first, second] = mentions(roots);
+      const roots = wordsOf(sentence).map(stem), { found: [first, second], unsure } = mentions(roots, sentence);
       const both = /\b(?:both|the\s+same|each\s+of\s+them)\b/i.test(sentence);
       if (first && second && !both) return { roots, about: -1, mixed: true }; // "Toads are bigger than frogs": the model says which
       const named = both || first || second;
       if (named) about = both ? 2 : Number(second);
-      return { roots, about, named };
+      return { roots, about, named, unsure };
     });
+    // When one of the names was never said ("eating out" for "sit down in a restaurant"), the last name said tells nothing about later sentences.
+    const bothSaid = [0, 1].every((side) => sources.some(({ named, about: one, mixed }) => mixed || (named && (one === side || one === 2))));
     items = split.map(({ name, rest }) => {
-      const roots = wordsOf(rest).map(stem), [first, second] = mentions(roots);
+      const roots = wordsOf(rest).map(stem), { found: [first, second], unsure } = mentions(roots, rest);
       const shared = sources.map((source) => roots.filter((root) => source.roots.some((other) => alike(root, other))).length);
       const source = sources[shared.indexOf(Math.max(...shared))];
       const model = isBoth(name) ? 2 : names.indexOf(nameKey(name));
-      const side = source?.mixed ? model : source?.named ? source.about : first !== second ? Number(second) : model === 2 || !(source?.about >= 0) ? model : source.about;
+      const side = source?.mixed ? model : source?.named ? (source.unsure ? model : source.about) : first !== second && !unsure ? Number(second) : model === 2 || !bothSaid || !(source?.about >= 0) ? model : source.about;
       return { text: tidy(rest), side };
     });
     if (![0, 1].every((side) => items.some((item) => item.side === side))) return null;

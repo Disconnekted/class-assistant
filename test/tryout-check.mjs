@@ -27,6 +27,16 @@ const place = (id) => t.page.evaluate((wanted) => {
 const nearby = async (check) => { const mark = (await t.marks()).at(-1); await t.page.waitForTimeout(300); const { text, other } = await place(mark.id); assert.ok(other, 'nothing to compare with'); assert.ok(check(text, other), `note ${Math.round(text.x)},${Math.round(text.y)} word ${Math.round(other.x)},${Math.round(other.y)}`); };
 const above = (text, word) => text.bottom <= word.top + word.height * 0.45 && word.top - text.bottom < 12 && text.left < word.right + 5 && text.right > word.left - 5;
 const beside = (text, word) => Math.hypot(Math.max(0, text.left - word.right, word.left - text.right), Math.max(0, text.top - word.bottom, word.top - text.bottom)) < 90;
+/** The newest note is just above a paragraph, or beside its first line. In points from the top of the page. */
+const over = async (paragraph) => {
+  const mark = (await t.marks()).at(-1);
+  if (process.env.SHOTS) await t.shot(`note-${paragraph}-${mark.id.slice(0, 4)}`);
+  await t.hear(`Cross out the first line of paragraph ${paragraph}.`);
+  const { corners } = (await t.marks()).at(-1).boxes[0];
+  await t.hear('Undo.');
+  const top = 792 - Math.max(...corners.map(([, y]) => y)), bottom = mark.y + mark.size * 1.25 * mark.lines.length;
+  assert.ok(Math.abs(top - bottom) < mark.size, `the note ends at ${Math.round(bottom)}, the paragraph starts at ${Math.round(top)}`);
+};
 const pageShown = async (number) => { await t.page.waitForTimeout(700); assert.match(await t.page.textContent('#page-number, .page-number, #where').catch(() => t.page.textContent('body')), new RegExp(`Page ${number} of`)); };
 
 const LINES = [
@@ -44,7 +54,8 @@ const LINES = [
   ['Underline the main ideas.', /^Underlined 3 main ideas/],
   ['Delete all.', null], ['Delete it.', /^Deleted/, () => total(0)],
   '2. Going back',
-  ['Highlight quick check.', /^Highlighted/, () => pageShown(3)],
+  ['Highlight quick check.', /on this page\. It is on page 3/, async () => { await pageShown(1); await total(0); }],
+  ['Highlight quick check on page three.', /^Highlighted/, () => pageShown(3)],
   ['Go back to the previous page.', /page 1/, () => pageShown(1)],
   ['Go to page three.', /page 3/], ['Previous page we were looking at.', /page 1/, () => pageShown(1)],
   ['Go to page three.', /page 3/], ['Find the passage.', /^Here is the passage, on page 1/, () => pageShown(1)],
@@ -74,6 +85,35 @@ const LINES = [
   ['And so your grades drop and you quit school.', /drawing/], ['However.', /drawing/],
   ['If you finish your homework in class, that means you have more free time after school.', /drawing/], ['and so you\'ll be happier.', /drawing/],
   ['That\'s it.', /^Finished/],
+  // The teacher's second try-out: every instruction stays on the page that is shown.
+  '6. Notes about the parts of the essay',
+  ['Close the board.', /^Closed/],
+  ['Alright, let\'s take a look at that first paragraph. That\'s called the introduction. Make a note.', /^Note ready/],
+  ['above the introduction, introduction.', /^Note added/, async () => { await note(/^Introduction$/); await over(1); }], ['Undo.', /^Undid/],
+  ['Make a note.', /^Note ready/], ['Introduction.', /^Note added/, async () => { await note(/^Introduction$/); await over(1); }], ['Undo.', /^Undid/],
+  ['Make a note, second paragraph, first body paragraph.', /^Note added/, async () => { await note(/^First body paragraph$/); await over(2); }], ['Undo.', /^Undid/],
+  ['Make a note, first body paragraph.', /^Note added/, async () => { await note(/^First body paragraph$/); await over(2); }],
+  ['Make a note, second body paragraph.', /^Note added/, async () => { await note(/^Second body paragraph$/); await over(3); }], ['Undo.', /^Undid/],
+  ['At the second paragraph, make a note, first body paragraph.', /^Note added/, () => over(2)], ['Undo.', /^Undid/], ['Undo.', /^Undid/],
+  '7. Topic sentences and transition words',
+  ['Second paragraph.', null], ['underline the topic sentence.', /^Underlined/, async () => { await last('underline', 'Some students believe that walking is the better choice.'); await pageShown(1); }], ['Undo.', /^Undid/],
+  ['underline at the third paragraph the topic sentence.', /^Underlined/, () => last('underline', 'On the other hand, taking the bus has many advantages.')], ['Undo.', /^Undid/],
+  ['Underline the topic sentence of body paragraph one.', /^Underlined/, () => last('underline', 'Some students believe')], ['Undo.', /^Undid/],
+  ['Highlight the topic sentences.', /^Highlighted/, () => last('highlight', 'On the other hand')], ['Undo.', /^Undid/],
+  ['Look at the body paragraphs.', /^Here/, () => pageShown(1)],
+  ['Highlight the second body paragraph.', /^Highlighted/, () => last('highlight', 'On the other hand')], ['Undo.', /^Undid/],
+  ['underline all transition words.', /^Underlined \d+ transition words on page 1/], ['Undo.', /^Undid/],
+  ['Let\'s take a look at the', null], ['Transition words. Can you see which ones are there?', null],
+  ['underline the first transition word.', /^Underlined “To begin with” on page 1/, async () => { await last('underline', 'To begin with'); await pageShown(1); }],
+  ['Undo. Go back to page one.', /^Undid.*page 1/, async () => assert.ok(!(await t.marks()).some((mark) => words(mark) === 'To begin with'))],
+  ['Underline the transition word to begin with.', /^Underlined on page 1/, async () => { await last('underline', 'To begin with'); await pageShown(1); }], ['Undo.', /^Undid/],
+  ['Underline the word topic sentence on page four.', /^Underlined/, () => pageShown(4)], ['Undo. Go back to page one.', /^Undid.*page 1/, () => pageShown(1)],
+  '8. An explanation, and asking about it',
+  ['Let me explain.', /^Listening/],
+  ['There are two arguments in this passage. One of them says that walking is better because it is free and healthy.', /drawing/],
+  ['However, the second argument says that taking the bus is faster.', /drawing/], ['And there is no rain on the bus.', /drawing/],
+  ['*That\'s it.', /^Finished/], ['Hide the answers.', /^Hid/],
+  ['What was the first one? Can you tell me? That\'s right. Show the next one.', /^Showing/], ['That\'s right, show it.', /^Showing/], ['Show everything.', /^Showing/],
 ];
 
 let lines = 0;
@@ -82,7 +122,7 @@ for (const line of LINES) {
   if (typeof line === 'string') { console.log(`\n${line}`); continue; }
   const [said, answer, check] = line;
   lines += 1;
-  const got = await t.hear(said);
+  const got = await t.hear(said.replace('*', ''), !said.startsWith('*')); // * is a voice the app doesn't know
   let wrong = '';
   if (answer ? !answer.test(got) : got && !/^(?:Continued|Tell me)/.test(got)) wrong = `answered “${got}”`;
   if (!wrong && check) try { await check(); } catch (error) { wrong = error.message.split('\n')[0]; }

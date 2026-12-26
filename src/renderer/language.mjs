@@ -81,6 +81,13 @@ export function readGrammar(rest) {
     if (rules.length === 1) return { grammar: rules[0], scope: scopeOf(match.groups) };
     if (rules.length) return { grammar: { any: rules, name: rules.map((rule) => rule.name).join(' and ') }, scope: scopeOf(match.groups) };
   }
+  // "The first transition word", "the last two verbs", "the next adjective in paragraph 2"
+  match = text.match(new RegExp(`^(?:the\\s+)?(?<which>${ORDINAL}|next)\\s+(?:(?<many>${NUMBER})\\s+)?(?<name>${GRAMMAR_NAMES})${SCOPE}$`, 'i'));
+  const rule = match && GRAMMAR.find(([pattern]) => pattern.test(match.groups.name.toLowerCase().replace(/\s+/g, ' ')))?.[1];
+  if (rule) {
+    const { which, many } = match.groups;
+    return { grammar: rule, scope: scopeOf(match.groups), pick: { ...(/next/i.test(which) ? { next: true } : { index: toIndex(which) }), count: many ? toIndex(many) + 1 : 1 } };
+  }
   match = text.match(new RegExp(`^(?<every>(?:all\\s+|every\\s+)?)(?:an?\\s+|the\\s+|any\\s+)?(?<what>words?|synonyms?|phrases?|expressions?)${SCOPE}\\s+(?:(?:that|which)\\s+)?(?:means?|meaning|(?:is|are)\\s+(?:similar\\s+to|(?:a\\s+)?synonyms?\\s+(?:for|of)|the\\s+same\\s+as)|similar\\s+to|for|of)\\s+(?:the\\s+same\\s+(?:thing\\s+)?as\\s+)?(?<meaning>.+)$`, 'i'))
     ?? text.match(new RegExp(`^(?<every>(?:all\\s+|every\\s+)?)(?:an?\\s+|the\\s+|any\\s+)?(?<what>words?|synonyms?)\\s+(?:(?:that|which)\\s+)?(?:means?|meaning|for|of)\\s+(?:the\\s+same\\s+(?:thing\\s+)?as\\s+)?(?<meaning>${WORDS})${SCOPE}$`, 'i'));
   const inside = match?.groups.meaning.match(new RegExp(`^(.+?)(${SCOPE.replaceAll('?<nth>', '').replaceAll('?<unit>', '').replaceAll('?<count>', '').replaceAll('?<page>', '')})$`, 'i'));

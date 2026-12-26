@@ -4,7 +4,7 @@ import { explain, shorten, titleFrom } from './explain.mjs';
 import { aiIsOn, aiIsSlow, askDrawing, onAi, warmAi } from './ai.mjs';
 import { checkDrawing, looksLikeComparison } from './ai-check.mjs';
 import { layOut } from './board-layout.mjs';
-import { readBoardTalk, readIdea } from './board-talk.mjs';
+import { readBoardTalk, readIdea, readQuestion } from './board-talk.mjs';
 import { isManaging } from './talk.mjs';
 import { pictureFor } from './picture-for.mjs';
 
@@ -20,6 +20,7 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
   const { desktop } = window;
   let boards = [];
   let board = null; // the one on the screen
+  let question = null; // the hidden box that the teacher asked about last: {id, time}
   let busy = null; // 'explain' or 'brainstorm'
   let lastWord = 0;
   let warned = false;
@@ -284,8 +285,9 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
       change('showing', (now) => { now.items.forEach((item, i) => { if (at === null || at === i) delete item.hidden; }); });
       return { done: true, message: at === null ? 'Showing everything.' : `Showing “${board.items[at].text}”.` };
     },
-    next() {
-      const at = board.items.findIndex((item) => item.hidden);
+    next({ asked } = {}) {
+      const wanted = asked && question && Date.now() - question.time < 120000 ? board.items.findIndex((item) => item.hidden && item.id === question.id) : -1;
+      const at = wanted >= 0 ? wanted : board.items.findIndex((item) => item.hidden);
       if (at < 0) return { done: false, message: 'Nothing is hidden.' };
       change('showing', (now) => { delete now.items[at].hidden; });
       return { done: true, message: `Showing “${board.items[at].text}”.` };
@@ -332,7 +334,10 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
    */
   async function take(text, { spoken = false, isInstruction = () => false, isReading = () => false } = {}) {
     await loaded;
-    const talk = readBoardTalk(text, { open: Boolean(board), busy: Boolean(busy), spoken, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 || /^(?:both|the middle)$/i.test(words) });
+    // "Under eating out, what was the second argument?" "That's right, show it."
+    const about = board?.items.some((item) => item.hidden) ? readQuestion(text, { sides: board.kind === 'compare' ? board.sides : [], items: board.items }) : null;
+    if (about !== null) question = { id: board.items[about].id, time: Date.now() };
+    const talk = readBoardTalk(text, { open: Boolean(board), busy: Boolean(busy), spoken, isInstruction, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 || /^(?:both|the middle)$/i.test(words) });
     if (talk && !(busy === 'explain' && talk.do === 'explain')) {
       if (spoken && talk.do === 'explain' && /^imagine\b/i.test(talk.said) && !talk.topic && isReading(text)) return null; // the first words of the passage
       if (talk.do === 'explain' && talk.said && isInstruction(talk.said)) return null; // "Let me explain. Highlight the first sentence."

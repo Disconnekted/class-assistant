@@ -184,8 +184,23 @@ export class Viewer {
     return page?.number ?? this.pages.length;
   }
 
+  /** Waits until the pages have stopped moving, after a page turn. */
+  async settled() {
+    if (Date.now() - (this.turned ?? 0) > 2000) return;
+    for (let last = null, i = 0; i < 30 && last !== this.scroller.scrollTop; i += 1) { last = this.scroller.scrollTop; await new Promise((resolve) => { setTimeout(resolve, 80); }); }
+  }
+
+  /** The pages the class can see now, the one being looked at first. A strip at the edge of the screen doesn't count. */
+  pagesShown() {
+    if (this.side) return [this.focus, ...this.side.filter((number) => number !== this.focus)];
+    const here = this.pageInView(), { top, bottom } = this.scroller.getBoundingClientRect();
+    const seen = ({ element }) => { const page = element.getBoundingClientRect(); return Math.min(page.bottom, bottom) - Math.max(page.top, top); };
+    return [here, ...this.pages.filter((page) => page.number !== here && seen(page) >= (bottom - top) * 0.25).map(({ number }) => number)];
+  }
+
   goTo(number, smooth = true) {
     const page = this.pages[number - 1];
+    this.turned = Date.now();
     if (this.side && page) { if (this.side.includes(number)) return this.setFocus(number); return this.apart(number); }
     if (page) this.scroller.scrollTo({ top: page.element.offsetTop - 12, behavior: smooth ? 'smooth' : 'instant' });
   }

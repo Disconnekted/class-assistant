@@ -1,7 +1,7 @@
 {
-  "version": "0.14.1",
+  "version": "0.15.0",
   "needs": 1,
-  "notes": "Better small pictures on the board: no more empty boxes on Windows 10, and falling rain no longer gets an autumn leaf.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.14.1.update",
-  "sha256": "29b7057afeb05878bfe75041d720eabb4ce954c3b3fe776530acc2a515118e01"
+  "notes": "Instructions stay on the page you are looking at. Knows the introduction, body paragraphs, conclusion and topic sentences, and puts notes above the paragraph you name.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.15.0.update",
+  "sha256": "b5ee1cc974c8d63a5abef2ae9917f8b7b1d104dd2ff0558fec03477d55869083"
 }

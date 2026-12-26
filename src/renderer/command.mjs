@@ -90,7 +90,7 @@ function findVerbs(text) {
 // ---------- Reading the words after "highlight" ----------
 
 const KIND = '(?:sentences?|sense|line|phrase|words?|parts?|bits?|text|quote|passage|section|heading|title)';
-const INTRO = new RegExp(`^(?:(?:the|this|that)\\s+)?${KIND}\\b(?:\\s+(?:that|which|where))?(?:\\s+it)?(?:\\s+(?:says?|reads?|saying|reading))?[\\s:,]+`, 'i');
+const INTRO = new RegExp(`^(?:(?:the|this|that)\\s+)?(?:(?:transition(?:al)?|signal|linking|key|describing|action|doing)\\s+(?:words?|phrases?)|verb|noun|adjective|adverb|transition|${KIND})\\b(?:\\s+(?:that|which|where))?(?:\\s+it)?(?:\\s+(?:says?|reads?|saying|reading))?[\\s:,]+`, 'i');
 const WHOLE_SENTENCE = /^(?:(?:the|this|that)\s+)?(?:whole\s+)?(?:sentence|sense|line)[\s,]+(?:(?:that|which)\s+)?(?:(?:starts?|starting|begins?|beginning|ends?|ending)\s+with|contains|containing|has|with)[\s,:]+(?:the\s+words?\s+)?/i;
 const ALL = /^(?:all(?:\s+of)?(?:\s+the)?|every|each)\s+(?:(?:single\s+)?(?:time|place|where)\s+(?:(?:that\s+)?(?:it\s+says|you\s+(?:see|find|read)))\s+)?/i;
 const FILLER = '(?:please|now|for me|everyone|everybody|class|okay|ok|thanks|thank you|with me|quickly|again|here|right)';
@@ -286,6 +286,10 @@ function readMark(style, lead, rest, spoken) {
   if (/^[\s,]*(?:right\s+)?here[\s.,!…]*$/i.test(rest)) return [{ action: 'mark', style, incomplete: true }];
   const ideas = readIdeas(rest);
   if (ideas) return [{ action: 'markIdeas', style, ...ideas, ...colorIn(rest.match(/\b(?:in|with)\s+\w+[\s.!]*$/i)?.[0] ?? ''), ...(start.page && { scope: { ...ideas.scope, page: start.page } }) }];
+  // "The transition words in paragraphs 2 and 3"
+  const [, what, numbers] = rest.match(new RegExp(`^(.+?)\\s+(?:in|of|from)\\s+(?:the\\s+)?paragraphs\\s+(${NUMBER}(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)${NUMBER})+)(?:\\s+(?:in|with)\\s+(?:${COLOR_NAMES}))?[\\s.!]*$`, 'i')) ?? [];
+  const kinds = what && (readIdeas(what) ?? readGrammar(what)), dyed = colorIn(rest.match(/\b(?:in|with)\s+[a-z]+[\s.!]*$/i)?.[0] ?? '');
+  if (kinds) return [{ action: kinds.ideas ? 'markIdeas' : 'markWords', style, ...kinds, ...dyed, scope: { kind: 'paragraph', list: numbers.match(new RegExp(NUMBER, 'gi')).map((number) => toNumber(number) - 1), ...start } }];
   const grammar = readGrammar(rest);
   if (grammar) return [{ action: 'markWords', style, ...grammar, ...colorIn(rest.match(/\b(?:in|with)\s+\w+[\s.!]*$/i)?.[0] ?? ''), ...(start.page && { scope: { ...grammar.scope, page: start.page } }) }];
   const named = !/\b(?:find|see|look\s+at|read|take)\s/i.test(lead) && readNamedPlace(rest);
@@ -335,7 +339,7 @@ function readErase(rest) {
   return {
     action: 'erase', types,
     ...(page && { page }),
-    ...(about && !wholePdf && { about: unquote(about) }),
+    ...(about && !wholePdf && { about: unquote(about) }), ...(wholePdf && { everywhere: true }),
     ...(/\bfirst\b/i.test(what) ? { first: true } : /\blast\b/i.test(what) || (!about && !page && !MANY.test(what)) ? { last: true } : {}),
   };
 }
@@ -349,12 +353,17 @@ function unquote(text) {
   return stripEnds(text ?? '').replace(/^["“'‘](.*)["”'’]$/, '$1').trim();
 }
 
+const SPOT = `(?:(?:(?:${ORDINALS.join('|')}|last)\\s+)(?:body\\s+)?paragraph|(?:body\\s+)?paragraph\\s+${NUMBER}|introduction|conclusion)`; // a place for a note about a paragraph
 const WHEN = /^(?:the\s+)?(?:(?:next|this|end\s+of)\b|(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|tonight|today|noon|now|weekend|week|month|holidays?|break|\d)/i;
 /** "Make a note" and "make a note next to theory" ask for a note whose words come next: `blank`. */
 export function readNote(rest, spoken) {
   const text = rest.trim();
   if (/^of\s+(?:that|this|it)\W*$/i.test(text)) return { action: 'note', said: true };
   if (spoken && /^(?:to|for|in)\s+your\b/i.test(text)) return { action: 'ignore' };
+  // "Make a note, second paragraph, first body paragraph."
+  const spot = text.match(new RegExp(`^[\\s,.:]*(?<by>(?:at|by|on|for|in|above|over|on\\s+top\\s+of)\\s+)?(?:the\\s+)?(?<at>(?!(?:[a-z]+\\s+)?body|intro|concl)${SPOT})(?:(?<pause>[\\s,.:]+)(?<saying>saying\\b|that\\s+says\\b|(?:and\\s+)?(?:say|write|put)\\b)?[\\s,:]*(?<says>\\S.*?))?[\\s.]*$`, 'i'));
+  // "Make a note: the first paragraph introduces the topic" is all note.
+  if (spot && (!spot.groups.says || spot.groups.by || spot.groups.saying || /[,.:]/.test(spot.groups.pause)) && !/^(?:is|are|was|about|has|of|by|and|that|which|says?|shows?)\b/i.test(spot.groups.says ?? '')) return { action: 'note', anchor: spot.groups.at, above: true, ...(spot.groups.says ? { text: unquote(spot.groups.says) } : { blank: true }) };
   const above = /^(?:right\s+|just\s+)?(?:above|over|on\s+top\s+of)\b/i.test(text) && { above: true };
   let match = text.match(new RegExp(`^${BESIDE}\\s+(?:the\\s+word\\s+)?(.+?)[\\s,]+${SAYS}[\\s,:]+(.+)$`, 'i'))
     ?? text.match(new RegExp(`^${BESIDE}\\s+(?:the\\s+word\\s+)?([^:]+):\\s*(.+)$`, 'i'));
@@ -470,6 +479,9 @@ function takeSentences(input, now, spoken) {
  */
 export function parseInstruction(input, { spoken = false, now = new Date() } = {}) {
   const mended = spoken ? mendAnswers(input).replace(MISHEARD_PARAGRAPH, '$1paragraph $2') : input;
+  // "Undo. Go back to page 6." is two instructions.
+  const [first] = mended.match(/^\W*(?:(?:no|oh|oops|okay|ok|sorry|wait|please)[\s,.]+)*undo(?:\s+(?:that|it|this))?(?:[\s,]+please)?\s*(?:[.!,]\s*|\s+and\s+(?:then\s+)?)(?=\S)(?!\w+\s+times?\b|please\b|now\b|(?:the\s+)?last\b)/i) ?? [];
+  if (first) return { commands: [{ action: 'undo' }, ...parseInstruction(mended.slice(first.length), { spoken, now }).commands] };
   const { tasks, after, text } = takeSentences(mended.trim(), now, spoken);
   if (tasks.length + after.length && !findVerbs(text).length) return { commands: [...tasks, ...after] };
   const verbs = findVerbs(text);
@@ -504,7 +516,12 @@ export function parseInstruction(input, { spoken = false, now = new Date() } = {
     else if (verb.action === 'answer') {
       const answer = readAnswer(rest, verb.groups, { told: verb.told || verb.guess });
       if (answer && !(verb.guess && NOT_ANSWER.test(answer.text ?? 'it'))) commands.push(verb.guess ? { ...answer, guess: true, called: /[,:]/.test(verb.groups.comma) } : answer);
-    } else if (verb.action === 'note') commands.push(readNote(rest, spoken));
+    } else if (verb.action === 'note') {
+      const note = readNote(rest, spoken);
+      // "At the second paragraph, make a note, second body paragraph."
+      const at = !note.anchor && ['text', 'blank'].some((key) => note[key]) && lead.match(new RegExp(`\\b(?:at|by|on|for|in|above|over|next\\s+to|beside)\\s+(?:the\\s+)?(?<at>${SPOT})[\\s,.]*$`, 'i'));
+      commands.push(at ? { ...note, anchor: at.groups.at, above: true } : note);
+    }
     else if (verb.action === 'lookup') commands.push(readLookup(rest));
     else if (verb.action === 'undo') { const times = verb.groups.times ?? verb.groups.times2; commands.push({ action: 'undo', ...(verb.groups.all && { all: true }), ...(times && { times: toNumber(times) }) }); }
     else {
@@ -519,6 +536,7 @@ export function parseInstruction(input, { spoken = false, now = new Date() } = {
   commands.forEach((command, i) => {
     const page = commands.slice(0, i).findLast((c) => c.action === 'page')?.page;
     if (command.action === 'answer') command.page ??= page;
+    if (page && ['markWords', 'markIdeas'].includes(command.action) && !command.within) command.scope = { ...command.scope, page: command.scope?.page ?? page };
     if (!page || command.action !== 'mark') return;
     if (command.place) command.place.page ??= page;
     if (command.about) command.about.page ??= page;

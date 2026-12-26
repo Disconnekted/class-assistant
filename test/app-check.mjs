@@ -53,8 +53,8 @@ export async function launch({ profile, extra = [], executablePath } = {}) {
       return JSON.parse(readFileSync(newest, 'utf8')).marks ?? [];
     },
     /** As if the speech recogniser had written these words. */
-    async hear(text) {
-      await app.evaluate(({ BrowserWindow }, message) => BrowserWindow.getAllWindows()[0].webContents.send('speech', message), { type: 'heard', id: Date.now(), text, teacher: true });
+    async hear(text, teacher = true) {
+      await app.evaluate(({ BrowserWindow }, message) => BrowserWindow.getAllWindows()[0].webContents.send('speech', message), { type: 'heard', id: Date.now(), text, teacher });
       // The answer is ready when the line about these words is no longer changing.
       let answer = null;
       for (let same = 0; same < 4;) { await page.waitForTimeout(120); const now = await page.evaluate((said) => { const item = document.querySelector('#heard-list li'); return item?.firstChild.textContent === said ? item.lastChild.textContent : null; }, text); same = now === answer && now !== null ? same + 1 : 0; answer = now; }
@@ -108,10 +108,12 @@ if (process.argv[1] === import.meta.filename) {
   await t.shot('1-home');
   await page.click('#sample');
   await t.ready();
-  await t.say("Everyone highlight the sentence 'The frog leapt above the water'", /Highlighted on page 1\. Those words appear 2 times/);
+  await t.say("Everyone highlight the sentence 'The frog leapt above the water'", /^Highlighted on page 1\.$/); // the same sentence is on page 2, which isn't shown
   assert.equal(await t.count('polygon'), 1);
+  await page.click('#undo');
+  await t.say('highlight water', /Highlighted on page 1\. Those words appear 2 times/);
   await page.click('#next');
-  assert.match(await t.message(), /number 2 of 2, on page 2/);
+  assert.match(await t.message(), /number 2 of 2, on page 1/);
   await page.click('#undo');
   assert.equal(await t.count('polygon'), 0);
   await page.click('#redo');
@@ -121,7 +123,7 @@ if (process.argv[1] === import.meta.filename) {
   await t.say('underline the first sentence of the third paragraph', /Underlined on page 1/);
   assert.ok(await t.count('line') >= 1);
   await t.say('Write a note next to amphibians that says, lives on land and in water', /Note added on page 1/);
-  await t.say('highlight every metamorphosis in pink', /2 places/);
+  await t.say('highlight every metamorphosis in the whole book in pink', /2 places/);
   await t.say('highlight the volcano erupted', /couldn't find/);
   await t.say('go to page 9', /couldn't find page 9/);
 
@@ -159,10 +161,10 @@ if (process.argv[1] === import.meta.filename) {
 
   // Deleting asks first, and can be undone
   const all = await t.count('polygon:not(.found)');
-  await page.fill('#command', 'delete all my highlights');
+  await page.fill('#command', 'delete all my highlights in the whole book');
   await page.press('#command', 'Enter');
   await page.waitForSelector('#ask:not([hidden])');
-  assert.match(await page.textContent('#ask-text'), /Delete \d+ highlights\?/);
+  assert.match(await page.textContent('#ask-text'), /Delete \d+ highlights in the whole book\?/);
   assert.equal(await t.count('polygon:not(.found)'), all);
   await page.click('#yes');
   assert.equal(await t.count('polygon:not(.found)'), 0);
@@ -183,10 +185,13 @@ if (process.argv[1] === import.meta.filename) {
   await t.say('underline the title');
   const shown = await onPage();
   await askFor('Delete all annotations');
-  assert.match(await t.page.textContent('#ask-text'), /^Delete \d+ marks\?/);
+  assert.match(await t.page.textContent('#ask-text'), /^Delete \d+ marks on this page\? The other \d+ in this book will stay\./);
+  await t.say('no', /Kept/);
+  await askFor('Delete all annotations in the whole book');
+  assert.match(await t.page.textContent('#ask-text'), /^Delete \d+ marks in the whole book\?/);
   assert.equal(await onPage(), shown);
   await t.say('no', /Kept/);
-  await askFor('Delete all annotations');
+  await askFor('Delete all annotations in the whole book');
   await t.say('yes', /^Deleted \d+ marks/);
   assert.equal(await onPage(), 0);
   await t.say('delete everything', /no marks/);
@@ -316,6 +321,9 @@ if (process.argv[1] === import.meta.filename) {
     await t.shot(`6-${path.basename(file, '.pdf')}`);
   }
   await t.say('Synonym for dancer', /I don't know an everyday synonym for “dancer”/);
+  await t.say('Underline danger', /It is on page 1/);
+  await t.say('go to page 1');
+  await t.page.waitForTimeout(700);
   await t.say('Underline danger and write some synonyms', /^Underlined on page 1\. Wrote “= /);
   await t.say('Highlight the word hive and write its meaning', /Wrote what “hive” means/);
   await t.shot('6-words');
