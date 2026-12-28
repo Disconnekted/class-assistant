@@ -1,12 +1,12 @@
 // "What can I say?": the things to say, by what they are for. A tap puts one in the box, ready to change.
 
 export const PHRASES = [
-  { title: 'Mark the page', when: 'page', say: ['Highlight the topic sentence', 'Underline paragraph 2, line 3', 'Underline the transition words', 'Highlight the main ideas', 'Circle the verbs in paragraph 1', 'Undo', 'Delete all the highlights'] },
+  { title: 'Mark the page', when: 'page', say: ['Highlight the topic sentence', 'Underline paragraph 2, line 3', 'Underline the transition words', 'Highlight the reasons', 'Highlight what the farmer said', 'Underline the words that show contrast', 'Highlight the answer to question 3', 'Highlight the main ideas', 'Circle the verbs in paragraph 1', 'Number the paragraphs', 'Underline it instead', 'Undo', 'Delete all the highlights'] },
   { title: 'Words', when: 'page', say: ['Synonym for important', 'What does important mean?', 'Opposite of important', 'Highlight the key words'] },
   { title: 'Notes', when: 'page', say: ['Make a note: check your spelling', 'Make a note above paragraph 2: first reason', 'The answer to number 3 is because'] },
   { title: 'Look at a page', when: 'page', say: ['Go to page 6', 'Next page', 'Go back', 'Show pages 2 and 3 together', 'Zoom in'] },
   { title: 'Keep everyone together', when: 'page', say: ['Focus on paragraph 2', 'Show the whole page', 'Read paragraph 2', 'Give them five minutes'] },
-  { title: 'Activities', when: 'page', say: ['Ask a question about paragraph 2', 'Show the answer', 'Quiz them on the words', 'Pick a student', 'Make groups of three'] },
+  { title: 'Activities', when: 'page', say: ['Check the answers', 'Ask a question about paragraph 2', 'Show the answer', 'Quiz them on the words', 'Pick a student', 'Make groups of three'] },
   { title: 'Mind maps and drawings', when: 'board', say: ['Start a mind map about frogs', 'Let me explain', 'Continue the mind map', 'Hide the ideas', 'Close the board'] },
   { title: 'Plan', when: 'page', say: ['Prepare this page', 'Homework is page 12 for Friday', 'Look up penguins'] },
 ];

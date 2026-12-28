@@ -78,6 +78,7 @@ function ask(job, question, patience, some) {
     const timer = setTimeout(() => {
       ai.cancel(id);
       if (job === 'explain') slow = true;
+      if (job === 'find') { late += 1; if (late >= 2) noFindBefore = Date.now() + 120000; finish(null); return; } // short of time, not broken
       silent += 1;
       finish(null);
       if (silent >= 2 && !processor) ai.stop(); // it hangs: start again without the graphics card
@@ -90,6 +91,14 @@ function ask(job, question, patience, some) {
 export const askDrawing = ({ said, topic, kind }) => ask('explain', { said, topic, kind }, 40000);
 /** Questions about a passage, or null. `some` gets the ones that are finished, while the rest is being written. */
 export const askQuestions = (passage, some) => ask('questions', { passage }, 45000, some);
+/** Which of some sentences show what the teacher named, by place in the list. None without the model, or when it is slow. */
+let late = 0, noFindBefore = 0;
+export async function askSentences(what, sentences) {
+  if (state !== 'on' || waiting.size || Date.now() < noFindBefore) return [];
+  const answer = await ask('find', { what, sentences }, 6000);
+  if (answer) late = 0;
+  return (answer?.sentences ?? []).map((number) => number - 1).filter((i) => sentences[i] !== undefined);
+}
 /** Null at once while a drawing is being made: nobody waits for a meaning behind it. */
 export async function askMeaning(word, sentence) {
   if ([...waiting.values()].some(({ job }) => job !== 'meaning')) return null;

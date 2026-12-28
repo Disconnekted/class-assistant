@@ -1,5 +1,5 @@
-import { answerNotes, choiceIn, drawn, FINE, findQuestion } from './answers.mjs';
-import { aiIsOn, askMeaning, askQuestions, onAi, restAi, warmAi } from './ai.mjs';
+import { answerNotes, choiceIn, drawn, FINE, findQuestion, questionsIn } from './answers.mjs';
+import { aiIsOn, askMeaning, askQuestions, askSentences, onAi, restAi, warmAi } from './ai.mjs';
 import { createBoard } from './board.mjs';
 import { createReader, readAloudWish } from './reader.mjs';
 import { createTimer } from './timer.mjs';
@@ -14,19 +14,20 @@ import { createClasses } from './classes.mjs';
 import { COLORS, parseInstruction, readNote, NOTE_IS, readPiece } from './command.mjs';
 import { NUMBER, ORDINALS, toNumber } from './numbers.mjs';
 import { History } from './history.mjs';
-import { findGrammar, wordForms } from './language.mjs';
+import { findGrammar, namesIn, wordForms } from './language.mjs';
 import { Listener } from './listening.mjs';
 import { sayPosition } from './positions.mjs';
 import { exportRecords, INKS, pagesOf } from './marks.mjs';
-import { findBestReading, findPlace, findText, mostOfSentence, normalize, wholeSentence, withPunctuation } from './match.mjs';
+import { findBestReading, findPlace, findText, mostOfSentence, normalize, paragraphs, wholeSentence, withPunctuation } from './match.mjs';
 import { MeaningFinder } from './meaning.mjs';
 import { readVocabulary } from './vocabulary.mjs';
 import { boxesFor, nameOfPage, pagesNamed, readText, textRightEdge } from './pdf-text.mjs';
-import { countedParagraphs, TASK, placesAt, neighbour, titleOf, unitsOf } from './places.mjs';
+import { countedParagraphs, TASK, placesAt, neighbour, sectionsOf, titleOf, unitsOf } from './places.mjs';
 import { openReader, pagesWithoutText, readScan } from './scans.mjs';
 import { createTaskList } from './task-list.mjs';
 import { addTools, placeAbove, placeFree, placeHeading, placeNote } from './tools.mjs';
 import { nameSides } from './layout.mjs';
+import { findParts, isExercise, isProse, nameSections, trimToWords } from './passage-parts.mjs';
 import { essayParts, nameParts, placeLast } from './essay.mjs';
 import { isStop } from './board-talk.mjs';
 import { loadPdf, Viewer } from './viewer.mjs';
@@ -373,6 +374,26 @@ function rangeOf(mark) {
 /** The last words marked on a page that is on the screen. */
 const lastMarked = () => { const shown = viewer.pagesShown(); return marks.findLast((mark) => mark.text && mark.type !== 'note' && pagesOf(mark).some((page) => shown.includes(page))); };
 
+/** The sentences of the passage that answer a printed question, the best one first. */
+async function answersTo(read, number) {
+  const far = (page) => Math.abs(page - viewer.pageInView());
+  const question = findQuestion(read, { number }).filter(({ page }) => far(page) <= 2).sort((a, b) => far(a.page) - far(b.page) || b.page - a.page)[0];
+  if (!question) return { message: `I couldn't find question ${number} near this page.` };
+  const { words, choices } = questionWords(read, question);
+  if (words.split(' ').length < 3) return { message: `I can't read question ${number}.` };
+  const blocks = passageFor(read, question.page);
+  if (!blocks.length) return { message: `I couldn't find a passage for question ${number}.` };
+  const places = await think(read, blocks, { said: askedFor(words, choices), like: words });
+  return places.length ? { places } : { message: `I couldn't find the answer to question ${number}.` };
+}
+
+/** Where to look, without marking: a place, the answer to a question, or words. */
+async function pointed(read, command) {
+  if (command.number) { const { places, message } = await answersTo(read, command.number); return places ? { places: places.slice(0, 1), sure: true } : { message }; }
+  const located = command.place ? await locatePlace(read, command.place) : await locate(read, { ...command, readings: command.readings ?? [], about: null });
+  return located.places && command.words ? { ...located, places: located.places.map((place) => trimToWords(read.text, place, command.words)) } : located;
+}
+
 /** What each instruction does. Each returns {done?, message, ignore?}. */
 const actions = {
   async mark(command) {
@@ -383,6 +404,7 @@ const actions = {
     if (command.attend && !(located.sure && located.exact)) return { ignore: true, message: '' };
     if (command.loose && !(located.sure || located.idea || command.about?.named)) return { ignore: command.spoken, message: located.message };
     if (!located.places) return { message: `${located.message}${unread.size ? ` I still have ${plural(unread.size, 'scanned page')} to read.` : ''}` };
+    if (command.words) located.places = located.places.map((place) => trimToWords(read.text, place, command.words));
     const { places, options, sure } = located;
     const { style } = command, word = DONE[style];
     const color = colorFor(style, options.color);
@@ -410,7 +432,7 @@ const actions = {
   /** Shows a place without marking it: "look at paragraph two". */
   async show(command) {
     const { read } = current;
-    const located = await holding(read, command.place ? locatePlace(read, command.place) : locate(read, { ...command, about: null }));
+    const located = await holding(read, pointed(read, command));
     if (!located.places || !located.sure) return { ignore: command.spoken, message: located.message ?? '' };
     const place = nearest(read, located.places);
     const boxes = boxesFor(read, place);
@@ -421,8 +443,8 @@ const actions = {
   /** Dims everything but a place, until the page is turned: "focus on paragraph two". */
   async spotlight(command) {
     const { read } = current;
-    if (command.spoken && command.focus && !command.place) return { ignore: true, message: '' }; // "Let's focus on reading"
-    const located = await holding(read, command.place ? locatePlace(read, command.place) : locate(read, { ...command, about: null }));
+    if (command.spoken && command.focus && !command.place && !command.number) return { ignore: true, message: '' }; // "Let's focus on reading"
+    const located = await holding(read, pointed(read, command));
     if (!located.places || !located.sure) return { ignore: command.spoken && !command.place, message: located.message ?? '' };
     const places = located.counted ? located.places : [nearest(read, located.places)];
     const boxes = places.flatMap((place) => boxesFor(read, place));
@@ -442,7 +464,7 @@ const actions = {
     if (inside?.message) return inside;
     const range = inside ? inside.places[0] : scopeRange(read, scope);
     if (!range) return { message: `I couldn't find that ${scope.kind ?? 'page'}.` };
-    const ranges = scope.list ? scope.list.map((index) => scopeRange(read, { ...scope, index })).filter(Boolean) : everywhere ? read.pages : [range];
+    const ranges = scope.list ? scope.list.map((index) => scopeRange(read, { ...scope, index })).filter(Boolean) : everywhere ? read.pages : rule?.names && !inside && !scope.kind ? countedParagraphs(read.text, range) : [range];
     let places, name;
     if (synonymOf) {
       places = await holding(read, findSynonyms(read.text, range, synonymOf, meanings));
@@ -458,7 +480,7 @@ const actions = {
       }
       places = places.filter((place) => place.sure || place.score >= 0.6).concat(places.slice(0, 1)).filter((place, i, all) => all.indexOf(place) === i);
     } else {
-      places = (await holding(read, Promise.all(ranges.map((one) => (rule.rare ? rareWords(read.text, one) : rule.key ? (preparedWords(read, one).length ? preparedWords(read, one) : keyWords(read.text, one, meanings)) : grammar().then((nlp) => findGrammar(nlp, read.text, one, rule))))))).flat();
+      places = (await holding(read, Promise.all(ranges.map((one) => (rule.names ? grammar().then((nlp) => namesIn(nlp, read.text, [one], ranges)) : rule.rare ? rareWords(read.text, one) : rule.key ? (preparedWords(read, one).length ? preparedWords(read, one) : keyWords(read.text, one, meanings)) : grammar().then((nlp) => findGrammar(nlp, read.text, one, rule))))))).flat();
       name = rule.name;
       if (!places.length) return { message: `I found no ${name} there.` };
       if (pick) {
@@ -477,6 +499,89 @@ const actions = {
     change([...marks, ...places.flatMap((place) => marksFor(style, place, colorFor(style, color)))], '', synonymOf ? 'those words' : `the ${name}`);
     viewer.reveal(boxesFor(read, places[0])[0]);
     return { done: true, message: synonymOf ? `${DONE[style]} ${plural(places.length, 'word')} for “${synonymOf}”.` : `${DONE[style]} ${places.length} ${name} ${everywhere ? 'in the whole book' : `on page ${nameOfPage(read, pageOf(read, range))}`}.` };
+  },
+
+  /** The examples, the reasons, the characters, what Joon said. */
+  async markParts({ style, parts, color, readings, about, spoken, everywhere, bare }) {
+    const { read } = current, nlp = await holding(read, grammar());
+    const made = [], names = [];
+    let first = null, thought = false;
+    /** The words themselves may be on the page: "highlight the problem". */
+    const literally = (message) => { const exact = (readings ?? []).filter(({ partial, skipped }) => !partial && !skipped); return exact.length && locateWords(read, { readings: exact, everywhere }).exact ? actions.mark({ action: 'mark', style, readings: exact, spoken, everywhere, color }) : { message }; };
+    if (bare) { const word = await literally(); if (word.done) return word; } // "highlight people", with that word on the page
+    for (const [i, part] of parts.entries()) {
+      const range = scopeRange(read, part.scope);
+      if (!range) return { message: `I couldn't find that ${part.scope.kind ?? 'page'}.` };
+      const passage = (stretch) => countedParagraphs(read.text, stretch).filter(({ start, end }) => isPassage(read.text.slice(start, end)));
+      const blocks = part.scope.kind ? [range] : everywhere ? read.pages.flatMap(passage) : passage(range);
+      let guessed = false, { places, names: [name, several] } = findParts(nlp, read.text, blocks, part, passage(read.pages[pageOf(read, range) - 1]));
+      if (part.kind === 'quotes' && !places.length && !(part.who && about && !/^(?:what\s+)?\p{Lu}/u.test(part.who))) return literally(`I couldn't find ${part.who ? part.said : 'anything that somebody says'} on this page.`);
+      if (part.kind === 'feelings' && places.length < 2 && aiIsOn()) places = [];
+      if (!places.length && part.kind === 'quotes') break; // "what scientists say": looked for by its meaning
+      if (!places.length && !part.pick && part.kind !== 'words') {
+        if (part.kind === 'thought' && !aiIsOn() && part.thought !== 'lesson') return literally(`Only the AI model on this computer can find ${part.said.replace(/^(?!the )/, 'the ')}. Say the words to mark, or get the model under “What I heard”.`);
+        const ideas = await holding(read, think(read, blocks, { said: part.like ? `${part.said}: ${part.like}` : part.said, like: part.like ?? part.said }));
+        // Likeness of meaning can't tell the setting: nothing is better than a wrong sentence.
+        if (part.kind === 'thought' && part.thought !== 'lesson' && !ideas[0]?.told) return literally(`I couldn't find ${part.said.replace(/^(?!the )/, 'the ')} just now. Say it once more, or say the words to mark.`);
+        places = ideas.slice(0, part.one ? 1 : 3).sort((a, b) => a.start - b.start);
+        guessed = thought = places.length > 0;
+      }
+      if (part.pick && !places.length) return { message: `I couldn't find that ${name} on this page.` };
+      if (!places.length) continue;
+      first ??= places[0];
+      names.push(guessed ? `the closest match for “${part.said}”` : places.length === 1 && part.one ? `the ${part.said}` : several && places.length > 1 ? `${places.length} ${several}` : plural(places.length, name));
+      const dye = colorFor(style, color ?? (i ? (style === 'highlight' ? 'green' : 'blue') : undefined));
+      made.push(...places.flatMap((place) => marksFor(style, place, dye)));
+    }
+    if (!made.length) return parts.some(({ kind }) => kind === 'words' || kind === 'quotes') && !readings?.length ? { message: 'I found none on this page.' } : actions.mark({ action: 'mark', style, readings, about: about ?? undefined, spoken, everywhere, color });
+    still(read);
+    change([...marks, ...made], '', made.length > 1 ? 'those marks' : 'that mark');
+    viewer.reveal(boxesFor(read, first)[0]);
+    const text = names.length === 1 && made.length === 1 ? `: “${shorten(read.text.slice(first.start, first.end).replace(/\s+/g, ' '))}”` : '.';
+    return { done: true, message: `${DONE[style]} ${names.join(' and ')} on page ${nameOfPage(read, pageOf(read, first))}${text}${thought && text === '.' ? ' Say “undo” if that is not right.' : ''}` };
+  },
+
+  /** "The answer to question three": the sentence of the passage that gives it. The question may be on the next page. */
+  async markAnswer({ style, number, color }) {
+    const { read } = current, { places, message } = await holding(read, answersTo(read, number));
+    if (!places) return { message };
+    const page = nameOfPage(read, pageOf(read, places[0]));
+    const options = places.slice(0, 3).map((place) => ({ box: boxesFor(read, place)[0], page, marks: marksFor(style, place, colorFor(style, color)) }));
+    const before = marks, made = change([...marks, ...options[0].marks], '', 'the answer');
+    viewer.reveal(options[0].box);
+    if (options.length > 1) choice = { options, index: 0, before, made, word: DONE[style] };
+    return { done: true, message: `${DONE[style]} the closest match for question ${number} on page ${page}: “${shorten(options[0].marks[0].text.replace(/\s+/g, ' '))}”` };
+  },
+
+  /** "Underline it instead": the last marks stay where they are, and look different. */
+  async restyle({ style, color, spoken }) {
+    const last = marks.at(-1);
+    if (!last?.text || last.type === 'note') return { ignore: spoken, message: 'There is no mark to change yet.' };
+    const recent = history.next?.after === marks ? marks.filter((mark) => !history.next.before.includes(mark) && mark.text && mark.type !== 'note') : [];
+    const group = (recent.length ? recent : [last]).filter(rangeOf), ranges = group.map(rangeOf), shown = viewer.pagesShown();
+    if (!ranges.length) return { message: 'I lost the place of that mark.' };
+    if (!group.some((mark) => pagesOf(mark).some((page) => shown.includes(page)))) return { message: 'The last mark is on another page.' };
+    const named = color ?? Object.keys(COLORS).find((name) => name !== 'yellow' && [COLORS[name], INKS[name]].includes(group[0].color) && group[0].color !== colorFor(group[0].type));
+    const places = ranges.filter((range, i) => ranges.findIndex(({ start, end }) => start === range.start && end === range.end) === i);
+    change([...marks.filter((mark) => !group.includes(mark)), ...places.flatMap((place) => marksFor(style, place, colorFor(style, named)))], '', 'the change');
+    return { done: true, message: `${DONE[style]} it instead.` };
+  },
+
+  /** Writes 1, 2, 3 in the margin beside the paragraphs, so that students find them. */
+  async number() {
+    const { read } = current, page = viewer.pageInView(), shown = viewer.pages[page - 1];
+    const blocks = countedParagraphs(read.text, read.pages[page - 1]).map((block, i) => ({ ...block, count: i + 1 })).filter(({ start, end }) => !isExercise(read.text.slice(start, end))); // the same numbers as "paragraph two" has
+    const by = (i) => `number:${page}:${i}`;
+    if (blocks.length < 2) return { message: 'I need a page with a few paragraphs for that.' };
+    if (marks.some((mark) => mark.by === by(0))) return { done: true, message: 'The paragraphs already have numbers.' };
+    const made = blocks.map((block, i) => {
+      const [box] = boxesFor(read, block), size = 13;
+      const points = box.corners.map((corner) => shown.viewport.convertToViewportPoint(...corner)), left = Math.min(...boxesFor(read, block).filter((one) => one.page === page).map(({ corners }) => Math.min(...corners.map((corner) => shown.viewport.convertToViewportPoint(...corner)[0]))));
+      const top = Math.min(...points.map(([, y]) => y)), text = String(block.count);
+      return { id: newId(), type: 'note', page, x: Math.max(2, left - 10 - size * 0.62 * text.length), y: top - 1, size, text, lines: [text], color: INKS[colors.note], by: by(i) };
+    });
+    change([...marks, ...made], '', 'the paragraph numbers');
+    return { done: true, message: `Numbered ${plural(blocks.length, 'paragraph')}.` };
   },
 
   /** Main ideas and supporting details, paragraph by paragraph. */
@@ -839,6 +944,8 @@ function noteParagraph(text) {
   if (index >= 0 && index < count) talkedAbout = { page, index, time: Date.now() };
 }
 
+/** "The section about better habits" as paragraphs that are counted. */
+const withSections = (text, page = viewer.pageInView()) => { const { read } = current; return /\b(?:sections?|parts?|paragraphs?|headings?|under)\b/i.test(text) && read.pages[page - 1] ? nameSections(text, sectionsOf(read.text, read.pages[page - 1])) : text; };
 const WHOLE_BOOK = /[\s,]*\b(?:(?:in|on|from|across|through(?:out)?)\s+(?:the|this|my)\s+(?:whole|entire)\s+(?:pdf|book|document|file)|(?:on|from)\s+(?:every|each|all(?:\s+(?:of\s+)?the)?)\s+pages?|everywhere)\b/i;
 /** Puts what was said in words that are found by counting: page numbers, and "the hook" as a sentence of paragraph 1. */
 function plainWords(input, options) {
@@ -854,13 +961,13 @@ function plainWords(input, options) {
   const [, named] = text.match(new RegExp(`\\bpage\\s+(${NUMBER})`, 'i')) ?? [];
   const page = (named && pagesNamed(read, toNumber(named))[0]) || viewer.pageInView() + (commands[0]?.action === 'page' && commands.length > 1 ? commands[0].step ?? 0 : 0);
   // Only when a part of the essay is all that is asked for: "highlight the human body" and "came to the conclusion that" are words on the page.
-  const placed = placeLast(text), { text: counted, message } = nameParts(placed, () => partsOn(page));
+  const placed = placeLast(withSections(text, page)), { text: counted, message } = nameParts(placed, () => partsOn(page));
   const found = counted !== text && parseInstruction(counted, options).commands;
   const asSaid = commands.map((command) => JSON.stringify(command));
   const isPlace = found?.length && found.every((command) => {
     if (asSaid.includes(JSON.stringify(command))) return true; // "Highlight the introduction and underline theory"
     if (command.action === 'erase') return !command.about || parseInstruction(`highlight ${command.about}`).commands.every(({ place }) => place);
-    return command.action !== 'note' && (!command.readings || (command.within && placed !== text)) && !command.incomplete && (!command.about || command.within);
+    return command.action !== 'note' && (!command.readings || command.action === 'markParts' || (command.within && placed !== text)) && !command.incomplete && (!command.about || command.within);
   });
   return isPlace ? { text: counted, message, everywhere } : { text, everywhere };
 }
@@ -949,17 +1056,74 @@ async function locateWithin(read, { readings, within, about }) {
   return { message: `I couldn't find “${shorten(target)}” in ${sayPosition(within.at)}.` };
 }
 
+/** Words of the passage in quotation marks, unless they have their own. */
+const inQuotes = (text) => (/[“”"]/.test(text) ? text : `“${text}”`);
+const askedFor = (words, choices) => `the answer to the question: ${words}${choices ? ` (${choices.join(' / ')})` : ''}`;
+/** False for tasks and questions. */
+const isPassage = (text) => isProse(text) || (!isExercise(text) && !TASK.test(text));
+/** What a printed question asks, and the choices that it offers. */
+function questionWords(read, question) {
+  const [whole] = read.text.slice(question.end, question.stop).split(/\n\n(?!\s*\(?[a-e]\s?[.)]\s)/i), [asked, ...rest] = whole.split(/(?:^|\s)\(?[a-e]\s?[.)]\s+(?=\S)/i);
+  const plainText = (text) => text.replace(/-\n(?=\p{Ll})/gu, '').replace(/_{3,}.*|\.{5,}.*|…{2,}.*/gs, ' ').replace(/\s+/g, ' ').trim();
+  const choices = rest.map(plainText).filter(Boolean);
+  return { words: plainText(asked), choices: choices.length >= 2 ? choices.slice(0, 4) : undefined };
+}
+/** The paragraphs that the questions on a page are about: on that page, or on one just before it. */
+function passageFor(read, page) {
+  const passageOn = (number) => (read.pages[number - 1] ? countedParagraphs(read.text, read.pages[number - 1]).filter(({ start, end }) => { const text = read.text.slice(start, end); return isPassage(text) && text.split(/\s+/).length >= 12; }) : []);
+  const size = (blocks) => blocks.reduce((sum, { start, end }) => sum + end - start, 0);
+  return [page, page - 1, page - 2, page + 1].map(passageOn).find((blocks) => size(blocks) > 300) ?? passageOn(page);
+}
+
+/** Asks the AI model for the sentences that show something. It reads at most about a page: then the first, the last and the likeliest. */
+async function askAmong(said, texts, likely) {
+  const order = [...new Set([0, 1, ...texts.keys().toArray().slice(-4), ...likely, ...texts.keys()])];
+  let room = 4600;
+  const chosen = order.slice(0, 45).filter((i) => i < texts.length && (room -= texts[i].length + 5) > 0).sort((a, b) => a - b);
+  return (await askSentences(said, chosen.map((i) => texts[i]))).map((i) => chosen[i]);
+}
+
+/**
+ * The sentences that show something, the best one first: by the AI model if it is there, and by likeness of meaning.
+ * @param {{said: string, like?: string}} wish What the teacher called it, and what such a sentence says.
+ */
+async function think(read, blocks, { said, like = said }) {
+  const list = blocks.flatMap((block) => unitsOf(read.text, block, 'sentence')).filter(({ start, end }) => /\p{L}{2}/u.test(read.text.slice(start, end)));
+  if (!list.length) return [];
+  const texts = list.map(({ start, end }) => read.text.slice(start, end).replace(/\s+/g, ' '));
+  const near = await meanings.closest(like, texts, texts.length).catch((error) => { console.error(error); return []; });
+  const told = await askAmong(said, texts, near), close = near.slice(0, 4);
+  return [...new Set([...told, ...close])].filter((i) => list[i]).map((i) => ({ ...list[i], told: told.includes(i) }));
+}
+
 /** Finds the words that were said, or if they aren't there, the sentences that mean the same. */
 async function locate(read, command) {
-  const { about } = command;
+  const { about, several } = command;
   const words = locateWords(read, command);
+  if (several && !words.exact) {
+    // "Highlight personality and expensive": each of them, if all of them are there.
+    const each = several.map((readings) => locateWords(read, { readings, everywhere: command.everywhere })), one = each[0].options;
+    if (each.every((found) => found.places && found.exact)) return { places: each.map((found) => nearest(read, found.places)), options: { ...one, color: command.color ?? one.color, all: true }, sure: true };
+  }
   if (words.sure && (!about?.named || words.exact)) return words;
   if (!about || command.unsure || (command.loose && !about.named)) return words;
   let found;
+  // The questions under a passage use its words, but they are not what is looked for.
+  const exercises = /\bquestion/i.test(about.topic) ? [] : read.pages.filter((_, i) => command.everywhere || about.page || viewer.pagesShown().includes(i + 1)).flatMap((page) => paragraphs(read.text, page)).filter(({ start, end }) => isExercise(read.text.slice(start, end)));
+  const shownPages = read.pages.filter((_, i) => !command.everywhere && !about.page && viewer.pagesShown().includes(i + 1));
+  const counted = shownPages.flatMap((page) => countedParagraphs(read.text, page)), size = counted.reduce((sum, { start, end }) => sum + end - start, 0);
+  const isOn = ({ start }, blocks) => blocks.some((block) => start >= block.start && start < block.end);
+  const skip = (one) => isOn(one, exercises) || (size > 400 && isOn(one, shownPages) && !isOn(one, counted) && !/\b(?:title|heading|question)/i.test(about.topic)); // nor is a heading
   const pages = command.everywhere ? undefined : (about.page ? pagesNamed(read, about.page) : viewer.pagesShown()).map((page) => read.pages[page - 1]);
-  try { found = await meanings.find(read, about.topic, { kind: about.kind, from: viewer.pageInView(), here: () => viewer.pageInView(), ...(pages && { pages }) }); } catch (error) {
+  try { found = await meanings.find(read, about.topic, { kind: about.kind, from: viewer.pageInView(), here: () => viewer.pageInView(), ...(pages && { pages }), skip }); } catch (error) {
     console.error(error);
     return words;
+  }
+  // The AI model reads better than likeness of meaning does: "what the farmer did", "why Mina cried".
+  if (found.places.length && about.kind === 'sentence' && !command.everywhere && counted.length && (about.named || /^(?:the\s+\w+\s+)?(?:what|how|why|where|when|who|which)\b/i.test(about.topic))) {
+    const list = counted.filter((block) => !isOn(block, exercises)).flatMap((block) => unitsOf(read.text, block, 'sentence'));
+    const [best] = await askAmong(`the sentence about: ${about.topic}`, list.map(({ start, end }) => read.text.slice(start, end).replace(/\s+/g, ' ')), found.places.map((place) => list.findIndex(({ start }) => start === place.start)).filter((i) => i >= 0));
+    if (list[best]) found.places = [{ ...list[best], score: 1 }, ...found.places.filter(({ start }) => start !== list[best].start)];
   }
   const places = found.places.filter(({ score }) => about.named || score >= 0.45).map(({ start, end, score }) => ({ start, end, score }));
   if (words.places && !about.named) places.unshift(...words.places.filter((place) => !places.some((p) => p.start < place.end && place.start < p.end)).slice(0, 2));
@@ -1132,7 +1296,7 @@ async function carryOut(input, options) {
   if (doc !== current) return { done: 0, heard: 0, messages: [] };
   const wish = !asked.some(({ action }) => action === 'task') && readPrepWish(input);
   if (wish) { const { done, message } = await prep.prepare(wish); return { done: done ? 1 : 0, heard: 1, messages: [message].filter(Boolean) }; }
-  const aloud = !board.isOpen && readAloudWish(input);
+  const aloud = !board.isOpen && readAloudWish(current?.read ? withSections(input) : input);
   if (aloud) { await doc.reading; await viewer.settled(); const { done, message } = await readAloud(aloud, options); return { done: done ? 1 : 0, heard: 1, messages: [message] }; }
   const { text: words, message: missing, everywhere } = plainWords(input, options);
   noteParagraph(words);
@@ -1153,7 +1317,7 @@ async function carryOut(input, options) {
     }
     if (!result.ignore) results.push(result);
     viewer.checkLight();
-    if (result.done && viewer.lit && (command.action === 'show' || marks !== had) && ['mark', 'markWords', 'markIdeas', 'show'].includes(command.action)) {
+    if (result.done && viewer.lit && (command.action === 'show' || marks !== had) && ['mark', 'markWords', 'markIdeas', 'markParts', 'markAnswer', 'show'].includes(command.action)) {
       const box = command.action === 'show' ? found?.boxes[0]?.[0] : marks.at(-1)?.boxes?.[0];
       if (box && !viewer.inLight(box)) viewer.light(null); // the lesson has moved on to another place
     }
@@ -1757,6 +1921,22 @@ const activities = createActivities({
       return question.includes('______') ? [{ question, answer: word, sentence: at, gap: true }] : [];
     });
   },
+  /** The questions printed on this page. What the teacher wrote as the answer comes before what the passage says. */
+  async* printed() {
+    const doc = current, { read } = doc;
+    await readHere(doc);
+    await viewer.settled();
+    const here = viewer.pageInView(), blocks = passageFor(read, here);
+    if (!blocks.length) return;
+    for (const question of questionsIn(read).filter(({ page }) => page === here)) {
+      const { words, choices } = questionWords(read, question);
+      if (words.split(' ').length < 3 || !(/\?/.test(words) || choices) || blocks.some(({ start, end }) => question.start >= start && question.start < end)) continue;
+      const [place] = await think(read, blocks, { said: askedFor(words, choices), like: words });
+      if (doc !== current || doc.read !== read) return;
+      const written = marks.find((mark) => mark.answer === `${here}:${question.number}` && mark.text)?.text;
+      if (place || written) yield { question: words, choices, answer: written ?? `${place.told ? 'Look here' : 'Maybe here'}: ${inQuotes(read.text.slice(place.start, place.end).replace(/\s+/g, ' '))}`, place: place && { ...place, boxes: boxesFor(read, place) } };
+    }
+  },
   /** What the choices of a quiz can be, and then the words that were prepared and asked about, one by one. Too few? Then harder words of this page as well. */
   async* words() {
     const doc = current, page = viewer.pageInView();
@@ -2035,7 +2215,7 @@ $('prep-close').onclick = closePanel('prep');
 $('help-close').onclick = closePanel('help');
 $('activities-close').onclick = closePanel('activities');
 $('show-activities').onclick = () => ($('activities').hidden ? activities.panel() : closePanel('activities')());
-for (const [id, wish] of Object.entries({ ask: { do: 'ask', what: null }, quiz: { do: 'quiz' }, pick: { do: 'pick' }, pairs: { do: 'groups', size: 2 }, threes: { do: 'groups', size: 3 } })) {
+for (const [id, wish] of Object.entries({ check: { do: 'check' }, ask: { do: 'ask', what: null }, quiz: { do: 'quiz' }, pick: { do: 'pick' }, pairs: { do: 'groups', size: 2 }, threes: { do: 'groups', size: 3 } })) {
   $(`start-${id}`).onclick = async () => { const { done, message } = await activities.run(wish); if (message) (done ? say : warn)(message); };
 }
 const help = createHelp({

@@ -30,6 +30,7 @@ A Windows app that keeps PDFs, marks them by hand, and carries out typed or spok
 - `scans.mjs`: reads scanned pages (kept in the library as `scans.json`). `answers.mjs`: finds a question and the space for its answer.
 - `tasks.mjs`: hears homework and dates. `task-list.mjs`: the list. Marks are made at once with "Show another"; only deleting asks first (`app.mjs`).
 - `language.mjs`: grammar requests and talk about words. `words.mjs`: meanings, synonyms, key words. `places.mjs`: sentences and paragraphs by position.
+- `passage-parts.mjs`: the examples, reasons, opinions, characters, or what somebody says, found by rules. For the setting or the ending it needs the AI model (job `find` in `src/ai-worker.js`).
 - `src/thesaurus.js`: looks words up in `src/models/words.json.gz`, which `tools/thesaurus.mjs` builds from WordNet. `vocabulary.mjs`: reads word lists in the PDFs.
 - `classes.mjs`: the start screen, classes, their files and links. `history.mjs`: the one undo list for marks, tasks and classes.
 - `src/renderer/tools.mjs`: highlighter, underline, pen, note, eraser. `viewer.mjs`: pages. `app.mjs`: the window.
@@ -38,7 +39,7 @@ A Windows app that keeps PDFs, marks them by hand, and carries out typed or spok
 `npm install`, then `npm start`, `npm test`, `npm run test:app`, `npm run test:listen` (see the file for its arguments),
 `npm run package` (Windows build in `dist/`). The sample PDF is printed from `tools/sample.html`.
 
-To publish an update: raise `version` in package.json, run `npm test`, `npm run test:app`, `npm run test:drawing` `npm run test:power` (resting), `npm run test:activities`, `npm run test:tryout` (the first try-out with a class book) and `npm run test:lesson` (a whole lesson, every line must
+To publish an update: raise `version` in package.json, run `npm test`, `npm run test:app`, `npm run test:drawing` `npm run test:power` (resting), `npm run test:activities`, `npm run test:passage` (many ways to talk about a passage), `npm run test:tryout` (the first try-out with a class book) and `npm run test:lesson` (a whole lesson, every line must
 be right), have a separate Claude review the changes, run `node tools/update.mjs updates`, then put version, needs, notes,
 url and sha256 in `updates/latest.json`. If the toolkit, libraries, models or `boot.js` changed, raise `NEEDS` in `src/updates.js` and
 give out the full Windows build instead.

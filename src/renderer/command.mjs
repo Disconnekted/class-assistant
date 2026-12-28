@@ -6,6 +6,7 @@ import { isPlan } from './talk.mjs';
 import { readLayout } from './layout.mjs';
 import { readGrammar, readIdeas, readWordRequest, readWordTalk } from './language.mjs';
 import { NUMBER, ORDINAL, ORDINALS, toNumber } from './numbers.mjs';
+import { readAnswerWish, readParts } from './passage-parts.mjs';
 import { readPosition, splitPosition } from './positions.mjs';
 import { readTask } from './tasks.mjs';
 
@@ -28,6 +29,9 @@ const VERBS = [
   { action: 'unfocus', pattern: new RegExp(`${LET}(?:(?:stop|turn\\s+off|switch\\s+off|end|remove|close)\\s+(?:the\\s+)?(?:spot\\s?light|focus(?:ing)?|dimming)|(?:spot\\s?light|focus)\\s+off|(?:show|see|brighten|light\\s+up)\\s+(?:(?:me|us)\\s+)?the\\s+(?:whole|full|entire)\\s+page)(?:\\s+(?:again|please|now))*\\W*$`, 'gi') },
   { action: 'spotlight', pattern: new RegExp(`${LET}(?:focus(?:ing)?(?:\\s+in)?\\s+(?:on|at)|spot\\s?light(?:\\s+on)?|(?:put|shine|turn|show)\\s+(?:a|the)\\s+(?:spot\\s?)?light\\s+on|(?:dim|darken|hide|cover)\\s+(?:everything|all|the\\s+(?:rest|page))\\s+(?:except|but|apart\\s+from|besides)(?:\\s+for)?)\\s+(?=\\S)`, 'gi') },
   { action: 'recolor', pattern: new RegExp(`\\b(?:make|turn|change|colou?r|do|highlight)\\s+(?:it|that|this|them|those|(?:the|that|my)\\s+(?:last\\s+)?(?:one|highlight|underline|mark|note))\\s+(?:to\\s+|into\\s+|in\\s+)?(?:be\\s+)?(?<color>${COLOR_NAMES})\\b(?!\\s+\\w+\\s+\\w)`, 'gi') },
+  // "Actually, underline it instead", "number the paragraphs"
+  { action: 'restyle', pattern: /^\W*(?:(?:okay|ok|so|and|now|then|please|actually|no|sorry|wait|oh|can\s+you|let['’]?s)[\s,.]+)*(?<style>highlight|underline|circle)\s+(?:it|that|this|them|those)(?:\s+(?:in|with)\s+(?<dye>[a-z]+))?\s+instead(?:\s+(?:in|with)\s+(?<dye2>[a-z]+))?(?:[\s,]+please)?\W*$/gi },
+  { action: 'number', pattern: new RegExp(`${LET}number\\s+(?:all\\s+)?(?:the\\s+|each\\s+|every\\s+)?(?:body\\s+)?paragraphs?(?:\\s+(?:for\\s+(?:me|us|them)|on\\s+this\\s+page|here|please))*\\W*$`, 'gi') },
   { action: 'erase', pattern: /\b(?:delete|erase|remove|clear|rub\s+out|get\s+rid\s+of|take\s+(?:away|off))\b/gi },
   { action: 'erase', pattern: /\b(?:wipe|clean)(?:\s+(?:off|up))?\s+(?=(?:the|this)\s+(?:whole\s+)?page\b)/gi },
   { action: 'erase', un: 'highlight', pattern: /\bun[\s-]?highlight\s+/gi },
@@ -69,7 +73,7 @@ function quotedParts(text) {
   return [...text.matchAll(/(?:^|[\s:,])["“'‘](.+?)["”'’](?=[\s.,!?;]|$)/g)].map((m) => [m.index, m.index + m[0].length]);
 }
 
-const RANK = ({ action }) => ({ recolor: 2, answer: 1, open: -1 })[action] ?? 0; // when two patterns start at the same word
+const RANK = ({ action }) => ({ restyle: 3, recolor: 2, answer: 1, open: -1 })[action] ?? 0; // when two patterns start at the same word
 
 /** "I underlined it already" is about the past. */
 const PAST = /\b(?:i|you|we|they|he|she|have|has|had|already)\s+$/i;
@@ -102,6 +106,7 @@ const TAILS = [
   { pattern: new RegExp(`[\\s,.]+(?:on|from|at)\\s+page\\s+(${NUMBER})$`, 'i'), read: (m) => ({ page: toNumber(m[1]) }) },
   { pattern: new RegExp(`[\\s,.]+(?:in|with|using)\\s+(?:the\\s+colou?r\\s+|a\\s+|your\\s+)?(${COLOR_NAMES})(?:\\s+(?:highlighter|pen|pencil))?$`, 'i'), read: (m) => ({ color: m[1].toLowerCase() }) },
   { pattern: new RegExp(`[\\s,.]+${FILLER}$`, 'i'), read: () => ({}) },
+  { pattern: /[\s,]+(?:every\s+time|each\s+time|whenever|wherever|everywhere)(?:\s+(?:that\s+)?(?:(?:you|we)\s+(?:can\s+)?(?:see|find|read)|it\s+(?:appears|comes\s+up|is\s+(?:used|there)|says)))(?:\s+it)?$/i, read: () => ({ all: true }) },
   { pattern: /\s+in\s+it$/i, read: () => ({}) }, // "the sentence with the word theory in it"
 ];
 const HEADS = [
@@ -201,6 +206,8 @@ function readMeaning(text) {
     const { kind, topic, event } = match.groups;
     return { ...options, topic: stripEnds(topic ?? event), kind: /paragraph|section|passage/i.test(kind ?? '') ? 'paragraph' : 'sentence', named: true };
   }
+  // "The solution that biologists want", "the reasons why people can't sleep"
+  if (/^(?:the\s+)?(?:(?:main|real|biggest)\s+)?(?:reasons?|causes?|effects?|results?|problems?|solutions?|examples?|advice|lesson|message|evidence|proof|benefits?|advantages?|disadvantages?|dangers?|differences?|similarit(?:y|ies)|purpose|importance|answer)\s+(?:that|which|why|with|of|for|about|to|from|between|how)\s+\S/i.test(words)) return { ...options, topic: words.replace(/^the\s+/i, ''), kind: 'sentence', named: true };
   const topic = words.split(/[.!?]\s/)[0].replace(INTRO, '');
   return topic.split(/\s+/).length >= 2 ? { ...options, topic, kind: /^the\s+paragraph/i.test(words) ? 'paragraph' : 'sentence' } : null;
 }
@@ -279,24 +286,44 @@ function readCounted(style, lead, rest, start, spoken) {
   return readMark(style, '', split.words, spoken).map((command) => (command.place ? command : { ...command, ...color, within: { ...start, ...within } }));
 }
 
+/** "Personality, trousers and expensive" as three pieces. Null if it is one thing. */
+function splitList(rest) {
+  const words = stripEnds(rest).replace(new RegExp(`[\\s,]+(?:in|with)\\s+(?:${COLOR_NAMES})$`, 'i'), '').replace(new RegExp(`[\\s,]+${FILLER}$`, 'i'), '');
+  if (/["“”.!?;:]/.test(words)) return null;
+  const pieces = words.split(/\s*,\s*(?:and\s+)?|\s+and\s+(?:also\s+)?/i).map((piece) => piece.replace(/^(?:the\s+)?words?\s+(?=\S)/i, '').trim()).filter(Boolean);
+  return pieces.length > 1 && pieces.length <= 6 && pieces.every((piece) => piece.split(/\s+/).length <= 6) ? pieces : null;
+}
+
 function readMark(style, lead, rest, spoken) {
   const start = pageIn(lead);
   const counted = readCounted(style, lead, rest, start, spoken);
   if (counted) return counted;
   const place = readPlace(rest);
   if (place) return [{ action: 'mark', style, place: { ...start, ...place } }];
+  const dyes = colorIn(rest.match(/\b(?:in|with)\s+[a-z]+[\s.!]*$/i)?.[0] ?? '');
+  // "The last three words of the first paragraph"
+  const few = rest.match(new RegExp(`^[\\s,]*(?:the\\s+)?(?<end>first|last)\\s+(?:(?<count>${NUMBER})\\s+)?words?\\s+(?:of|in|from)\\s+(?<where>.+)$`, 'i'));
+  const holder = few && (readPlace(few.groups.where) ?? readPosition(stripEnds(few.groups.where))?.[0]);
+  if (holder) return [{ action: 'mark', style, place: { ...start, ...dyes, ...holder }, words: { end: few.groups.end.toLowerCase(), count: few.groups.count ? toNumber(few.groups.count) : 1 } }];
+  const question = readAnswerWish(rest);
+  if (question) return [{ action: 'markAnswer', style, number: question, ...dyes }];
 
   if (/^[\s,]*(?:right\s+)?here[\s.,!…]*$/i.test(rest)) return [{ action: 'mark', style, incomplete: true }];
   const ideas = readIdeas(rest);
   if (ideas) return [{ action: 'markIdeas', style, ...ideas, ...colorIn(rest.match(/\b(?:in|with)\s+\w+[\s.!]*$/i)?.[0] ?? ''), ...(start.page && { scope: { ...ideas.scope, page: start.page } }) }];
+  // "The examples", "what Joon said". If the passage has none, the words themselves are looked for.
+  // "The words cause and effect" are those words.
+  const named = /^[\s,]*(?:the\s+)?words?\s+(?!(?:that|which|for|of|to|showing|expressing)\b)/i.test(rest), wanted = readParts(rest);
+  const parts = named && wanted?.[0].kind !== 'quotes' ? null : wanted;
+  if (parts) return [{ action: 'markParts', style, parts: parts.map((part) => (start.page ? { ...part, scope: { ...part.scope, page: start.page } } : part)), ...dyes, readings: readingsOfClauses(rest, start, spoken), about: readMeaning(rest), bare: parts.length === 1 && !/^[\s,]*(?:the|all|any|every|each|some|both|its|their|his|her)\b/i.test(rest) }];
   // "The transition words in paragraphs 2 and 3"
   const [, what, numbers] = rest.match(new RegExp(`^(.+?)\\s+(?:in|of|from)\\s+(?:the\\s+)?paragraphs\\s+(${NUMBER}(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)${NUMBER})+)(?:\\s+(?:in|with)\\s+(?:${COLOR_NAMES}))?[\\s.!]*$`, 'i')) ?? [];
   const kinds = what && (readIdeas(what) ?? readGrammar(what)), dyed = colorIn(rest.match(/\b(?:in|with)\s+[a-z]+[\s.!]*$/i)?.[0] ?? '');
   if (kinds) return [{ action: kinds.ideas ? 'markIdeas' : 'markWords', style, ...kinds, ...dyed, scope: { kind: 'paragraph', list: numbers.match(new RegExp(NUMBER, 'gi')).map((number) => toNumber(number) - 1), ...start } }];
   const grammar = readGrammar(rest);
   if (grammar) return [{ action: 'markWords', style, ...grammar, ...colorIn(rest.match(/\b(?:in|with)\s+\w+[\s.!]*$/i)?.[0] ?? ''), ...(start.page && { scope: { ...grammar.scope, page: start.page } }) }];
-  const named = !/\b(?:find|see|look\s+at|read|take)\s/i.test(lead) && readNamedPlace(rest);
-  if (named) return [{ action: 'mark', style, place: { ...start, ...named } }];
+  const spot = !/\b(?:find|see|look\s+at|read|take)\s/i.test(lead) && readNamedPlace(rest);
+  if (spot) return [{ action: 'mark', style, place: { ...start, ...spot } }];
   const stretch = readStretch(rest);
   if (stretch) return stretch.map((part) => ({ action: 'mark', style, place: { ...start, ...part } }));
 
@@ -323,6 +350,13 @@ function readMark(style, lead, rest, spoken) {
   }
   const found = readingsOfClauses(rest, start, spoken);
   const about = readMeaning(rest);
+  // "The first reason and the second sentence", "personality and expensive in yellow"
+  const pieces = splitList(rest);
+  if (pieces) {
+    const each = pieces.map((piece) => readMark(style, '', piece, false));
+    if (!named && each.every((commands) => commands.every((command) => !command.incomplete && (!command.readings || command.action === 'markParts')))) return each.flat().map((command) => ({ ...dyes, ...command, ...(start.page && command.place && { place: { ...start, ...command.place } }) }));
+    if (found.length) return [{ action: 'mark', style, readings: found, several: pieces.map((piece) => readings(piece, start)).map((map) => [...map.values()]), ...(about && { about: { ...start, ...about } }), ...dyes }];
+  }
   return [found.length ? { action: 'mark', style, readings: found, ...(about && { about: { ...start, ...about } }) } : { action: 'mark', style, incomplete: true }];
 }
 
@@ -458,7 +492,7 @@ export function readPiece(text) {
 function attend(what) {
   const [command] = readMark('highlight', '', what, false);
   if (command.incomplete) return { action: 'ignore' };
-  return command.place || !/^(?:(?:the|this|that)\s+)?(?:word|phrase|expression|sentence|part|line)s?\b/i.test(what) ? { ...command, action: 'show', attend: true } : { ...command, attend: true };
+  return command.place || command.number || !/^(?:(?:the|this|that)\s+)?(?:word|phrase|expression|sentence|part|line)s?\b/i.test(what) ? { ...command, action: 'show', attend: true } : { ...command, attend: true };
 }
 
 /** Takes out the sentences about homework, and about what words mean. */
@@ -523,7 +557,7 @@ export function parseInstruction(input, { spoken = false, now = new Date() } = {
     if (NEGATED.test(lead)) { refused = true; return; }
     if (spoken && verb.action === 'page' && /^\W*(?:(?:so|and|okay|now)[\s,]+)*(?:what|who|where|why|how|did|does|do\s+you|is|are|was)\b/i.test(text.slice(0, verb.start).split(/[.!?]/).at(-1) + text.slice(verb.start, verb.end))) { refused = true; return; } // "What's on the next page?"
     const rest = text.slice(verb.end, verbs[i + 1]?.start).replace(/[\s,]*\b(?:(?:and|then|also|now|next)[\s,]*)*$/i, '');
-    if (['highlight', 'underline', 'circle', 'strike'].includes(verb.action)) commands.push(...readMark(verb.action, lead, rest, spoken).map((command) => (verb.loose ? { ...command, loose: true } : command)));
+    if (['highlight', 'underline', 'circle', 'strike'].includes(verb.action)) commands.push(...readMark(verb.action, lead, rest, spoken).map((command) => (!verb.loose ? command : spoken && ['markParts', 'markAnswer'].includes(command.action) && !/^\W*(?:(?:okay|ok|so|and|now|then|please|also|can\s+you|let['’]?s)[\s,.]+)*$/i.test(lead) ? { action: 'ignore' } : { ...command, loose: true })));
     else if (verb.action === 'recolor') commands.push({ action: 'recolor', color: verb.groups.color.toLowerCase() });
     else if (verb.action === 'erase') { const erase = verb.un ? { action: 'erase', types: [verb.un], ...(/^(?:it|that|this)$/i.test(stripEnds(rest)) ? { last: true } : { about: unquote(rest) }) } : readErase(rest); if (erase) commands.push(erase); }
     else if (verb.action === 'open') { if (stripEnds(rest)) commands.push({ action: 'open', name: stripEnds(rest) }); }
@@ -531,7 +565,8 @@ export function parseInstruction(input, { spoken = false, now = new Date() } = {
     else if (verb.action === 'zoom') commands.push({ action: 'zoom', closer: /in|bigger|larger/i.test(verb.groups.way ?? verb.groups.size) });
     else if (verb.action === 'scroll') commands.push({ action: 'scroll', down: /down/i.test(verb.groups.way) });
     else if (verb.action === 'spotlight') { const [found] = readMark('highlight', '', rest, false); commands.push(found && !found.incomplete ? { ...found, action: 'spotlight', focus: /focus/i.test(text.slice(verb.start, verb.end)) } : { action: 'ignore' }); }
-    else if (['another', 'redo', 'back', 'passage', 'unfocus'].includes(verb.action)) commands.push({ action: verb.action });
+    else if (verb.action === 'restyle') commands.push({ action: 'restyle', style: verb.groups.style.toLowerCase(), ...colorIn(`in ${verb.groups.dye ?? verb.groups.dye2 ?? ''}`) });
+    else if (['another', 'redo', 'back', 'passage', 'unfocus', 'number'].includes(verb.action)) commands.push({ action: verb.action });
     else if (verb.action === 'answer') {
       const answer = readAnswer(rest, verb.groups, { told: verb.told || verb.guess });
       if (answer && !(verb.guess && NOT_ANSWER.test(answer.text ?? 'it'))) commands.push(verb.guess ? { ...answer, guess: true, called: /[,:]/.test(verb.groups.comma) } : answer);
@@ -555,6 +590,7 @@ export function parseInstruction(input, { spoken = false, now = new Date() } = {
   commands.forEach((command, i) => {
     const page = commands.slice(0, i).findLast((c) => c.action === 'page')?.page;
     if (command.action === 'answer') command.page ??= page;
+    if (page && command.action === 'markParts') for (const part of command.parts) part.scope.page ??= page;
     if (page && ['markWords', 'markIdeas'].includes(command.action) && !command.within) command.scope = { ...command.scope, page: command.scope?.page ?? page };
     if (!page || command.action !== 'mark') return;
     if (command.place) command.place.page ??= page;

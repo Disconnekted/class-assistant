@@ -27,9 +27,9 @@ export function draggable(box) {
  * @param {{$: Function, desktop: object, say: Function, warn: Function, open(): void, classId(): string,
  *   passage(what: string | null, options): Promise<{name: string, sentences: {text, start, end}[]} | {message: string}>,
  *   write(sentences: string[], some: (made: object[]) => void): Promise<{question, answer, sentence}[]>, gaps(sentences): Promise<{question, answer, sentence}[]>,
- *   words(): AsyncGenerator<{word, meaning} | {others: string[]}>, point(sentence | null): void}} app
+ *   words(): AsyncGenerator<{word, meaning} | {others: string[]}>, printed(): AsyncGenerator<{question, choices?: string[], answer: string, place}>, point(sentence | null): void}} app
  */
-export function createActivities({ $, desktop, say, warn, open, classId, passage, write, gaps, words, point }) {
+export function createActivities({ $, desktop, say, warn, open, classId, passage, write, gaps, words, printed, point }) {
   const card = $('card');
   let deck = null; // {kind: 'ask' | 'quiz' | 'pick' | 'groups', items, index, shown}
   let run = 0;
@@ -66,11 +66,12 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
     $('card-who').textContent = deck.who ?? '';
     $('card-starter').hidden = kind !== 'ask' || !item || shown || !item.starter;
     $('card-starter').textContent = item?.starter ? `You can start like this: “${item.starter}”` : '';
-    $('card-options').hidden = !item?.options;
-    $('card-options').replaceChildren(...(item?.options ?? []).map((option, i) => {
+    const options = item?.options ?? item?.choices; // the right one of printed choices is for the class to find
+    $('card-options').hidden = !options;
+    $('card-options').replaceChildren(...(options ?? []).map((option, i) => {
       const button = make('button', { textContent: option });
       button.prepend(make('b', { textContent: LETTERS[i] }));
-      if (shown) button.className = option === item.answer ? 'right' : i === deck.chosen ? 'wrong' : 'rest';
+      if (shown && item.options) button.className = option === item.answer ? 'right' : i === deck.chosen ? 'wrong' : 'rest';
       button.onclick = () => reveal(i);
       return button;
     }));
@@ -162,6 +163,16 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
       if (!made.length) return { message: "I couldn't make a question about that part. It may be too short." };
       some(made);
       return null;
+    }),
+    /** The questions that are printed on the page, one by one, each with the sentence of the passage that answers it. */
+    check: () => later('ask', 'Check the answers', 'Looking for the answers…', async (my, begin) => {
+      const items = [];
+      for await (const { question, choices, answer, place } of printed()) {
+        if (my !== run) return null;
+        items.push({ question, choices, answer, place, starter: choices ? null : starterFor(question) });
+        if (items.length === 1) begin({ kind: 'ask', label: 'Check the answers', items, index: 0 }, 'Say “show the answer” or “next question”.'); else joined();
+      }
+      return items.length ? null : { message: "I couldn't find questions with a passage near this page." };
     }),
     quiz: () => later('quiz', 'Word quiz', 'Getting the words ready…', async (my, begin) => {
       const root = (word) => word.toLowerCase().slice(0, Math.max(4, word.length - 3)); // "village" and "villages" are not two choices

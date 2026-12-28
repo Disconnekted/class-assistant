@@ -38,6 +38,24 @@ export function isLabel(block, next = '') {
   return !/[.!?:;,…—)]["'”’)\d]*$/.test(block.trim()) && !/[.!?,]["”’]/.test(block);
 }
 
+/** A short line right above a paragraph, that names it. */
+const isHeadingOf = (block, next = '') => { const count = block.trim().split(/\s+/).length; return count <= 10 && !/[.,;:]\s*$/.test(block) && /^\W*[\p{Lu}\d]/u.test(block) && next.split(/\s+/).length > 20 && isLabel(block, `${next} ${'word '.repeat(6)}`); };
+
+/** The headings inside a page's passage, each with the numbers of the paragraphs under it. */
+export function sectionsOf(text, page) {
+  const counted = countedParagraphs(text, page);
+  const found = [];
+  let from = page.start;
+  for (const block of text.slice(page.start, page.end).split('\n\n')) {
+    const start = from + block.length - block.trimStart().length, title = block.trim();
+    from += block.length + 2;
+    const at = counted.findIndex((range) => range.start >= start + title.length);
+    if (!title || at < 0 || counted.some((range) => range.start < start + title.length && range.end > start)) continue;
+    if (isHeadingOf(title, text.slice(counted[at].start, counted[at].end))) found.push({ title: title.replace(/\s+/g, ' '), at });
+  }
+  return found.map(({ title, at }, i) => ({ title, paragraphs: Array.from({ length: Math.max(0, (found[i + 1]?.at ?? counted.length) - at) }, (_, n) => at + n + 1) })).filter(({ paragraphs }) => paragraphs.length);
+}
+
 /** The paragraphs people count: those of the passage, if there is one. */
 export function countedParagraphs(text, page) {
   const all = paragraphs(text, page).map((range) => {
@@ -50,7 +68,8 @@ export function countedParagraphs(text, page) {
   });
   // Only what is printed above the first real paragraph, or a footer below the last, is left out.
   const words = ({ start, end }) => text.slice(start, end);
-  const long = (range) => words(range).split(/\s+/).length > 45;
+  const isList = (range) => (words(range).match(/^\s*\(?\d{1,2}\s*[.)]\s.{3,120}\?\s*$/gm) ?? []).length > 1; // questions printed close together
+  const long = (range) => words(range).split(/\s+/).length > 45 && !isList(range);
   // "1. Many students carry heavy backpacks. They..." is a paragraph with a number, unless the page has a passage without numbers.
   const NUMBER = /^\s*\(?\d{1,2}\s*[.)]\s/;
   const numbered = all.some((range) => words(range).split(/\s+/).length > 25 && !TASK.test(words(range))) ? [] : all.filter((range) => NUMBER.test(words(range)) && !/\?["”’)]*\s*$/.test(words(range)));
@@ -63,7 +82,9 @@ export function countedParagraphs(text, page) {
   const isReal = (range, i) => !isLabel(words(range), others[i + 1] && words(others[i + 1]));
   const first = others.findIndex((range, i) => isReal(range, i) || words(range).trim().split('\n').length > 2);
   const kept = others.filter((range, i) => (i >= first && !isFurniture(words(range))) || (first < 0 && !isFurniture(words(range))));
-  if (kept.length) return kept;
+  // "How Much Is Enough?" between two paragraphs is the heading of the second one.
+  const body = kept.filter((range, i) => !isHeadingOf(words(range), kept[i + 1] && words(kept[i + 1])));
+  if (body.length) return body;
   return (others.length ? others : all).filter((range) => !isSpaced(words(range)));
 }
 

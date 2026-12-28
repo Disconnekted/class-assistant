@@ -244,7 +244,6 @@ body.class-view #reading { bottom: 20px; }
 #help-list button { width: 100%; margin-bottom: 4px; border-color: transparent; background: var(--soft); text-align: left; white-space: normal; }
 
 #activity-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
-#start-ask { grid-column: 1 / -1; }
 #names { display: block; width: 100%; margin-top: 3px; padding: 8px 10px; resize: vertical; font: inherit; font-size: 15px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 9px; }
 #names-list { margin-top: 10px; }
 #names-list button[aria-pressed="false"] { opacity: 0.55; text-decoration: line-through; }

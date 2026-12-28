@@ -16,6 +16,8 @@ const NAMED = `(?:(?:(?:the|this|that)\\s+)?(?:whole\\s+)?(?:page|passage|text|s
 const ASK = only(`(?:(?:ask|make|create)\\s+(?:${THEM}\\s+)?(?:up\\s+)?|give\\s+(?:(?:${THEM}|me|us)\\s+)?)${SOME}\\s+${KIND}questions?(?:\\s+(?:about|on|for|from)\\s+(?<a>${PLACE}))?|(?:comprehension\\s+)?questions?\\s+(?:about|on)\\s+(?<b>${NAMED})|(?:quiz|test)\\s+${THEM}\\s+(?:about|on)\\s+(?<c>${PLACE})`);
 const WORDS = '(?:key\\s+|new\\s+)?(?:words?|vocabulary|vocab)';
 const QUIZ = only(`(?:(?:start|do|play|have|give\\s+${THEM}|make|open)\\s+)?(?:a|the|another|our)?\\s*(?:quick\\s+)?${WORDS}\\s+(?:quiz|game)|(?:quiz|test)\\s+${THEM}(?:\\s+on\\s+(?:the|these|those|today[\'’]?s|our)?\\s*${WORDS})?|(?:start|do|play|have|give\\s+${THEM})\\s+(?:a|the|another)\\s+(?:quick\\s+)?quiz`);
+// Not "check your answers" or "go over the questions", which are for the students. "Let's go over the questions" is for all.
+const CHECK = only('(?:(?:check|go\\s+(?:over|through))\\s+(?:all\\s+(?:of\\s+)?)?(?:the|these|our)\\s+(?:answers(?:\\s+to\\s+(?:the|these)\\s+questions)?|(?:(?:comprehension|reading)\\s+)?questions)|(?:start|begin)\\s+checking(?:\\s+the\\s+(?:answers|questions))?)(?:\\s+(?:together|one\\s+by\\s+one|on\\s+(?:this|the)\\s+page|(?:with|as)\\s+(?:the|a)\\s+(?:whole\\s+)?class))?');
 const PICK = only(`(?:(?:pick|choose|select|call\\s+on)\\s+(?:(?:a|another|one|the\\s+next|a\\s+random|a\\s+different)\\s+student|a\\s+random\\s+name)|pick\\s+(?:someone|somebody)(?:\\s+else)?)(?:\\s+(?:to\\s+(?:answer|read|speak|go|start|try)(?:\\s+(?:it|this|next|first|the\\s+question))?|at\\s+random|randomly|from\\s+the\\s+(?:list|class)))?|random\\s+(?:student|name)`);
 const OF = `of\\s+${NUMBER}(?:\\s+(?:students|people|kids))?`;
 const GROUPS = only(`(?:(?:put|split|divide|sort|get)\\s+(?:${THEM}|the\\s+names)\\s+(?:up\\s+)?in(?:to)?|group\\s+them\\s+in(?:to)?)\\s+(?:(?<pairs>pairs|partners|twos)|(?<size>threes|fours|fives|(?:groups?|teams?)\\s+${OF})|(?<many>${NUMBER}\\s+(?:groups|teams)))|(?:make|create|form)\\s+(?:some\\s+)?(?:(?<pairs2>pairs)|(?<size2>(?:groups?|teams?)\\s+${OF})|(?<many2>${NUMBER}\\s+(?:groups|teams)))`);
@@ -39,10 +41,11 @@ export function splitActivities(text) {
   return talk ? [...parts, talk] : parts;
 }
 
-/** @returns {{do: 'ask', what: string | null} | {do: 'quiz' | 'pick'} | {do: 'groups', size?: number, many?: number} | null} */
+/** @returns {{do: 'ask', what: string | null} | {do: 'quiz' | 'check' | 'pick'} | {do: 'groups', size?: number, many?: number} | null} */
 export function readActivity(text) {
   if (sentencesOf(text).length > 1) return null; // `splitActivities` comes first
   if (QUIZ.test(text)) return { do: 'quiz' };
+  if (CHECK.test(text) && (/\banswers\b/i.test(text) || /\b(?:let[’']?s|we[’']?ll|we\s+will|time\s+to|(?:can|could)\s+you|start|begin|i[’']?(?:ll|m)|i\s+want|i[’']?d)\b/i.test(text))) return { do: 'check' };
   const ask = text.match(ASK);
   if (ask) return { do: 'ask', what: Object.values(ask.groups ?? {}).find(Boolean) ?? null };
   if (PICK.test(text)) return { do: 'pick' };
@@ -54,7 +57,7 @@ export function readActivity(text) {
   return { do: 'groups', size: size ? named ?? toNumber(size.match(new RegExp(NUMBER, 'i'))[0]) : 2 };
 }
 
-const ANSWER = only('(?:show|reveal|check)(?:\\s+(?:me|us|them|everyone))?\\s+(?:the\\s+)?(?:right\\s+|correct\\s+)?answers?');
+const ANSWER = only('(?:show|reveal|check)(?:\\s+(?:me|us|them|everyone))?\\s+(?:the\\s+)?(?:right\\s+|correct\\s+)?answers?|let[’\']?s\\s+(?:check|see)\\s+the\\s+answers?');
 const NEXT = only('(?:(?:go\\s+(?:on\\s+)?to\\s+|show\\s+(?:me\\s+|us\\s+)?)?(?:the\\s+)?next|(?:(?:ask|give)\\s+(?:(?:me|us|them|the\\s+class)\\s+)?)?(?:another|one\\s+more))(?:\\s+(?:question|word|one))');
 const CLOSE = only('(?:close|stop|end|finish|hide|remove)\\s+(?:the\\s+|this\\s+)?(?:question|questions|quiz|card|game|names?|groups?|words?\\s+quiz)|close\\s+(?:it|this|that)');
 // "It's a..." is how many answers begin, so A is only heard as "letter A" or "answer A".

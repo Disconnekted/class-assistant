@@ -1,7 +1,7 @@
 {
-  "version": "0.22.0",
+  "version": "0.23.0",
   "needs": 1,
-  "notes": "Acts sooner after you speak. The first question and quiz word come at once. Quicker page jumps. Much less work with long books. Better word meanings.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.22.0.update",
-  "sha256": "988dff88dd18f75f4880e7ce26bc5dac1250aad86ab5b69785d4ee71ebd2709d"
+  "notes": "Better with reading passages: highlight the examples, reasons, opinions, advice, characters, setting or what somebody says. Say \"Highlight the answer to question three\", \"Number the paragraphs\" or \"Check the answers\". Paragraphs are found better on pages with short paragraphs.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.23.0.update",
+  "sha256": "cb4ae5e9c36cba46e20fefb191174eb8507585df8e4194f6760919a99f6d0b0d"
 }

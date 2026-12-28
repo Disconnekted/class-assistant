@@ -140,7 +140,7 @@ export class MeaningFinder {
   forget() { this.#preparing++; this.#book++; this.#saved = null; this.#vectors.clear(); this.#learning.clear(); this.#own.clear(); this.#fresh = 0; }
 
   /** @returns {Promise<{places: object[], unread: number}>} `unread` counts pages there was no time for. */
-  async find(read, topic, { kind, pages = read.pages, from = 1, here = () => from, milliseconds = 6000 }) {
+  async find(read, topic, { kind, pages = read.pages, from = 1, here = () => from, milliseconds = 6000, skip = () => false }) {
     const book = this.#book;
     this.#preparing++;
     await this.#learn([topic]);
@@ -150,7 +150,7 @@ export class MeaningFinder {
     let done = 0;
     for (const page of order) {
       if (done && Date.now() > until) break;
-      const found = passages(read.text, page, kind);
+      const every = passages(read.text, page, kind), kept = every.filter((passage) => !skip(passage)), found = kept.length ? kept : every;
       const texts = found.flatMap((passage) => [passage.text, inContext(passage)]);
       if (kind !== 'paragraph') for (const text of texts) this.#own.add(text);
       await this.#learn(texts, true);
@@ -165,6 +165,17 @@ export class MeaningFinder {
     }
     if (book === this.#book) this.prepare(read, here).catch(() => {});
     return { places: likely, unread: order.length - done };
+  }
+
+  /** The texts that fit a topic best, by place in the list. */
+  async closest(topic, texts, most = 4) {
+    await this.#learn([topic, ...texts]);
+    const goal = this.#vectors.get(topic), scores = texts.map((text) => alike(this.#vectors.get(text), goal));
+    const likely = texts.map((_, i) => i).filter((i) => scores[i] >= LEAST).sort((a, b) => scores[b] - scores[a]), rest = likely.splice(6); // reading them more closely takes time
+    if (likely.length < 2) return likely;
+    const second = await this.#ask(likely.map((i) => texts[i]), topic);
+    const order = new Map(likely.map((i, n) => [i, scores[i] + 0.04 * second[n]]));
+    return [...likely.sort((a, b) => order.get(b) - order.get(a)), ...rest].slice(0, most);
   }
 
   /** How alike a text is to each of some others, from 0 to 1. */

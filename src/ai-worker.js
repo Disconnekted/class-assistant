@@ -26,6 +26,10 @@ Write 4 questions:
 4. a question about what the passage is mostly about
 question: one short and easy question of at most 14 words that is clear without other words around it.
 answer: a short answer of at most 12 words, with words from the passage.`;
+const FIND = `You help a reading teacher. You get a passage with numbered sentences, and what the teacher wants to mark in it.
+best: the number of the one sentence that shows it best. For a question, the sentence that gives the answer itself.
+more: the numbers of other sentences that show it just as clearly. Mostly there are none.
+Words of teachers: setting = where and when it happens. problem = what goes wrong. solution = how the problem is solved. opinion = what somebody thinks or wants. fact = what can be proved. counterargument = what people who disagree say.`;
 
 let ai = null; // a promise of {llama, chat(system, user, schema, options)}
 
@@ -41,7 +45,7 @@ async function load(root, processor) {
   // The graphics card if there is one. If that fails, the window asks again for the processor alone.
   const made = await start(processor ? false : 'auto');
   const { llama, sequences, grammars } = made;
-  sequences.set(QUESTIONS, sequences.get(EXPLAIN)); // they share a place, because nobody explains and asks at once
+  for (const system of [QUESTIONS, FIND]) sequences.set(system, sequences.get(EXPLAIN)); // they share a place, because nobody explains and asks at once
   const grammarOf = async (schema) => {
     const key = JSON.stringify(schema);
     if (!grammars.has(key)) grammars.set(key, await llama.createGrammarForJsonSchema(schema));
@@ -80,7 +84,13 @@ const meaningSchema = object({ meaning: text(60) });
 
 const questionsSchema = object({ questions: { type: 'array', minItems: 1, maxItems: 4, items: object({ question: text(110), answer: text(90) }) } });
 
+const findSchema = (count) => { const number = { enum: Array.from({ length: count }, (_, i) => i + 1) }; return object({ best: number, more: { type: 'array', minItems: 0, maxItems: 3, items: number } }); };
+
 const jobs = {
+  /** Which sentences show something, by number, starting at 1. */
+  find({ what, sentences }, signal) {
+    return ai.then(({ chat }) => chat(FIND, `Passage:\n${sentences.map((one, i) => `${i + 1}. ${one}`).join('\n').slice(0, 5000)}\n\nThe teacher wants to mark: ${what}`, findSchema(sentences.length), { maxTokens: 80, signal })).then(({ best, more }) => ({ sentences: [...new Set([best, ...more])] }));
+  },
   explain({ said, topic, kind }, signal) {
     return ai.then(({ chat }) => chat(EXPLAIN, `${topic ? `Topic: ${topic}\n` : ''}The teacher said: ${said.join(' ').slice(-3500)}`, drawingSchema(kind), { maxTokens: 700, signal })).then(asLines);
   },

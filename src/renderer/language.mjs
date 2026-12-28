@@ -9,7 +9,15 @@ const toIndex = (text) => (/^last$/i.test(text) ? -1 : /^\d+$/.test(text) ? Numb
 
 /** What each name stands for, as tags of the grammar library. */
 const GRAMMAR = [
-  [/^(?:proper\s+nouns?|names?)$/, { match: '#ProperNoun', name: 'names' }],
+  [/^(?:proper\s+nouns?|names?)$/, { names: true, name: 'names' }],
+  [/^plural(?:\s+nouns?|s)$/, { match: '#Plural', not: '#Pronoun|#ProperNoun', name: 'plural nouns' }],
+  [/^(?:present\s+perfect)(?:\s+(?:tense|verbs?))?$/, { match: '(have|has) #Adverb? (#PastTense|#Participle)', whole: true, name: 'present perfect verbs' }],
+  [/^(?:past\s+perfect)(?:\s+(?:tense|verbs?))?$/, { match: 'had #Adverb? (#PastTense|#Participle)', whole: true, name: 'past perfect verbs' }],
+  [/^(?:past\s+(?:continuous|progressive))(?:\s+(?:tense|verbs?))?$/, { match: '(was|were) #Adverb? #Gerund', whole: true, name: 'past continuous verbs' }],
+  [/^(?:present\s+(?:continuous|progressive))(?:\s+(?:tense|verbs?))?$/, { match: '(am|is|are) #Adverb? #Gerund', whole: true, name: 'present continuous verbs' }],
+  [/^infinitives?$/, { match: 'to #Adverb? #Infinitive', whole: true, name: 'infinitives' }],
+  [/^phrasal\s+verbs?$/, { match: '#PhrasalVerb+', whole: true, name: 'phrasal verbs' }],
+  [/^articles?$/, { match: '(a|an|the)', name: 'articles' }],
   [/^nouns?$/, { match: '#Noun', not: '#Pronoun|#Possessive|#ProperNoun', name: 'nouns' }],
   [/^pronouns?$/, { match: '#Pronoun', name: 'pronouns' }],
   [/^(?:past\s+tense(?:\s+verbs?)?|(?:verbs?|words?)\s+in\s+(?:the\s+)?past(?:\s+tense)?)$/, { match: '#PastTense', name: 'past tense verbs' }],
@@ -17,22 +25,22 @@ const GRAMMAR = [
   [/^(?:modals?|modal\s+verbs?)$/, { match: '#Modal', name: 'modal verbs' }],
   [/^(?:gerunds?|-?ing\s+(?:words?|verbs?|forms?))$/, { match: '#Gerund', name: '-ing words' }],
   [/^(?:action\s+(?:verbs?|words?)|verbs?|doing\s+words?)$/, { match: '#Verb', name: 'verbs' }],
-  [/^comparatives?$/, { match: '#Comparative', name: 'comparatives' }],
-  [/^superlatives?$/, { match: '#Superlative', name: 'superlatives' }],
+  [/^comparatives?(?:\s+(?:adjectives?|forms?|words?))?$/, { match: '#Comparative', name: 'comparatives' }],
+  [/^superlatives?(?:\s+(?:adjectives?|forms?|words?))?$/, { match: '#Superlative', name: 'superlatives' }],
   [/^(?:adjectives?|describing\s+words?)$/, { match: '#Adjective', extra: 'adjectives', name: 'adjectives' }],
   [/^adverbs?$/, { match: '#Adverb', name: 'adverbs' }],
   [/^prepositions?$/, { match: '#Preposition', name: 'prepositions' }],
   [/^(?:transitions?|(?:transition(?:al)?|signal)\s+(?:words?|phrases?)(?:\s+and\s+phrases)?)$/, { transitions: true, name: 'transition words' }],
   [/^(?:conjunctions?|connectives?|connectors?|linking\s+words?)$/, { match: '#Conjunction', extra: 'linking', name: 'linking words' }],
   [/^(?:contractions?)$/, { match: '@hasContraction', name: 'contractions' }],
-  [/^(?:passives?|passive\s+(?:voice|verbs?))$/, { match: '#Copula #Adverb? #PastTense', whole: true, name: 'passive verbs' }],
+  [/^(?:passives?|passive\s+(?:voice|verbs?))$/, { match: '(is|are|was|were|be|been|being) #Adverb? (#PastTense|#Participle)', whole: true, name: 'passive verbs' }],
   [/^subjects?$/, { subject: true, name: 'subjects' }],
   [/^(?:key|important)\s+(?:words?|vocabulary|terms?)$/, { key: true, name: 'key words' }],
   [/^numbers?$/, { match: '#Value', name: 'numbers' }],
   [/^(?:difficult|hard|tricky|challenging|unfamiliar|new)\s+(?:words?|vocabulary)$/, { rare: true, name: 'less common words' }],
 ];
-const GRAMMAR_NAMES = '(?:proper\\s+nouns?|names?|nouns?|pronouns?|(?:past|present)\\s+tense(?:\\s+verbs?)?|(?:verbs?|words?)\\s+in\\s+(?:the\\s+)?(?:past|present)(?:\\s+tense)?|modals?(?:\\s+verbs?)?|gerunds?|-?ing\\s+(?:words?|verbs?|forms?)'
-  + '|(?:transition(?:al)?|signal)\\s+(?:words?|phrases?)(?:\\s+and\\s+phrases)?|transitions?|(?:action|doing|describing|linking)\\s+(?:words?|verbs?)|verbs?|comparatives?|superlatives?|adjectives?|adverbs?|prepositions?|conjunctions?|connectives?|connectors?|contractions?|passives?|passive\\s+(?:voice|verbs?)|numbers?|subjects?|(?:difficult|key|important|hard|tricky|challenging|unfamiliar|new)\\s+(?:words?|vocabulary|terms?))';
+const GRAMMAR_NAMES = '(?:(?:present|past)\\s+(?:perfect|continuous|progressive)(?:\\s+(?:tense|verbs?))?|plural(?:\\s+nouns?|s)|infinitives?|phrasal\\s+verbs?|articles|proper\\s+nouns?|names?|nouns?|pronouns?|(?:past|present)\\s+tense(?:\\s+verbs?)?|(?:verbs?|words?)\\s+in\\s+(?:the\\s+)?(?:past|present)(?:\\s+tense)?|modals?(?:\\s+verbs?)?|gerunds?|-?ing\\s+(?:words?|verbs?|forms?)'
+  + '|(?:transition(?:al)?|signal)\\s+(?:words?|phrases?)(?:\\s+and\\s+phrases)?|transitions?|(?:action|doing|describing|linking)\\s+(?:words?|verbs?)|verbs?|(?:comparative|superlative)(?:s|\\s+(?:adjectives?|forms?|words?))?|adjectives?|adverbs?|prepositions?|conjunctions?|connectives?|connectors?|contractions?|passives?|passive\\s+(?:voice|verbs?)|numbers?|subjects?|(?:difficult|key|important|hard|tricky|challenging|unfamiliar|new)\\s+(?:words?|vocabulary|terms?))';
 const LINKING = /^(?:however|therefore|although|though|moreover|furthermore|because|since|unless|while|whereas|meanwhile|finally|firstly|secondly|then|also|instead|besides|consequently|thus|hence|nevertheless|if|when|after|before|until)$/i;
 
 // Words that lead from one idea to the next. Those in STARTING only do so at the start of a sentence.
@@ -46,8 +54,8 @@ const phrases = (list) => [...list].sort((a, b) => b.length - a.length).map((wor
 const TRANSITION = new RegExp(`(?<=^|[.!?:;]["”’)]*\\s+|\\n\\s*["“]?)(?:${phrases([...STARTING, ...TRANSITIONS])})(?![\\p{L}’'-])|(?<![\\p{L}’'-])(?:${phrases(TRANSITIONS)})(?![\\p{L}’'-])`, 'giu');
 
 /** "In the second paragraph", "in this sentence", "on page 3". */
-const SCOPE = `(?:\\s+(?:in|on|of|from|for)\\s+(?:(?:the|this|that)\\s+)?(?:(?:whole\\s+)?(?<nth>${ORDINAL}|next)?\\s*(?<unit>sentence|paragraph)(?:\\s+(?<count>${NUMBER}))?|(?:text|passage|story|page|worksheet|reading)))?(?:\\s+(?:on|of|from)\\s+(?:page\\s+(?<page>\\d+|${NUMBERS.join('|')})|(?:the|this)\\s+page))?`;
-function scopeOf({ nth, unit, count, page }) {
+export const SCOPE = `(?:\\s+(?:in|on|of|from|for)\\s+(?:(?:the|this|that)\\s+)?(?:(?:whole\\s+)?(?<nth>${ORDINAL}|next)?\\s*(?<unit>sentence|paragraph)(?:\\s+(?<count>${NUMBER}))?|(?:text|passage|story|page|worksheet|reading)))?(?:\\s+(?:on|of|from)\\s+(?:page\\s+(?<page>\\d+|${NUMBERS.join('|')})|(?:the|this)\\s+page))?`;
+export function scopeOf({ nth, unit, count, page }) {
   const scope = {};
   if (unit) scope.kind = unit.toLowerCase();
   if (/^next$/i.test(nth ?? '')) scope.next = true;
@@ -200,6 +208,7 @@ function subjects(nlp, text, range) {
 export function findGrammar(nlp, text, range, rule) {
   if (rule.any) return rule.any.flatMap((one) => findGrammar(nlp, text, range, one)).sort((a, b) => a.start - b.start);
   if (rule.subject) return subjects(nlp, text, range);
+  if (rule.names) return namesIn(nlp, text, [range]);
   if (rule.transitions) return [...text.slice(range.start, range.end).matchAll(TRANSITION)].map((match) => ({ start: range.start + match.index, end: range.start + match.index + match[0].length }));
   const doc = nlp(flat(text.slice(range.start, range.end)));
   let found = doc.match(rule.match);
@@ -233,6 +242,25 @@ function trimWord(text, start, end) {
   while (start < end && !/[\p{L}\p{N}]/u.test(text[start])) start++;
   while (end > start && !/[\p{L}\p{N}]/u.test(text[end - 1])) end--;
   return end > start ? { start, end } : null;
+}
+
+/** Capitalised words that are names, not only the start of a sentence. */
+export function namesIn(nlp, text, ranges, page = ranges) {
+  const inside = new Set();
+  const starts = /(?:^|[.!?:]["”’)]*\s+|[“"‘(]\s*|\n\n\s*)$/;
+  for (const range of page) for (const match of text.slice(range.start, range.end).matchAll(/(?<![\p{L}’'-])\p{Lu}[\p{Ll}]+(?:-\p{L}\p{Ll}+)?/gu)) {
+    const before = text.slice(Math.max(range.start, range.start + match.index - 6), range.start + match.index);
+    if (!starts.test(before) && match.index > 0) inside.add(match[0]);
+  }
+  const said = nlp(ranges.map(({ start, end }) => text.slice(start, end)).join(' '));
+  const known = new Set(said.match('(#Person|#Place)').terms().json().flatMap(({ terms }) => terms.map((term) => term.text.replace(/[^\p{L}-]|[’']s$/gu, ''))));
+  return ranges.flatMap((range) => [...text.slice(range.start, range.end).matchAll(/(?<![\p{L}’'-])\p{Lu}[\p{Ll}]+(?:-\p{L}\p{Ll}+)?(?:\s+\p{Lu}\p{Ll}+)*/gu)].flatMap((match) => {
+    const words = match[0].split(/\s+/), first = words[0];
+    const skip = !inside.has(first) && !(known.has(first) && !/^(?:The|He|She|They|It|We|You|His|Her|My|In|At|On|If|So|But|And|What|Who|Why|How|When|Where)$/.test(first)) ? 1 : 0;
+    if (words.length === skip) return [];
+    const from = skip ? match[0].length - match[0].slice(first.length).trimStart().length : 0;
+    return [{ start: range.start + match.index + from, end: range.start + match.index + match[0].length }];
+  })).filter(({ start, end }) => !/^(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day$|^(?:January|February|March|April|May|June|July|August|September|October|November|December|English|Korean|Chinese|I)$/.test(text.slice(start, end)));
 }
 
 /** Every word that carries meaning, with its simpler forms: {start, end, forms, part}. */

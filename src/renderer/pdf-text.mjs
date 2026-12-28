@@ -14,14 +14,14 @@ export async function readText(pdf, known = new Map()) {
     const [, y0, , y1] = page.view;
     if (!known.has(number)) known.set(number, await page.getTextContent());
     const { items, styles } = known.get(number);
-    const spacing = usualSpacing(items);
+    const spacing = usualSpacing(items), fonts = lineFonts(items);
     const start = text.length;
     const firstPiece = pieces.length;
     let previous = null, line = null;
     for (const item of items) {
       if (item.str === undefined) continue;
       if (item.str.trim()) {
-        if (previous && (item.newBlock ?? startsNewBlock(previous, item, line, spacing, text))) text = `${text.trimEnd()}\n\n`;
+        if (previous && (item.newBlock ?? (startsNewBlock(previous, item, line, spacing(item), text) || headingEnds(previous, item, fonts)))) text = `${text.trimEnd()}\n\n`;
         if (!previous || Math.abs(previous.transform[5] - item.transform[5]) > (item.height || 1) * 0.5) line = item;
         pieces.push(place(item, styles?.[item.fontName]?.fontFamily, number, text.length));
         previous = item;
@@ -50,20 +50,55 @@ function place(item, family, page, start) {
   };
 }
 
-/** The usual distance between lines on a page. */
+/**
+ * The usual distance between the lines of a paragraph, for each piece of text on a page. A line that begins with a small letter
+ * goes on from the line above it, so the distances there are the sure ones, and the nearest of them count: a passage can be
+ * printed wider than its questions. Without any, it is the smallest distance that comes up often: a page with short paragraphs
+ * has as many gaps between them as inside them.
+ * @returns {(item: object) => number}
+ */
 function usualSpacing(items) {
-  const gaps = [];
+  const gaps = []; // {at, size, gap, sure}
+  const alike = (a, b) => Math.abs(a - b) <= Math.max(a, b) * 0.08; // a scan has letters of many sizes
   let last = null;
+  items.forEach((item, at) => {
+    if (!item.str?.trim()) return;
+    const gap = last && last.transform[5] - item.transform[5];
+    if (last && alike(last.height, item.height) && gap > item.height * 0.6 && gap < item.height * 4) gaps.push({ at, size: item.height, gap, sure: /^\s*["“'‘(]?\p{Ll}(?!\s?[.)])/u.test(item.str) });
+    last = item;
+  });
+  const middle = (list) => list.sort((a, b) => a - b)[(list.length - 1) >> 1];
+  const usual = new Map(); // item to distance
+  items.forEach((item, at) => {
+    const same = gaps.filter(({ size }) => alike(size, item.height)), sure = same.filter((one) => one.sure);
+    if (sure.length > 1) { usual.set(item, middle(sure.map((one) => ({ ...one, far: Math.abs(one.at - at) })).sort((a, b) => a.far - b.far).slice(0, 5).map(({ gap }) => gap))); return; }
+    const all = same.map(({ gap }) => gap).sort((a, b) => a - b);
+    usual.set(item, all.find((gap) => all.filter((other) => Math.abs(other - gap) < gap * 0.06).length >= Math.max(2, all.length * 0.2)) ?? all[all.length >> 1] ?? 0);
+  });
+  return (item) => usual.get(item) ?? 0;
+}
+
+/** The lines of a page that are printed in one font: item to {font, words}. */
+function lineFonts(items) {
+  const lines = new Map();
+  let line = null, last = null;
   for (const item of items) {
     if (!item.str?.trim()) continue;
-    if (last) {
-      const gap = last.transform[5] - item.transform[5];
-      if (gap > item.height * 0.6 && gap < item.height * 4) gaps.push(gap);
-    }
+    if (!last || Math.abs(last.transform[5] - item.transform[5]) > (item.height || 1) * 0.5) line = { font: item.fontName, words: '', before: line };
+    if (line.font !== item.fontName) line.font = null; // a bold word in a line of the passage
+    line.words += ` ${item.str.trim()}`;
+    lines.set(item, line);
     last = item;
   }
-  gaps.sort((a, b) => a - b);
-  return gaps[gaps.length >> 1] ?? 0;
+  return lines;
+}
+/** True between a heading and its text when only the font tells them apart: "Better Habits" in bold, close above a paragraph. */
+function headingEnds(a, b, fonts) {
+  const above = fonts.get(a), below = fonts.get(b);
+  if (!above || !below || above === below || !above.font || !below.font || above.font === below.font) return false;
+  const isHeading = ({ words }) => /^\W*[\p{Lu}\d]/u.test(words) && words.trim().split(/\s+/).length <= 12 && !/[.,;:\p{Pd}]\s*$/u.test(words);
+  const before = above.before?.words.trim() ?? '', goesOn = before.split(/\s+/).length > 6 && !/[.!?:]["'”’)]*$/.test(before); // a title in italics, in the middle of a paragraph
+  return (isHeading(above) && !goesOn && /^\W*[\p{Lu}\d]/u.test(below.words)) || (isHeading(below) && /[.!?]["'”’)]*\s*$/.test(above.words));
 }
 
 /** True for a heading or a new paragraph: other text size, a taller gap, a new column or an indent. */

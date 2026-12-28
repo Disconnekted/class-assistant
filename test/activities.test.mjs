@@ -80,7 +80,7 @@ test('the window may ask the AI model for everything that it can do', () => {
   const read = (file) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
   const allowed = read('main.js').match(/\[([^\]]+)\]\.includes\(job\)/)[1].match(/\w+/g);
   const asked = [...read('renderer/ai.mjs').matchAll(/\bask\('(\w+)'/g)].map(([, job]) => job);
-  assert.equal(asked.length, 3);
+  assert.equal(asked.length, 4);
   assert.deepEqual([...allowed].sort(), [...asked].sort());
 });
 test('finds the sentence that holds the answer', () => {

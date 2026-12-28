@@ -4,7 +4,7 @@ import { alike, NOT, stem, wordsOf } from './ai-check.mjs';
 
 const about = (words, others) => words.filter((word) => others.some((other) => alike(stem(word), stem(other)))).length;
 
-const REASON = /\b(?:because|since|so|as|due|therefore|thus|reason|result|results|cause[sd]?|makes?|made|helps?|to)\b/i;
+const REASON = /\b(?:because|since|so|due|therefore|thus|reasons?|results?|cause[sd]?|makes|made|helps?|that\s+is\s+why)\b/i;
 
 /** The sentence that the answer is in. */
 export function bestSentence(question, answer, sentences) {
@@ -28,7 +28,9 @@ export function checkQuestions(made, sentences) {
     if (!whole && about(asked, all) < Math.min(1, asked.length)) continue;
     if (about(said, asked) === said.length) continue; // the question gives the answer away
     const sentence = bestSentence(question, answer, sentences);
-    if (/^why\b/i.test(question) && !REASON.test(`${sentences[sentence]} ${sentences[sentence + 1] ?? ''} ${answer}`)) continue; // the passage gives no reason
+    if (/^why\b/i.test(question) && !REASON.test(`${sentences[sentence]} ${answer}`) && !/^to\s+\p{L}/iu.test(answer)) continue; // the passage gives no reason
+    const fresh = said.filter((word) => !about([word], asked)); // "Why did he laugh quietly?" "He laughed quietly."
+    if (/^(?:why|how)\b/i.test(question) && !/^how\s+(?:many|much|old|long|far|often|big|tall)\b/i.test(question) && fresh.length < 2) continue;
     if (NOT.test(answer) && !NOT.test(sentences[sentence])) continue;
     seen.add(question.toLowerCase());
     kept.push({ question, answer: answer[0].toUpperCase() + answer.slice(1), sentence });
