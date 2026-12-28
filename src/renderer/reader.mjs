@@ -39,7 +39,7 @@ export function readControl(text, reading, { paused = false } = {}) {
   // It never says "stop" by itself, also where the passage has "bus stop".
   const alone = CONTROL.find(([, pattern]) => new RegExp(`^${LEAD}(?:(?:read|say|play|go) (?:it |that |on )?)?(?:${pattern.source})(?: (?:${pattern.source}))*${TAIL}$`, 'i').test(heard));
   if (alone) return alone[0];
-  if (paused || !heard || own.includes(heard) || /\b(?:timer|clock|drawing|highlight\w*|underlin\w*|circle)\b/.test(heard)) return null;
+  if (paused || !heard || own.includes(heard) || /\b(?:timer|clock|stop\s?watch|captions?|subtitles?|screen|drawing|highlight\w*|underlin\w*|circle)\b/.test(heard)) return null;
   // Its own words and the teacher's may come in one piece: only what it isn't saying itself counts.
   const known = new Set(own.split(' '));
   if (heard.split(' ').filter((word) => !known.has(word)).length > 8) return null;

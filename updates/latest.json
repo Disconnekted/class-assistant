@@ -1,7 +1,7 @@
 {
-  "version": "0.24.0",
+  "version": "0.25.0",
   "needs": 1,
-  "notes": "Say \"Write the main idea next to each paragraph\" and the AI model on this computer writes a short one above each. \"Everyone, write the main idea\" still leaves the work to your students.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.24.0.update",
-  "sha256": "aa1bf8b3aeb0b1cf9feea4a101f04360e46daf780bded6d9ed9f8acdb6e30c39"
+  "notes": "New: \"Turn on the captions\" shows your words in large text (it needs your learned voice, and nothing is saved). \"Hide the screen\", \"Start a stopwatch\", and \"Look that up\" for what you just marked.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.25.0.update",
+  "sha256": "01163ff094d0f986100c83c4dd31229bfb8a0c1a105dd25fa118fdea6b8b386b"
 }

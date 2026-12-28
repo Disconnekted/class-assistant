@@ -9,9 +9,10 @@ const END = '(?:[\\s,-]+(?:please|now|everyone|on\\s+the\\s+(?:clock|timer|scree
 const GIVE = new RegExp(`${START}(?:give\\s+(?:them|you(?:\\s+(?:all|guys))?|everyone|everybody|the\\s+(?:class|students|kids)|yourselves|us|each\\s+(?:group|team|pair))|you(?:[\'’]?(?:ve|ll))?\\s+(?:all\\s+|guys\\s+)?(?:have|get|got)(?:\\s+got)?|(?:set|start|put)\\s+(?:up\\s+|on\\s+)?(?:a|the|another)?\\s*(?:timer|countdown|clock|stopwatch)?(?:\\s+(?:for|to|of|at|with))?|timer(?:\\s+(?:for|of))?|count\\s+down(?:\\s+from)?)[\\s,:]+(?:(?:about|just|only|exactly|another(?!\\s+min)|a(?!\\s+(?:min|couple)))\\s+)?${LENGTH}${END}`, 'i');
 const SHORT = new RegExp(`${START}(?:a\\s+)?${LENGTH}[\\s-]+(?:timer|countdown)[\\s.!?]*$`, 'i');
 const MORE = new RegExp(`${START}(?:(?:add|give\\s+(?:them|you|us|everyone|everybody))\\s+(?:another\\s+(?!min))?${LENGTH}(?:\\s+more)?(?:\\s+(?:to\\s+(?:the\\s+)?(?:timer|clock|time|that|it)|please))?)[\\s.!?]*$`, 'i');
-const ON_TIMER = '\\s+(?:the|that|this|our)\\s+(?:timer|countdown|clock)';
+const ON_TIMER = '\\s+(?:the|that|this|our)\\s+(?:timer|countdown|clock|stopwatch|stop\\s+watch)';
 const only = (body) => new RegExp(`${START}(?:${body})(?:[\\s,]+(?:please|now))?[\\s.!?]*$`, 'i');
 const STOP = only(`(?:stop|cancel|end|close|remove|hide|clear|turn\\s+off|finish)${ON_TIMER}|timer\\s+off|time[\'’]?s\\s+up`);
+const WATCH = only('(?:(?:start|open|set|use|begin|(?:show|give)(?:\\s+(?:me|us|them))?)\\s+(?:up\\s+)?(?:a|the|another)\\s+)?(?:stopwatch|stop\\s+watch)');
 const PAUSE = only(`(?:pause|hold|freeze)${ON_TIMER}`);
 const GO_ON = only(`(?:resume|continue|restart|unpause|start)${ON_TIMER}(?:\\s+again)?`);
 
@@ -22,18 +23,21 @@ function secondsOf({ half, min, plus, plus1, sec, only: seconds }) {
   return seconds ? number(seconds) : number(min) * 60 + (plus || plus1 ? 30 : 0) + (sec ? number(sec) : 0);
 }
 
-/** @returns {{do: 'start' | 'add', seconds: number} | {do: 'stop' | 'pause' | 'resume'} | null} */
-export function readTimer(text, { running = false } = {}) {
+/** @returns {{do: 'start' | 'add', seconds: number} | {do: 'stop' | 'pause' | 'resume' | 'watch'} | null} */
+export function readTimer(text, { running = false, up = false } = {}) {
   // "Open your books. You have five minutes to read it."
   const sentences = text.split(/(?<=[.!?])\s+/);
-  if (sentences.length > 1) return sentences.map((sentence) => readTimer(sentence, { running })).find(Boolean) ?? null;
+  if (sentences.length > 1) return sentences.map((sentence) => readTimer(sentence, { running, up })).find(Boolean) ?? null;
   if (running) {
+    if (!up && WATCH.test(text)) return { do: 'watch' };
+    if (up && /^\W*(?:stopwatch|stop\s+watch)\W*$/i.test(text)) return { do: 'stop' };
     if (STOP.test(text)) return { do: 'stop' };
     if (PAUSE.test(text)) return { do: 'pause' };
     if (GO_ON.test(text)) return { do: 'resume' };
     const more = text.match(MORE);
     if (more && /\b(?:add|more|another)\b/i.test(text)) return { do: 'add', seconds: secondsOf(more.groups) };
   }
+  if (WATCH.test(text)) return { do: 'watch' };
   const match = text.match(GIVE) ?? text.match(SHORT);
   const seconds = match && secondsOf(match.groups);
   return seconds >= 5 && seconds <= 5400 ? { do: 'start', seconds } : null;
@@ -43,14 +47,24 @@ const spell = (seconds) => { const m = Math.floor(seconds / 60), s = seconds % 6
 
 /** @param {{$: Function}} parts */
 export function createTimer({ $ }) {
-  let end = 0, left = 0, ticking = null, away = null; // `left` holds the milliseconds that remain while it is paused
+  let end = 0, left = 0, ticking = null, away = null, up = false; // `up`: a stopwatch, and `end` is when it began.
+  // `left` holds the milliseconds that remain while it is paused
   const box = $('timer');
   const isOn = () => !box.hidden;
   const remaining = () => (left || end - Date.now());
+  const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
   function draw() {
+    $('timer-more').hidden = up;
+    if (up) {
+      $('timer-time').textContent = clock(Math.floor((left || Date.now() - end) / 1000));
+      box.classList.remove('last', 'over');
+      $('timer-pause').hidden = false;
+      $('timer-pause').textContent = left ? 'Go on' : 'Pause';
+      return;
+    }
     const seconds = Math.max(0, Math.ceil(remaining() / 1000));
-    $('timer-time').textContent = seconds ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : 'Time’s up';
+    $('timer-time').textContent = seconds ? clock(seconds) : 'Time’s up';
     box.classList.toggle('last', seconds > 0 && seconds <= 10);
     box.classList.toggle('over', !seconds);
     $('timer-pause').hidden = !seconds;
@@ -81,19 +95,21 @@ export function createTimer({ $ }) {
   }
 
   const actions = {
-    start({ seconds }) { left = 0; end = Date.now() + seconds * 1000; run(); return `Timer: ${spell(seconds)}.`; },
-    add({ seconds }) { const now = Math.max(0, remaining()) + seconds * 1000; if (left) left = now; else end = Date.now() + now; run(); return `Added ${spell(seconds)}.`; },
-    stop() { close(); return 'Stopped the timer.'; },
-    pause() { if (!left) left = Math.max(1, end - Date.now()); run(); return 'Paused the timer.'; },
-    resume() { if (!left && end <= Date.now()) return 'The time is up. Say how many minutes to start again.'; if (left) { end = Date.now() + left; left = 0; } run(); return 'The timer goes on.'; },
+    watch() { up = true; left = 0; end = Date.now(); run(); return 'The stopwatch is running.'; },
+    start({ seconds }) { up = false; left = 0; end = Date.now() + seconds * 1000; run(); return `Timer: ${spell(seconds)}.`; },
+    add({ seconds }) { if (up) return actions.start({ seconds }); const now = Math.max(0, remaining()) + seconds * 1000; if (left) left = now; else end = Date.now() + now; run(); return `Added ${spell(seconds)}.`; },
+    stop() { const time = up && $('timer-time').textContent; close(); return time ? `Stopped at ${time}.` : 'Stopped the timer.'; },
+    pause() { if (!left) left = Math.max(1, up ? Date.now() - end : end - Date.now()); run(); return up ? 'Paused the stopwatch.' : 'Paused the timer.'; },
+    resume() { if (up) { if (left) { end = Date.now() - left; left = 0; } run(); return 'The stopwatch goes on.'; } if (!left && end <= Date.now()) return 'The time is up. Say how many minutes to start again.'; if (left) { end = Date.now() + left; left = 0; } run(); return 'The timer goes on.'; },
   };
   $('timer-pause').onclick = () => (left ? actions.resume() : actions.pause());
   $('timer-more').onclick = () => actions.add({ seconds: 60 });
   $('timer-close').onclick = close;
 
   return {
-    wants: (text) => Boolean(readTimer(text, { running: isOn() })),
+    wants: (text) => Boolean(readTimer(text, { running: isOn(), up })),
+    watch: () => actions.watch(),
     /** Tries some words as something for the timer. Null if they are not. */
-    take(text) { const wish = readTimer(text, { running: isOn() }); return wish && { done: true, message: actions[wish.do](wish) }; },
+    take(text) { const wish = readTimer(text, { running: isOn(), up }); return wish && { done: true, message: actions[wish.do](wish) }; },
   };
 }

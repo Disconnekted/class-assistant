@@ -2,6 +2,7 @@ import { answerNotes, choiceIn, drawn, FINE, findQuestion, questionsIn } from '.
 import { aiIsOn, askGist, askMeaning, askQuestions, askSentences, onAi, restAi, warmAi } from './ai.mjs';
 import { createBoard } from './board.mjs';
 import { createReader, readAloudWish } from './reader.mjs';
+import { createScreen } from './screen.mjs';
 import { createTimer } from './timer.mjs';
 import { createActivities, draggable } from './activities.mjs';
 import { mix, splitActivities } from './activity-talk.mjs';
@@ -893,7 +894,13 @@ const actions = {
     return { done: true, message: `Went to page ${nameOfPage(current.read, number)}.` };
   },
 
-  async lookup({ topic, incomplete }) {
+  async lookup({ topic, incomplete, spoken }) {
+    // "Look that up": what was marked last.
+    if (topic && /^(?:it|that|this|them|(?:that|this)\s+(?:word|one|phrase))$/i.test(topic)) {
+      const text = lastMarked()?.text.replace(/\s+/g, ' ').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+      if (!text || text.split(' ').length > 6) return { ignore: spoken && !text, message: 'Mark one word or a short phrase first, or say what to look up.' };
+      topic = text;
+    }
     if (incomplete) return { message: 'Tell me what to look up.' };
     return lookUp(topic);
   },
@@ -1323,6 +1330,11 @@ async function carryOut(input, options) {
   }
   const activity = (activities.isOpen || board.busy !== 'explain') && !(options?.spoken && isReading(input)) && await activities.take(input, options);
   if (activity) return { done: activity.done ? 1 : 0, heard: 1, messages: [activity.message].filter(Boolean) };
+  const seen = !(options?.spoken && isReading(input)) && screen.take(input);
+  if (seen) {
+    const more = seen.rest ? await carryOut(seen.rest, options) : { done: 0, heard: 0, messages: [] };
+    return { ...more, done: more.done + 1, heard: more.heard + 1, messages: [seen.message, ...more.messages] };
+  }
   const timed = timer.take(input);
   if (timed) return { done: 1, heard: 1, messages: [timed.message] };
   rememberPage();
@@ -1404,6 +1416,7 @@ function useAll() {
 // ---------- Asking before deleting ----------
 
 function showAsk() {
+  if (screen.isHidden) screen.show(); // the question has to be seen
   $('ask').hidden = !asks.length;
   if (asks.length) $('ask-text').textContent = asks[0].question;
 }
@@ -1783,6 +1796,9 @@ desktop.teachers.read().then((saved) => { teachers = saved; showTeachers(); });
 let lastSaid = null; // {text, time}: what anyone said before this, for "write that down"
 
 const timer = createTimer({ $ });
+const screen = createScreen({ $, onChange: (on) => $('toggle-captions').setAttribute('aria-pressed', on), knowsTeacher: () => Boolean(chosenTeacher()), isAsking: () => asks.length > 0 });
+$('toggle-captions').onclick = () => say(screen.toggleCaptions());
+$('start-watch').onclick = () => say(timer.watch());
 const reader = createReader({
   $,
   show: (sentence) => showSentence(sentence),
@@ -2015,6 +2031,7 @@ async function respond({ id, text, teacher }) {
   said.textContent = text;
   item.append(said, outcome);
   $('heard-list').prepend(item);
+  if (teacher === true) screen.caption(text);
   const line = { id: newId(), time: Date.now(), said: text, did: '', pages: viewer.pagesShown(), pdf: current.name, made: [], finished: null };
   mistakes.add(item, line);
   /** Carries it out, and remembers for the "Mistake" button what came of it. */
@@ -2050,7 +2067,7 @@ async function respond({ id, text, teacher }) {
 async function isMeant(text) {
   const soon = (said) => said && Date.now() - said.time < PAUSE;
   if (asks.length) return YES_DELETE.test(text.trim()) || KEEP.test(text.trim()); // a student's "yes" deletes nothing
-  return Boolean(soon(unfinished) || soon(waitingNote) || (board.busy && text.split(/\s+/).length > 4) || timer.wants(text) || wantsHelp(text) || activities.wants(text) || readAloudWish(text) || board.wants(text) || parseInstruction(text, { spoken: true }).commands.some(({ action }) => action !== 'ignore'));
+  return Boolean(soon(unfinished) || soon(waitingNote) || (board.busy && text.split(/\s+/).length > 4) || timer.wants(text) || screen.wants(text) || wantsHelp(text) || activities.wants(text) || readAloudWish(text) || board.wants(text) || parseInstruction(text, { spoken: true }).commands.some(({ action }) => action !== 'ignore'));
 }
 
 /** "Um, I think it's the back legs?" is written down as "the back legs". */
@@ -2340,7 +2357,7 @@ viewer.scroller.onscroll = () => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key === 'F11') { event.preventDefault(); return document.body.classList.contains('class-view') ? leaveClassView() : enterClassView(); }
-  if (event.key === 'Escape') { if (reader.on) return reader.stop(); if (activities.isOpen) return activities.close(); closeFind(); if (viewer.light(null)) return; return leaveClassView(); }
+  if (event.key === 'Escape') { if (screen.isHidden) return screen.show(); if (reader.on) return reader.stop(); if (activities.isOpen) return activities.close(); closeFind(); if (viewer.light(null)) return; return leaveClassView(); }
   if (!event.ctrlKey && !event.metaKey) return;
   const key = event.key.toLowerCase();
   const typing = event.target.matches('textarea, .wanted') || (event.target === $('command') && $('command').value);

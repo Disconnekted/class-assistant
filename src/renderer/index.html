@@ -108,6 +108,8 @@
       <div class="panel-title"><h2>Activities</h2><button id="activities-close">Close</button></div>
       <div id="activity-buttons">
         <button id="start-check">Check the answers</button>
+        <button id="toggle-captions" aria-pressed="false">Live captions</button>
+        <button id="start-watch">Stopwatch</button>
         <button id="start-ask">Ask about this passage</button>
         <button id="start-quiz">Word quiz</button>
         <button id="start-pick">Pick a student</button>
@@ -209,6 +211,8 @@
   </form>
 </dialog>
 <script type="module" src="app.mjs"></script>
+<div id="captions" lang="en" hidden></div>
+<div id="cover" hidden><p>Say “show the screen”, or click.</p></div>
 <div id="timer" role="timer" hidden><span id="timer-time"></span><span id="timer-buttons"><button id="timer-more">+1 min</button><button id="timer-pause">Pause</button><button id="timer-close">Close</button></span></div>
 <section id="card" aria-label="Activity" hidden>
   <div id="card-top"><span id="card-label"></span><button id="card-close">Close</button></div>

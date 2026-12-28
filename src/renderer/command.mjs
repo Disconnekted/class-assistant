@@ -61,6 +61,7 @@ const VERBS = [
   { action: 'back', pattern: /^\W*(?:(?:okay|ok|now|and|so|please|can\s+you|let['’]?s)[\s,]+)*(?:(?:go|take\s+(?:me|us)|turn|flip)\s+)?back(?:\s+to\s+(?!(?:the\s+)?(?:last|previous)\s+page\W*$)(?:where\s+(?:we|i)\s+(?:were|was)|(?:the|that|our)\s+(?:(?:last|previous|same|other|right)\s+)?(?:page|place|spot|one)(?:\s+(?:that\s+)?(?:we|i)\s+(?:were|was)(?:\s+(?:just\s+)?(?:looking\s+at|reading|on|at))?)?))?(?:\s+(?:please|now))?[\s.!?]*$|^\W*(?:(?:go|show)\s+(?:me\s+|us\s+)?(?:to\s+)?)?(?:the\s+)?(?:(?:last|previous)\s+)?page\s+(?:that\s+)?(?:we|i)\s+(?:were|was)(?:\s+(?:just\s+)?(?:looking\s+at|reading|on|at))?[\s.!?]*$/gi },
   { action: 'page', pattern: /^\W*(?:(?:okay|ok|now|and|so|please|can\s+you|let['’]?s|everyone)[\s,]+)*(?:(?:turn|go|flip|jump)\s+)?(?:back\s+)?to\s+(?:the\s+page[\s,]+)?the\s+(?<step3>first)\s+page(?:\s+(?:please|now))?\W*$/gi },
   { action: 'passage', pattern: /^\W*(?:(?:okay|ok|now|and|so|please|can\s+you|let['’]?s)[\s,]+)*(?:(?:find|show(?:\s+(?:me|us))?|(?:go\s+)?(?:back\s+)?to)\s+)(?:the|our|this)\s+(?:reading\s+)?(?:passage|reading|text)(?:\s+(?:again|please|now))?[\s.!?]*$/gi },
+  { action: 'lookThat', pattern: new RegExp(`(?:${LET}|(?<=\\band\\s+(?:then\\s+)?))look\\s+(?:it|that|this)(?:\\s+(?:word|one|phrase))?\\s+up(?:\\s+(?:please|online|now|for\\s+(?:us|me|them)))*\\W*$`, 'gi') },
   { action: 'lookup', pattern: /\blook(?:ing)?\s?up\b(?!\s+(?:at|here|to|from|now|please|everyone|everybody|when|and)\b)(?!\s*[.,!?]|\s*$)|\bsearch\s+(?:(?:the\s+)?(?:web|internet|online)\s+)?(?:for|up)\b|\bgoogle\b|\bpull\s+up\b|\b(?:find|show|get)\s+(?:me\s+|us\s+)?(?:in\s+)?(?:a\s+|an\s+|some\s+)?(?=(?:picture|photo|image|diagram|map)s?\s+of\b)/gi },
   { action: 'undo', pattern: new RegExp(`\\b(?:undo|take\\s+back)\\s+(?:(?<all>(?:it\\s+)?all(?:\\s+(?:of\\s+)?(?:it|that|this|the\\s+changes|my\\s+changes))?|everything)|(?:the\\s+|my\\s+)?last\\s+(?<times>${NUMBER})|(?:that|it|this|the\\s+last|(?:the\\s+|that\\s+|my\\s+)?(?:last\\s+)?(?:delete|deletion|deleting|erase|highlight(?:ing)?|underlin(?:e|ing)|note|answer|change|mark|one)))\\b|^\\W*(?:(?:please|can\\s+you|could\\s+you|now|okay|ok|no|oops|sorry|wait)[\\s,.]+)*undo(?:[\\s,]+(?:please|now|(?<times2>${NUMBER})\\s+times?))?\\W*$|^\\W*(?:(?:please|can\\s+you|could\\s+you|now|okay|ok|no|oops|sorry|wait)[\\s,.]+)*take\\s+(?:that|it)\\s+back(?:[\\s,]+please)?\\W*$|\\bgo\\s+back\\s+(?:one|a)\\s+(?:step|change)\\b|^\\W*(?:please\\s+)?bring\\s+(?:it|that|them|those|the\\s+(?:marks|annotations|highlights))\\s+back\\W*$`, 'gi') },
   { action: 'redo', pattern: /\bredo\s+(?:that|it|the\s+last)\b|^\W*(?:please\s+)?redo(?:\s+please)?\W*$|^\W*(?:(?:please|can\s+you|could\s+you|now|okay|ok|no|oops|sorry|wait)[\s,.]+)*put\s+(?:it|that)\s+back(?:[\s,]+please)?\W*$/gi },
@@ -91,6 +92,9 @@ function findVerbs(text) {
     }
   }
   found.sort((a, b) => a.start - b.start || RANK(b) - RANK(a) || b.end - a.end);
+  // "Circle volcano and look it up" is for the app, "read the word and look it up" isn't.
+  const marks = ['highlight', 'underline', 'circle'].includes(found[0]?.action);
+  for (let i = found.length - 1; i >= 0; i -= 1) if (found[i].action === 'lookThat' && /\band\s+(?:then\s+)?$/i.test(text.slice(0, found[i].start)) && !marks) found.splice(i, 1);
   // A later verb only counts where a new instruction can begin, so "highlight look up at the sky" stays whole.
   return found.filter((verb, i) => i === 0
     || (verb.start >= found[i - 1].end && NEW_INSTRUCTION.test(text.slice(0, verb.start))));
@@ -595,6 +599,7 @@ export function parseInstruction(input, { spoken = false, now = new Date() } = {
       const at = !note.anchor && ['text', 'blank'].some((key) => note[key]) && lead.match(new RegExp(`\\b(?:at|by|on|for|in|above|over|next\\s+to|beside)\\s+(?:the\\s+)?(?<at>${SPOT})[\\s,.]*$`, 'i'));
       commands.push(at ? { ...note, anchor: at.groups.at, above: true } : note);
     }
+    else if (verb.action === 'lookThat') commands.push(spoken && (FOR_STUDENTS.test(text) || /\bcan\s+you\s+look\s+it\b/i.test(text)) ? { action: 'ignore' } : { action: 'lookup', topic: 'that', spoken });
     else if (verb.action === 'lookup') commands.push(readLookup(rest));
     else if (verb.action === 'undo') { const times = verb.groups.times ?? verb.groups.times2; commands.push({ action: 'undo', ...(verb.groups.all && { all: true }), ...(times && { times: toNumber(times) }) }); }
     else {

@@ -17,7 +17,8 @@ A Windows app that keeps PDFs, marks them by hand, and carries out typed or spok
 - `explain.mjs`: an explanation to steps, a cycle, a timeline, a comparison, causes or ideas. `board-talk.mjs`: instructions for the board. `board.mjs`, `board-layout.mjs`: the board. `pictures.mjs`: small pictures, made by `tools/pictures.mjs`.
 - `src/renderer/pdf-text.mjs`: PDF text, where it sits, page numbers. `marks.mjs`: drawing and saving marks.
 - `meaning.mjs`, `meaning-worker.mjs`, `word-pieces.mjs`: finds the sentence about a topic, on this computer.
-- `timer.mjs`: the countdown ("Give them five minutes"). The spotlight is `light` in `viewer.mjs`.
+- `screen.mjs`: the cover ("Hide the screen") and live captions, which show only a learned voice and are never kept.
+- `timer.mjs`: the countdown ("Give them five minutes") and the stopwatch. The spotlight is `light` in `viewer.mjs`.
 - `reader.mjs`: reads a place aloud with a Windows voice, and tells its own voice from "stop".
 - `prep.mjs`: lesson prep: suggests key words, easy meanings and main ideas, and keeps what the teacher ticked.
 - `activity-talk.mjs`: hears "ask a question about paragraph 2", "word quiz", "pick a student", "make groups". `activities.mjs`: the card for them.
@@ -39,7 +40,7 @@ A Windows app that keeps PDFs, marks them by hand, and carries out typed or spok
 `npm install`, then `npm start`, `npm test`, `npm run test:app`, `npm run test:listen` (see the file for its arguments),
 `npm run package` (Windows build in `dist/`). The sample PDF is printed from `tools/sample.html`.
 
-To publish an update: raise `version` in package.json, run `npm test`, `npm run test:app`, `npm run test:drawing` `npm run test:power` (resting), `npm run test:activities`, `npm run test:passage` (many ways to talk about a passage), `npm run test:tryout` (the first try-out with a class book) and `npm run test:lesson` (a whole lesson, every line must
+To publish an update: raise `version` in package.json, run `npm test`, `npm run test:app`, `npm run test:drawing` `npm run test:power` (resting), `npm run test:activities`, `npm run test:screen`, `npm run test:passage` (many ways to talk about a passage), `npm run test:tryout` (the first try-out with a class book) and `npm run test:lesson` (a whole lesson, every line must
 be right), have a separate Claude review the changes, run `node tools/update.mjs updates`, then put version, needs, notes,
 url and sha256 in `updates/latest.json`. If the toolkit, libraries, models or `boot.js` changed, raise `NEEDS` in `src/updates.js` and
 give out the full Windows build instead.
