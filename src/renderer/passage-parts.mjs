@@ -209,7 +209,8 @@ export function findParts(nlp, text, blocks, { kind, who, words, pick }, page = 
 /** A real paragraph, also when it has a number or begins with "Work": a few sentences, and nothing to fill in or to choose. */
 export const isProse = (text) => {
   const said = text.replace(/^\s*\(?\d{1,2}\s*[.)]\s+/, '').trim(), long = said === text.trim() ? 35 : 15;
-  return said.split(/\s+/).length >= long && (said.match(/[.!?]["”’)]*(?=\s|$)/g) ?? []).length >= (long > 15 ? 3 : 2) && !/_{3}|…|\.{4}|\s\(?[a-e]\s?[.)]\s|\?["”’)]*$/i.test(said);
+  const sentences = (said.match(/[.!?]["”’)]*(?=\s|$)/g) ?? []).length, asks = /\?["”’)]*$/.test(said); // a paragraph may end with a question, after enough sentences
+  return said.split(/\s+/).length >= long && sentences >= (asks ? 4 : long > 15 ? 3 : 2) && !/_{3}|…|\.{4}|(?:\s\(?[a-e]\s?[.)]\s.*){2}/is.test(said);
 };
 /** Questions and blanks under a passage are not a part of it. */
 export const isExercise = (text) => !isProse(text) && /^\s*\(?\d{1,2}\s*[.)]\s/.test(text) && /\?|_{3}|…|\.{4}/.test(text);

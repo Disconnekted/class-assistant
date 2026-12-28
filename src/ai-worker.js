@@ -31,6 +31,9 @@ best: the number of the one sentence that shows it best. For a question, the sen
 more: the numbers of other sentences that show it just as clearly. Mostly there are none.
 Words of teachers: setting = where and when it happens. problem = what goes wrong. solution = how the problem is solved. opinion = what somebody thinks or wants. fact = what can be proved. counterargument = what people who disagree say.`;
 
+const GIST = `You help children who learn English. You get one paragraph of a passage. Write its main idea in very simple English, as a short sentence of 4 to 9 words, in your own words.
+Say what the whole paragraph is about, not only its first or last detail. For a story, say what happens in this paragraph, never a lesson about life. Name the person or thing, not "he" or "it". Never add facts. Never begin with "The paragraph".`;
+
 let ai = null; // a promise of {llama, chat(system, user, schema, options)}
 
 async function load(root, processor) {
@@ -45,7 +48,7 @@ async function load(root, processor) {
   // The graphics card if there is one. If that fails, the window asks again for the processor alone.
   const made = await start(processor ? false : 'auto');
   const { llama, sequences, grammars } = made;
-  for (const system of [QUESTIONS, FIND]) sequences.set(system, sequences.get(EXPLAIN)); // they share a place, because nobody explains and asks at once
+  for (const system of [QUESTIONS, FIND, GIST]) sequences.set(system, sequences.get(EXPLAIN)); // they share a place, because nobody explains and asks at once
   const grammarOf = async (schema) => {
     const key = JSON.stringify(schema);
     if (!grammars.has(key)) grammars.set(key, await llama.createGrammarForJsonSchema(schema));
@@ -82,6 +85,8 @@ const asLines = (answer) => ({ ...answer, boxes: (answer.boxes ?? []).map((box) 
 
 const meaningSchema = object({ meaning: text(60) });
 
+const gistSchema = object({ idea: text(70) });
+
 const questionsSchema = object({ questions: { type: 'array', minItems: 1, maxItems: 4, items: object({ question: text(110), answer: text(90) }) } });
 
 const findSchema = (count) => { const number = { enum: Array.from({ length: count }, (_, i) => i + 1) }; return object({ best: number, more: { type: 'array', minItems: 0, maxItems: 3, items: number } }); };
@@ -103,6 +108,10 @@ const jobs = {
       if (made.length > finished) { finished = made.length; some(made.map(([one]) => JSON.parse(one))); }
     };
     return ai.then(({ chat }) => chat(QUESTIONS, `Passage: ${passage.slice(0, 3600)}`, questionsSchema, { maxTokens: 420, signal, onText })).then(({ questions }) => questions);
+  },
+  /** The main idea of a paragraph, in a few easy words. `before` is the paragraph above it, which tells who "she" is. */
+  gist({ paragraph, before }, signal) {
+    return ai.then(({ chat }) => chat(GIST, `${before ? `The paragraph before it, only to know who and what is meant: ${before.slice(-400)}\n\n` : ''}Paragraph: ${paragraph.slice(0, 1800)}`, gistSchema, { maxTokens: 40, signal }));
   },
   meaning({ word, sentence }, signal) {
     return ai.then(({ chat }) => chat(MEANING, `Sentence: ${sentence.slice(0, 500) || word}\nWord: ${word}`, meaningSchema, { maxTokens: 40, signal }));

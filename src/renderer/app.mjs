@@ -1,5 +1,5 @@
 import { answerNotes, choiceIn, drawn, FINE, findQuestion, questionsIn } from './answers.mjs';
-import { aiIsOn, askMeaning, askQuestions, askSentences, onAi, restAi, warmAi } from './ai.mjs';
+import { aiIsOn, askGist, askMeaning, askQuestions, askSentences, onAi, restAi, warmAi } from './ai.mjs';
 import { createBoard } from './board.mjs';
 import { createReader, readAloudWish } from './reader.mjs';
 import { createTimer } from './timer.mjs';
@@ -390,7 +390,8 @@ async function answersTo(read, number) {
 /** Where to look, without marking: a place, the answer to a question, or words. */
 async function pointed(read, command) {
   if (command.number) { const { places, message } = await answersTo(read, command.number); return places ? { places: places.slice(0, 1), sure: true } : { message }; }
-  const located = command.place ? await locatePlace(read, command.place) : await locate(read, { ...command, readings: command.readings ?? [], about: null });
+  if (!command.place && !command.readings?.length) return { asks: true, message: 'Tell me a paragraph, a sentence or some words to show.' };
+  const located = command.place ? await locatePlace(read, command.place) : await locate(read, { ...command, about: null });
   return located.places && command.words ? { ...located, places: located.places.map((place) => trimToWords(read.text, place, command.words)) } : located;
 }
 
@@ -445,7 +446,7 @@ const actions = {
     const { read } = current;
     if (command.spoken && command.focus && !command.place && !command.number) return { ignore: true, message: '' }; // "Let's focus on reading"
     const located = await holding(read, pointed(read, command));
-    if (!located.places || !located.sure) return { ignore: command.spoken && !command.place, message: located.message ?? '' };
+    if (!located.places || !located.sure) return { ignore: command.spoken && !command.place && !located.asks, message: located.message ?? '' };
     const places = located.counted ? located.places : [nearest(read, located.places)];
     const boxes = places.flatMap((place) => boxesFor(read, place));
     viewer.reveal(boxes[0]);
@@ -582,6 +583,48 @@ const actions = {
     });
     change([...marks, ...made], '', 'the paragraph numbers');
     return { done: true, message: `Numbered ${plural(blocks.length, 'paragraph')}.` };
+  },
+
+  /** Writes the main idea beside one paragraph, or beside each of them, in the AI model's own easy words. */
+  async gist({ all, list, anchor, page: named }) {
+    const doc = current, { read } = doc, page = named ? pagesNamed(read, named)[0] : viewer.pageInView();
+    if (!aiIsOn()) return { message: 'Only the AI model on this computer can write a main idea. “Highlight the main ideas” works without it.' };
+    if (!page || !read.pages[page - 1]) return { message: `I couldn't find page ${named}.` };
+    const textOf = ({ start, end }) => read.text.slice(start, end).replace(/\s+/g, ' ');
+    const counted = countedParagraphs(read.text, read.pages[page - 1]).map((range, i) => ({ ...range, number: i + 1 }));
+    let wanted;
+    if (all) wanted = counted.filter((range) => isPassage(textOf(range)) && textOf(range).split(' ').length >= 15);
+    else if (list) { wanted = counted.filter(({ number }) => list.includes(number)); if (wanted.length < list.length) return { message: `This page has only ${plural(counted.length, 'paragraph')}.` }; } else {
+      const one = await holding(read, anchorPlace(read, anchor, true));
+      wanted = one ? [counted.find(({ start, end }) => one.start >= start && one.start < end) ?? one] : [];
+      if (!one) return { message: `I couldn't find ${shorten(anchor)}.` };
+    }
+    if (!wanted.length) return { message: "I couldn't find a passage on this page." };
+    const by = ({ number, start }) => `gist:${page}:${number ?? `at${start}`}`;
+    wanted = wanted.filter((range) => !marks.some((mark) => mark.by === by(range)));
+    if (!wanted.length) return { done: true, message: 'The main idea is already there.' };
+    // Everything about the page is read first: a scan that is still being read may change the text while the AI model writes.
+    const shown = viewer.pages[pageOf(read, wanted[0]) - 1], made = [], until = Date.now() + 30000;
+    const jobs = wanted.map((range) => ({ range, text: textOf(range), above: range.number > 1 ? textOf(counted[range.number - 2]) : undefined, boxes: boxesFor(read, range).filter((box) => box.page === shown.number) }));
+    const inkAt = await holding(read, drawn(shown)), ink = (x, y) => inkAt(x * FINE, y * FINE), edge = textRightEdge(read, shown.number, shown.viewport);
+    for (const [i, { range, text, above, boxes }] of jobs.entries()) {
+      if (Date.now() > until) break;
+      if (jobs.length > 1) say(`Writing the main ideas… ${i + 1} of ${jobs.length}`);
+      const told = await askGist(text, above);
+      if (doc !== current) throw MOVED;
+      if (!told) break; // the model is busy or slow, and the teacher is waiting
+      const idea = jobs.length > 1 && range.number ? `${range.number}: ${told}` : told; // the number says which paragraph it belongs to
+      const points = boxes.flatMap(({ corners }) => corners);
+      const [xs, ys] = [points.map(([x]) => x), points.map(([, y]) => y)], [left, right, low, high] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+      const whole = { page: shown.number, corners: [[left, high], [right, high], [right, low], [left, low]] }, others = [...marks, ...made];
+      const [beside, over] = [placeFree(shown, ink, others, idea, whole), placeHeading(shown, ink, others, idea, boxes[0])];
+      const place = over && (!beside || over.size >= Math.min(9 * Math.max(1, shown.viewport.width / 700), beside.size)) ? over : beside ?? placeNote(shown, others, idea, whole, edge);
+      made.push({ id: newId(), color: INKS[colors.note], ...place, by: by(range) });
+    }
+    if (!made.length) return { message: "The AI model couldn't write it just now. Try once more." };
+    change([...marks, ...made], '', made.length > 1 ? 'the main ideas' : 'the main idea');
+    if (named || viewer.pagesShown().includes(shown.number)) viewer.goToMark(made[0]);
+    return { done: true, message: `Wrote ${made.length > 1 ? plural(made.length, 'main idea') : `the main idea: “${made[0].text}”`}${made.length < jobs.length ? `. ${jobs.length - made.length} are missing: say it again for the rest.` : made.length > 1 ? '. Double-click one to change it.' : ''}` };
   },
 
   /** Main ideas and supporting details, paragraph by paragraph. */

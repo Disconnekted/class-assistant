@@ -91,6 +91,11 @@ function ask(job, question, patience, some) {
 export const askDrawing = ({ said, topic, kind }) => ask('explain', { said, topic, kind }, 40000);
 /** Questions about a passage, or null. `some` gets the ones that are finished, while the rest is being written. */
 export const askQuestions = (passage, some) => ask('questions', { passage }, 45000, some);
+/** The main idea of a paragraph in a few easy words, or null. */
+export async function askGist(paragraph, before) {
+  const idea = (await ask('gist', { paragraph, before }, 12000))?.idea?.replace(/\s+/g, ' ').replace(/[\s.]+$/, '').trim();
+  return idea && idea.split(' ').length >= 2 && !/^(?:the|this)\s+paragraph\b/i.test(idea) ? idea : null;
+}
 /** Which of some sentences show what the teacher named, by place in the list. None without the model, or when it is slow. */
 let late = 0, noFindBefore = 0;
 export async function askSentences(what, sentences) {

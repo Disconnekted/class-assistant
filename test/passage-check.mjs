@@ -32,7 +32,7 @@ const LINES = [
   ['Number the paragraphs.', /^Numbered 4/, ['1', '2', '3', '4']],
   ['Highlight the answer to question four.', /question 4/, ['Mina learned']],
   ['Look at question two.', /Here/, []],
-  ['Spotlight the answer to question two.', /dim/, []], ['Show the whole page.', /whole page/, []],
+  ['Spotlight the answer to question two.', /dim/, []], ['Show the whole page.', /whole page/, []], ['Spotlight the verbs.', /Tell me a paragraph/, []],
   ['Highlight the part where Mina cried.', /closest|Highlighted/, ['Mina was so']],
   ['Remember to mark the characters.', null, []],
   ['Where does it say the kite had a hole?', null, []], ['Number three, what do you think?', null, []], ['Check your answers with a partner.', null, []],

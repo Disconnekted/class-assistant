@@ -31,6 +31,8 @@ const VERBS = [
   { action: 'recolor', pattern: new RegExp(`\\b(?:make|turn|change|colou?r|do|highlight)\\s+(?:it|that|this|them|those|(?:the|that|my)\\s+(?:last\\s+)?(?:one|highlight|underline|mark|note))\\s+(?:to\\s+|into\\s+|in\\s+)?(?:be\\s+)?(?<color>${COLOR_NAMES})\\b(?!\\s+\\w+\\s+\\w)`, 'gi') },
   // "Actually, underline it instead", "number the paragraphs"
   { action: 'restyle', pattern: /^\W*(?:(?:okay|ok|so|and|now|then|please|actually|no|sorry|wait|oh|can\s+you|let['’]?s)[\s,.]+)*(?<style>highlight|underline|circle)\s+(?:it|that|this|them|those)(?:\s+(?:in|with)\s+(?<dye>[a-z]+))?\s+instead(?:\s+(?:in|with)\s+(?<dye2>[a-z]+))?(?:[\s,]+please)?\W*$/gi },
+  { action: 'gist', pattern: new RegExp(`${LET}(?<do>summari[sz]e|sum\\s+up|(?:write|give|show|make|add|put)\\s+(?:(?:me|us|them)\\s+)?(?:the\\s+|a\\s+|an\\s+)?(?:short\\s+|quick\\s+)?(?:main\\s+ideas?|summary|summaries)\\s+(?:of|for|(?<by>next\\s+to|beside|by|above|over)))\\s+(?<of>(?:the\\s+)?paragraph\\s+${NUMBER}|(?:the\\s+)?${ORDINAL}\\s+(?:body\\s+)?paragraph|(?:this|that|the)\\s+paragraph|(?:each|every|all)\\s+(?:of\\s+)?(?:the\\s+)?paragraphs?|(?:the|these)\\s+paragraphs)(?:\\s+(?:for\\s+(?:me|us|them)|on\\s+this\\s+page|in\\s+the\\s+margin|here|please))*\\W*$`, 'gi') },
+  { action: 'gist', pattern: new RegExp(`${LET}(?:write|put|add)\\s+(?:the\\s+)?main\\s+(?:ideas?)\\s+(?<by>in\\s+the\\s+margins?)[\\s,.]*(?:please)?\\W*$`, 'gi') },
   { action: 'number', pattern: new RegExp(`${LET}number\\s+(?:all\\s+)?(?:the\\s+|each\\s+|every\\s+)?(?:body\\s+)?paragraphs?(?:\\s+(?:for\\s+(?:me|us|them)|on\\s+this\\s+page|here|please))*\\W*$`, 'gi') },
   { action: 'erase', pattern: /\b(?:delete|erase|remove|clear|rub\s+out|get\s+rid\s+of|take\s+(?:away|off))\b/gi },
   { action: 'erase', pattern: /\b(?:wipe|clean)(?:\s+(?:off|up))?\s+(?=(?:the|this)\s+(?:whole\s+)?page\b)/gi },
@@ -398,6 +400,17 @@ function unquote(text) {
 
 const SPOT = `(?:(?:(?:${ORDINALS.join('|')}|last)\\s+)(?:body\\s+)?paragraph|(?:body\\s+)?paragraph\\s+${NUMBER}|introduction|conclusion)`; // a place for a note about a paragraph
 const WHEN = /^(?:the\s+)?(?:(?:next|this|end\s+of)\b|(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|tonight|today|noon|now|weekend|week|month|holidays?|break|\d)/i;
+/** Which paragraphs get their main idea written beside them: all of them, "paragraphs two and three", or the one named. */
+function readGist(of) {
+  const page = pageIn(of), what = of.replace(/[\s,]+(?:on|from|of)\s+page\s.*$/i, '');
+  const [, numbers] = what.match(/\bparagraphs?\s+(.+)$/i) ?? [], ordinals = (what.match(new RegExp(ORDINAL, 'gi')) ?? []).map((word) => ORDINALS.indexOf(word.toLowerCase()) + 1);
+  const named = numbers ? (numbers.match(new RegExp(`\\b${NUMBER}\\b`, 'gi')) ?? []).map(toNumber) : ordinals.every(Boolean) ? ordinals : [];
+  const list = named.length === 2 && /\b(?:to|through)\b/i.test(numbers ?? '') && named[0] < named[1] ? Array.from({ length: named[1] - named[0] + 1 }, (_, i) => named[0] + i) : named;
+  if (list.length > 1 || (list.length && page.page)) return { action: 'gist', list, ...page };
+  return /\b(?:each|every|all|paragraphs)\b/i.test(what) ? { action: 'gist', all: true, ...page } : { action: 'gist', anchor: what, ...page };
+}
+/** "Everyone, write the main idea next to each paragraph" is work for the students. */
+const FOR_STUDENTS = /\b(?:every(?:one|body)|class|students?|kids|children|guys|your|yourselves|partners?|i\s+(?:want|need|['’]?d\s+like)\s+you|you(?:['’](?:ll|re))?\s+(?:need|have|should|must|will|are|can|all|two)|homework)\b(?!\s+notes?\b)/i;
 /** "The note is second body paragraph": only the last three words belong in the note. */
 export const NOTE_IS = /^[\s,.:]*(?:and\s+)?(?:(?:(?:the|this|my)\s+)?note\s+(?:is|says?|reads?|should\s+(?:be|say|read))|it\s+(?:should\s+)?(?:says?|reads?)|say|write|saying|that\s+says)[\s,:]+(?=\S)/i;
 const noteText = (text) => unquote(text.replace(NOTE_IS, ''));
@@ -566,12 +579,18 @@ export function parseInstruction(input, { spoken = false, now = new Date() } = {
     else if (verb.action === 'scroll') commands.push({ action: 'scroll', down: /down/i.test(verb.groups.way) });
     else if (verb.action === 'spotlight') { const [found] = readMark('highlight', '', rest, false); commands.push(found && !found.incomplete ? { ...found, action: 'spotlight', focus: /focus/i.test(text.slice(verb.start, verb.end)) } : { action: 'ignore' }); }
     else if (verb.action === 'restyle') commands.push({ action: 'restyle', style: verb.groups.style.toLowerCase(), ...colorIn(`in ${verb.groups.dye ?? verb.groups.dye2 ?? ''}`) });
-    else if (['another', 'redo', 'back', 'passage', 'unfocus', 'number'].includes(verb.action)) commands.push({ action: verb.action });
+    else if (verb.action === 'gist') {
+      // "Summarize paragraph two" is for the students, unless the teacher asks the app.
+      const asked = !spoken || !FOR_STUDENTS.test(text) && (verb.groups.by || /\b(?:can\s+you|(?:for|give|show)\s+(?:me|us|them)|in\s+the\s+margin)\b/i.test(text.slice(verb.start, verb.end)));
+      commands.push(asked ? readGist(verb.groups.of ?? 'all') : { action: 'ignore' });
+    } else if (['another', 'redo', 'back', 'passage', 'unfocus', 'number'].includes(verb.action)) commands.push({ action: verb.action });
     else if (verb.action === 'answer') {
       const answer = readAnswer(rest, verb.groups, { told: verb.told || verb.guess });
       if (answer && !(verb.guess && NOT_ANSWER.test(answer.text ?? 'it'))) commands.push(verb.guess ? { ...answer, guess: true, called: /[,:]/.test(verb.groups.comma) } : answer);
     } else if (verb.action === 'note') {
       const note = readNote(rest, spoken);
+      // "Write the main idea next to each paragraph": the app thinks of the words.
+      if (/^(?:(?:the|its|their|a|short)\s+)*(?:main\s+ideas?|summary|summaries)$/i.test(note.text ?? '') && /\bparagraphs?\b/i.test(note.anchor ?? '')) { commands.push(spoken && FOR_STUDENTS.test(text) ? { action: 'ignore' } : readGist(note.anchor)); return; }
       // "At the second paragraph, make a note, second body paragraph."
       const at = !note.anchor && ['text', 'blank'].some((key) => note[key]) && lead.match(new RegExp(`\\b(?:at|by|on|for|in|above|over|next\\s+to|beside)\\s+(?:the\\s+)?(?<at>${SPOT})[\\s,.]*$`, 'i'));
       commands.push(at ? { ...note, anchor: at.groups.at, above: true } : note);

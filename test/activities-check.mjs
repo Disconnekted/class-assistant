@@ -21,7 +21,7 @@ const pretend = (questions) => t.app.evaluate(({ ipcMain, BrowserWindow }, made)
   for (const name of ['ai-load', 'ai-ask', 'ai-rest']) ipcMain.removeAllListeners(name);
   ipcMain.on('ai-load', () => setTimeout(send, 50, { type: 'loaded', on: 'pretend' }));
   // The first question is there long before the rest.
-  ipcMain.on('ai-ask', (_event, { id, job }) => { if (job === 'questions') setTimeout(send, 200, { type: 'part', id, answer: made.slice(0, 1) }); setTimeout(send, job === 'questions' ? 2500 : 200, { type: 'answer', id, took: 100, answer: job === 'questions' ? made : { meaning: 'an easy word' } }); });
+  ipcMain.on('ai-ask', (_event, { id, job, ask }) => { if (job === 'questions') setTimeout(send, 200, { type: 'part', id, answer: made.slice(0, 1) }); setTimeout(send, job === 'questions' ? 2500 : 200, { type: 'answer', id, took: 100, answer: job === 'questions' ? made : job === 'gist' ? { idea: `Idea about ${ask.paragraph.split(' ')[0]}.` } : { meaning: 'an easy word' } }); });
 }, questions);
 
 // Without the model: a sentence with a gap.
@@ -129,6 +129,24 @@ await t.hear('Close the groups.');
 await t.hear('Some students believe that walking is the better choice.');
 assert.equal(await open(), false);
 check('questions from the AI model');
+
+// The main idea beside each paragraph: one undo takes all of them away.
+const before = (await t.marks()).length;
+await t.hear('Write the main idea next to each paragraph.');
+await page.waitForFunction(() => /^Wrote \d+ main ideas/.test(document.querySelector('#message').textContent), null, { timeout: 15000 });
+await page.waitForTimeout(300);
+const ideas = (await t.marks()).slice(before);
+assert.ok(ideas.length >= 2 && ideas.every(({ type, text }) => type === 'note' && /^\d: Idea about \S+$/.test(text)), JSON.stringify(ideas));
+await t.hear('Undo that.');
+assert.equal((await t.marks()).length, before);
+await t.hear('Everyone, summarize paragraph two.');
+await page.waitForTimeout(600);
+assert.equal((await t.marks()).length, before, 'that was for the students');
+await t.hear('Can you summarize paragraph two?');
+await page.waitForFunction(() => /^Wrote the main idea/.test(document.querySelector('#message').textContent), null, { timeout: 15000 });
+await page.waitForTimeout(300);
+assert.equal((await t.marks()).length, before + 1);
+check('main ideas beside the paragraphs');
 await t.app.close();
 assert.deepEqual(errors, []);
 console.log('Passed');

@@ -60,11 +60,22 @@ function place(item, family, page, start) {
 function usualSpacing(items) {
   const gaps = []; // {at, size, gap, sure}
   const alike = (a, b) => Math.abs(a - b) <= Math.max(a, b) * 0.08; // a scan has letters of many sizes
-  let last = null;
+  // How wide the line is that each piece stands on. The words of a list begin small too, but their lines are short.
+  const lines = new Map();
+  let last = null, line = null;
+  for (const item of items) {
+    if (!item.str?.trim()) continue;
+    if (!last || Math.abs(last.transform[5] - item.transform[5]) > item.height * 0.5) line = { wide: 0 };
+    line.wide += item.width ?? 0;
+    lines.set(item, line);
+    last = item;
+  }
+  const wide = Math.max(0, ...[...lines.values()].map((one) => one.wide)) * 0.4;
+  last = null;
   items.forEach((item, at) => {
     if (!item.str?.trim()) return;
     const gap = last && last.transform[5] - item.transform[5];
-    if (last && alike(last.height, item.height) && gap > item.height * 0.6 && gap < item.height * 4) gaps.push({ at, size: item.height, gap, sure: /^\s*["“'‘(]?\p{Ll}(?!\s?[.)])/u.test(item.str) });
+    if (last && alike(last.height, item.height) && gap > item.height * 0.6 && gap < item.height * 4) gaps.push({ at, size: item.height, gap, sure: lines.get(last).wide >= wide && /^\s*["“'‘(]?\p{Ll}(?!\s?[.)])/u.test(item.str) });
     last = item;
   });
   const middle = (list) => list.sort((a, b) => a - b)[(list.length - 1) >> 1];
@@ -84,7 +95,8 @@ function lineFonts(items) {
   let line = null, last = null;
   for (const item of items) {
     if (!item.str?.trim()) continue;
-    if (!last || Math.abs(last.transform[5] - item.transform[5]) > (item.height || 1) * 0.5) line = { font: item.fontName, words: '', before: line };
+    if (!last || Math.abs(last.transform[5] - item.transform[5]) > (item.height || 1) * 0.5) line = { font: item.fontName, words: '', before: line, after: null };
+    if (line.before && !line.before.after && line.before !== line) line.before.after = line;
     if (line.font !== item.fontName) line.font = null; // a bold word in a line of the passage
     line.words += ` ${item.str.trim()}`;
     lines.set(item, line);
@@ -98,7 +110,7 @@ function headingEnds(a, b, fonts) {
   if (!above || !below || above === below || !above.font || !below.font || above.font === below.font) return false;
   const isHeading = ({ words }) => /^\W*[\p{Lu}\d]/u.test(words) && words.trim().split(/\s+/).length <= 12 && !/[.,;:\p{Pd}]\s*$/u.test(words);
   const before = above.before?.words.trim() ?? '', goesOn = before.split(/\s+/).length > 6 && !/[.!?:]["'”’)]*$/.test(before); // a title in italics, in the middle of a paragraph
-  return (isHeading(above) && !goesOn && /^\W*[\p{Lu}\d]/u.test(below.words)) || (isHeading(below) && /[.!?]["'”’)]*\s*$/.test(above.words));
+  return (isHeading(above) && !goesOn && /^\W*[\p{Lu}\d]/u.test(below.words)) || (isHeading(below) && !/^\W*\p{Ll}/u.test(below.after?.words ?? '') && /[.!?]["'”’)]*\s*$/.test(above.words));
 }
 
 /** True for a heading or a new paragraph: other text size, a taller gap, a new column or an indent. */

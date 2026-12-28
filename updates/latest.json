@@ -1,7 +1,7 @@
 {
-  "version": "0.23.0",
+  "version": "0.24.0",
   "needs": 1,
-  "notes": "Better with reading passages: highlight the examples, reasons, opinions, advice, characters, setting or what somebody says. Say \"Highlight the answer to question three\", \"Number the paragraphs\" or \"Check the answers\". Paragraphs are found better on pages with short paragraphs.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.23.0.update",
-  "sha256": "cb4ae5e9c36cba46e20fefb191174eb8507585df8e4194f6760919a99f6d0b0d"
+  "notes": "Say \"Write the main idea next to each paragraph\" and the AI model on this computer writes a short one above each. \"Everyone, write the main idea\" still leaves the work to your students.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.24.0.update",
+  "sha256": "aa1bf8b3aeb0b1cf9feea4a101f04360e46daf780bded6d9ed9f8acdb6e30c39"
 }
