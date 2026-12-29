@@ -1,12 +1,12 @@
 // The tools used by hand: highlighter, underline, pen, note, eraser, and moving notes.
 
-import { markAt, noteSize, wrapNote } from './marks.mjs';
+import { markAt, noteFont, noteSize, wrapNote } from './marks.mjs';
 import { boxesFor, positionAt, wordsBetween } from './pdf-text.mjs';
 
 const NOTE_WIDTH = 190;
 
 /**
- * @param app {viewer, tool(), color(), marks(), read(), change(marks, message?), preview(marks), newId()}
+ * @param app {viewer, tool(), color(), marks(), visible(): the marks in sight, showMarks(), read(), change(marks, message?), preview(marks), newId()}
  */
 export function addTools(app) {
   const { viewer } = app;
@@ -33,7 +33,7 @@ export function addTools(app) {
 
   function erase(event) {
     const spot = viewer.locate(event);
-    const hit = spot && markAt(app.marks(), spot.page, spot.point, spot.shown);
+    const hit = spot && markAt(app.visible(), spot.page, spot.point, spot.shown);
     if (hit) app.change(app.marks().filter((mark) => mark !== hit), 'Erased.');
   }
 
@@ -44,7 +44,7 @@ export function addTools(app) {
     box.setAttribute('aria-label', 'Note');
     Object.assign(box.style, {
       left: `${note.x * viewer.scale}px`, top: `${note.y * viewer.scale}px`, width: `${(NOTE_WIDTH + 12) * viewer.scale}px`,
-      fontSize: `${note.size * viewer.scale}px`, color: note.color,
+      fontSize: `${noteFont(note.size, note.text) * viewer.scale}px`, color: note.color,
     });
     page.element.append(box);
     const fit = () => { box.style.height = 'auto'; box.style.height = `${box.scrollHeight + 2}px`; };
@@ -74,14 +74,15 @@ export function addTools(app) {
     const spot = viewer.locate(event);
     if (!spot) return;
     const tool = app.tool();
+    if (tool !== 'move') app.showMarks(); // nobody rubs out or draws what can't be seen
     if (tool === 'move') {
-      const note = markAt(app.marks().filter((mark) => mark.type === 'note'), spot.page, spot.point, spot.shown);
+      const note = markAt(app.visible().filter((mark) => mark.type === 'note'), spot.page, spot.point, spot.shown);
       if (!note) return;
       drag = { tool, spot, note };
     } else if (tool === 'note') {
       event.preventDefault();
       document.activeElement?.blur?.();
-      const existing = markAt(app.marks().filter((mark) => mark.type === 'note'), spot.page, spot.point, spot.shown);
+      const existing = markAt(app.visible().filter((mark) => mark.type === 'note'), spot.page, spot.point, spot.shown);
       editNote(spot.page, existing ?? { id: app.newId(), type: 'note', page: spot.page.number, x: spot.shown[0], y: spot.shown[1] - 7, size: 11, color: app.color() });
       return;
     } else drag = { tool, spot, points: [spot.point] };
@@ -128,7 +129,7 @@ export function addTools(app) {
   holder.addEventListener('dblclick', (event) => {
     if (app.tool() !== 'move') return;
     const spot = viewer.locate(event);
-    const note = spot && markAt(app.marks().filter((mark) => mark.type === 'note'), spot.page, spot.point, spot.shown);
+    const note = spot && markAt(app.visible().filter((mark) => mark.type === 'note'), spot.page, spot.point, spot.shown);
     if (note) editNote(spot.page, note);
   });
 }

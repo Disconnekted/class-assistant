@@ -121,7 +121,7 @@ if (process.argv[1] === import.meta.filename) {
   await t.say('go back to page 1', /Went to page 1/);
   await t.say('highlight a dragonfly turned away just in thyme in blue', /closest match/);
   await t.say('underline the first sentence of the third paragraph', /Underlined on page 1/);
-  assert.ok(await t.count('line') >= 1);
+  assert.ok(await t.count('polyline.underline') >= 1);
   await t.say('Write a note next to amphibians that says, lives on land and in water', /Note added on page 1/);
   await t.say('highlight every metamorphosis in the whole book in pink', /2 places/);
   await t.say('highlight the volcano erupted', /couldn't find/);
@@ -253,7 +253,7 @@ if (process.argv[1] === import.meta.filename) {
   await page.click('#undo');
   assert.equal(await t.count('polyline'), drawn + 1);
   await t.saveAs(path.join(out, 'saved.pdf'));
-  const kept = [await t.count('polygon'), await t.count('text'), await t.count('polyline'), await t.count('line')];
+  const kept = [await t.count('polygon'), await t.count('text'), await t.count('polyline'), await t.count('polyline.underline')];
   await t.app.close();
 
   // Everything is still there after closing
@@ -278,7 +278,7 @@ if (process.argv[1] === import.meta.filename) {
   await t.shot('3-home-again');
   await t.page.click('#library .entry');
   await t.ready();
-  assert.deepEqual([await t.count('polygon'), await t.count('text'), await t.count('polyline'), await t.count('line')], kept);
+  assert.deepEqual([await t.count('polygon'), await t.count('text'), await t.count('polyline'), await t.count('polyline.underline')], kept);
   assert.equal(await t.page.textContent('#show-tasks'), 'Tasks (1)');
   await t.openFile(path.join(out, 'saved.pdf'));
   await t.shot('4-saved-copy');
@@ -394,6 +394,43 @@ if (process.argv[1] === import.meta.filename) {
   await t.say('redo', /again/);
   assert.equal(await strokes(), 0, 'what comes back is simply there');
   await t.say('undo', /^Undid/);
+  // Colours with a meaning, and marks that are hidden for a while
+  await t.say('Highlight the main ideas', /^Highlighted/);
+  await t.say('Underline the transition words', /^Underlined/);
+  assert.deepEqual(await t.page.locator('#key span').allTextContents(), ['Main idea', 'Transition words']);
+  assert.equal(new Set((await t.marks()).filter(({ meaning }) => meaning === 'links').map(({ color }) => color)).size, 1);
+  const seenMarks = () => t.page.locator('.page svg:is(.under, .over) > *').count();
+  const allSeen = await seenMarks(), stored = (await t.marks()).length;
+  await t.say('Hide the marks', /^Hidden/);
+  assert.equal(await seenMarks(), 0);
+  assert.equal((await t.marks()).length, stored, 'hidden marks are kept');
+  assert.ok(await t.page.isHidden('#key'));
+  await t.say('Show the marks', /^Showing the marks/);
+  assert.equal(await seenMarks(), allSeen);
+  await t.say('Hide the marks', /^Hidden/);
+  await t.say('undo', /^Undid/);
+  assert.ok(await seenMarks() > 0, 'undo is about marks that can be seen');
+  await t.say('undo', /^Undid/);
+  assert.ok(await t.page.isHidden('#key'));
+  // The page comes closer for a moment, and goes back to its size
+  await t.say('Highlight paragraph 2, line 2', /^Highlighted/);
+  await t.page.waitForFunction(() => getComputedStyle(document.querySelector('#pages')).transform !== 'none', null, { timeout: 3000 });
+  await t.page.waitForFunction(() => getComputedStyle(document.querySelector('#pages')).transform === 'none', null, { timeout: 8000 });
+  await t.say('undo', /^Undid/);
+  // One branch of the mind map comes forward
+  await t.say('Start a mind map about bees', /^Started/);
+  await t.say('Add home and food', /^Added/);
+  await t.say('Add hive under home', /^Added/);
+  await t.say('Show only home', /^Only “Home”/);
+  assert.equal(await t.count('#board .box:not(.away)'), 2);
+  await t.say('undo', /^Showing everything/);
+  assert.equal(await t.count('#board .box'), 3, 'the ideas are still there');
+  await t.say('Show only home', /^Only “Home”/);
+  await t.say('Hide the marks', /^Hidden/);
+  await t.say('Show the marks', /^Showing the marks/);
+  await t.say('Show everything', /^Showing everything/);
+  assert.equal(await t.count('#board .away'), 0);
+  await t.say('close the board', /^Closed the board/);
   // What a teacher says in pieces
   await t.openFile(passage);
   for (const text of ['Highly', 'Paragraph two.', 'Line one.']) await t.hear(text);

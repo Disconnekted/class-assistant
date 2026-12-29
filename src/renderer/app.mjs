@@ -12,6 +12,8 @@ import { createHelp, example, wantsHelp } from './help.mjs';
 import { createPrep, readPrepWish } from './prep.mjs';
 import { createMistakes } from './mistakes.mjs';
 import { createClasses } from './classes.mjs';
+import { keyOf as colourKey, meaningOfPart, MEANINGS } from './colour-key.mjs';
+import { isHidden, readHideMarks } from './hide-marks.mjs';
 import { COLORS, parseInstruction, readChoice, readNote, NOTE_IS, readPiece } from './command.mjs';
 import { NUMBER, ORDINALS, toNumber } from './numbers.mjs';
 import { planStrokes } from './hand.mjs';
@@ -19,7 +21,7 @@ import { History } from './history.mjs';
 import { findGrammar, namesIn, wordForms } from './language.mjs';
 import { Listener } from './listening.mjs';
 import { sayPosition } from './positions.mjs';
-import { exportRecords, INKS, pagesOf } from './marks.mjs';
+import { exportRecords, INKS, noteSize, pagesOf } from './marks.mjs';
 import { findBestReading, findPlace, findText, mostOfSentence, normalize, paragraphs, wholeSentence, withPunctuation } from './match.mjs';
 import { MeaningFinder } from './meaning.mjs';
 import { readVocabulary } from './vocabulary.mjs';
@@ -88,7 +90,7 @@ async function showHome() {
   meanings.forget();
   leaveClassView();
   history.closePdf();
-  marks = []; choice = null; asks = []; paragraph = unfinished = null; closeFind();
+  marks = []; hidden = null; choice = null; asks = []; paragraph = unfinished = null; closeFind();
   showAsk();
   reader.stop();
   activities.close();
@@ -158,7 +160,7 @@ async function openPdf({ id, name, bytes, classId, marks: saved = [], page = 1 }
   reader.forget();
   meanings.forget();
   history.closePdf();
-  marks = saved; choice = null; asks = []; paragraph = unfinished = null; closeFind();
+  marks = saved; hidden = null; choice = null; asks = []; paragraph = unfinished = null; closeFind();
   showAsk();
   showPdfControls(true);
   $('lookup').hidden = $('word').hidden = $('marks').hidden = $('prep').hidden = $('help').hidden = $('activities').hidden = true;
@@ -297,12 +299,14 @@ function showPageNumber() {
   $('page-next').disabled = shown.includes(viewer.pages.length);
   const page = viewer.pageInView(), count = viewer.pages.length;
   const name = current?.read ? nameOfPage(current.read, page) : String(page);
+  showKey();
   $('page-number').textContent = name === String(page) ? `Page ${page} of ${count}` : `Page ${name} (${page} of ${count})`;
 }
 
 // ---------- Changing marks ----------
 
 let strokes = new Map(); // when the newest marks are drawn, as if with a pen
+let hidden = null; // the kind of marks out of sight for now, or 'all'
 
 /** Plans the drawing of the marks that are not on the pages yet. It is what the user asked for, so it doesn't follow Windows' switch for animations. */
 function planNew(next) {
@@ -310,7 +314,48 @@ function planNew(next) {
   if (!fresh.length) return;
   const going = [...strokes].filter(([, own]) => own.some((stroke) => stroke && stroke.at + stroke.lasts > now));
   // The page with the first of them is about to be shown. Marks further away are simply there.
-  strokes = new Map([...going, ...planStrokes(fresh, new Set([pagesOf(fresh[0])[0], ...viewer.pagesShown()]), now)]);
+  const plan = planStrokes(fresh, new Set([pagesOf(fresh[0])[0], ...viewer.pagesShown()]), now);
+  strokes = new Map([...going, ...plan]);
+  hidden = null; // something new is there to be seen
+  const doc = current;
+  // Once the instruction has shown the place: a little closer, and only then the pen comes down.
+  queueMicrotask(() => {
+    if (doc !== current || !viewer.pages.length) return;
+    const own = [...plan.values()].flat().filter(Boolean), page = pagesOf(fresh[0])[0];
+    const part = extentOf(fresh, page), printed = printedOn(page);
+    const wait = viewer.approach(page, { ...part, left: Math.min(part.left, printed.left), right: Math.max(part.right, printed.right) }, Math.max(0, ...own.map(({ at, lasts }) => at + lasts - now)));
+    if (!wait) return;
+    for (const stroke of own) stroke.at += wait;
+    refresh();
+  });
+}
+
+/** How wide the printed words of a page are. A page that isn't read yet counts as a whole. */
+function printedOn(number) {
+  const { viewport } = viewer.pages[number - 1], range = current.read?.pages[number - 1];
+  const xs = range && range.end > range.start ? boxesFor(current.read, range).flatMap(({ page, corners }) => (page === number ? corners.map((corner) => viewport.convertToViewportPoint(...corner)[0]) : [])) : [];
+  return xs.length ? { left: Math.min(...xs), right: Math.max(...xs) } : { left: 0, right: viewport.width };
+}
+
+/** The part of a page that some marks cover, in the page as it is shown. */
+function extentOf(list, number) {
+  const { viewport } = viewer.pages[number - 1], xs = [], ys = [];
+  const add = ([x, y]) => { xs.push(x); ys.push(y); };
+  for (const mark of list) {
+    if (mark.type === 'note') { if (mark.page === number) { const { width, height } = noteSize(mark); add([mark.x, mark.y]); add([mark.x + width, mark.y + height]); } } else for (const point of mark.boxes ? mark.boxes.filter(({ page }) => page === number).flatMap(({ corners }) => corners) : mark.page === number ? mark.points : []) add(viewport.convertToViewportPoint(...point));
+  }
+  return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+}
+
+/** Hides marks, or shows them again. @returns what to tell */
+function hideMarks(kind) {
+  const list = kind && marks.filter((mark) => isHidden(mark, kind));
+  if (kind && !list.length) return { done: false, message: 'There are no such marks to hide.' };
+  hidden = kind;
+  strokes = new Map();
+  refresh();
+  if (!kind) viewer.fadeIn();
+  return { done: true, message: kind ? 'Hidden. Say “show the marks” to bring them back.' : 'Showing the marks.' };
 }
 
 /** Every change to the marks goes through here, so that it can be undone. What the user drew by hand is not drawn once more. */
@@ -328,8 +373,21 @@ function change(next, message, what = 'the last mark', byHand = false) {
 function refresh(shown = marks) {
   const going = new Set(asks.flatMap((ask) => ask.marks ?? []));
   const finding = found ? found.places.map((place, i) => ({ type: 'highlight', color: '#ff9632', found: i === found.index ? 'now' : 'yes', boxes: found.boxes[i] })) : [];
-  viewer.showMarks([...shown.map((mark) => (going.has(mark) ? { ...mark, asking: true } : mark)), ...finding], strokes);
+  viewer.showMarks([...shown.filter((mark) => !isHidden(mark, hidden)).map((mark) => (going.has(mark) ? { ...mark, asking: true } : mark)), ...finding], strokes);
   if (!$('marks').hidden) listMarks();
+  showKey();
+}
+
+/** What the colours on the screen mean. */
+function showKey() {
+  const pages = current && viewer.pages.length ? viewer.pagesShown() : [];
+  const entries = colourKey(marks.filter((mark) => mark.meaning && !isHidden(mark, hidden) && pagesOf(mark).some((page) => pages.includes(page))));
+  const said = JSON.stringify(entries);
+  if (said === $('key').dataset.shown) return;
+  $('key').dataset.shown = said;
+  $('key').hidden = !entries.length;
+  document.body.classList.toggle('with-key', entries.length > 0);
+  $('key').replaceChildren(...entries.map(({ label, color, style }) => { const one = Object.assign(document.createElement('span'), { className: style, textContent: label }); one.style.setProperty('--mark', color); return one; }));
 }
 
 function store() {
@@ -337,11 +395,14 @@ function store() {
 }
 
 function undo() {
+  if (board.stepBack()) { say('Showing everything.'); return { what: 'showing one part' }; }
+  hidden = null;
   const undone = history.undo();
   if (undone) say(`Undid ${undone.what}.`);
   return undone;
 }
 function redo() {
+  hidden = null;
   const redone = history.redo();
   if (redone) say(`Did ${redone.what} again.`);
   return redone;
@@ -357,10 +418,10 @@ const holding = async (read, work) => { const result = await work; still(read); 
 // ---------- Carrying out an instruction ----------
 
 /** The marks that highlight, underline or circle a place. */
-function marksFor(style, place, color) {
+function marksFor(style, place, color, meaning) {
   const { read } = current;
   const boxes = boxesFor(read, place);
-  const words = { start: place.start, end: place.end, text: read.text.slice(place.start, place.end) };
+  const words = { start: place.start, end: place.end, text: read.text.slice(place.start, place.end), ...(meaning && style !== 'strike' && { meaning }) };
   if (style === 'strike') return [{ id: newId(), type: 'underline', strike: true, color, ...words, boxes }];
   if (style !== 'circle') return [{ id: newId(), type: style, color, ...words, boxes }];
   return boxes.map(({ page, corners: [tl, tr, bl] }) => {
@@ -377,7 +438,8 @@ function marksFor(style, place, color) {
   });
 }
 const DONE = { highlight: 'Highlighted', underline: 'Underlined', circle: 'Circled', strike: 'Crossed out' };
-const colorFor = (style, name) => (style === 'highlight' ? COLORS : INKS)[name ?? colors[style] ?? 'red'];
+/** The colour that was named, or that this meaning always has, or the usual one. */
+const colorFor = (style, name, meaning) => (style === 'highlight' ? COLORS : INKS)[name ?? (style === 'strike' ? null : MEANINGS[meaning]?.color) ?? colors[style] ?? 'red'];
 
 /** The text a mark is on now. Positions move when scanned pages are read, so the words are checked. */
 function rangeOf(mark) {
@@ -424,8 +486,8 @@ const actions = {
     if (command.words) located.places = located.places.map((place) => trimToWords(read.text, place, command.words));
     const { places, options, sure } = located;
     const { style } = command, word = DONE[style];
-    const color = colorFor(style, options.color);
-    const all = places.map((place) => ({ box: boxesFor(read, place)[0], page: nameOfPage(read, pageOf(read, place)), marks: marksFor(style, place, color) }));
+    const meaning = located.idea || options.gist || command.main ? 'main' : null, color = colorFor(style, options.color ?? command.color, meaning);
+    const all = places.map((place) => ({ box: boxesFor(read, place)[0], page: nameOfPage(read, pageOf(read, place)), marks: marksFor(style, place, color, meaning) }));
     const isMarked = (option) => option.marks.every((mark) => mark.boxes && marks.some((m) => m.boxes && m.type === mark.type && !m.strike === !mark.strike && m.color === mark.color && mark.boxes.every((box) => m.boxes.some((other) => covers(other, box)))));
     const chosen = options.all || (command.everywhere && sure) ? (sure ? all : all.filter((_, i) => i === 0 || places[i].score >= 0.45)) : [all[sure ? places.indexOf(nearest(read, places)) : 0]];
     const fresh = chosen.filter((option) => !isMarked(option));
@@ -478,6 +540,7 @@ const actions = {
 
   /** Marks every verb, say, or the words that mean something. */
   async markWords({ style, grammar: rule, synonymOf, every, scope, color, within, pick, everywhere }) {
+    const meaning = rule?.transitions || rule?.name === 'linking words' ? 'links' : null;
     const { read } = current;
     const inside = within && await holding(read, locatePlace(read, within));
     if (inside?.message) return inside;
@@ -510,12 +573,12 @@ const actions = {
         const from = pick.next ? (last ? all.findIndex((place) => place.start >= last.end) : 0) : pick.index < 0 ? Math.max(0, all.length - pick.count) : pick.index;
         places = from < 0 ? [] : all.slice(from, from + pick.count);
         if (!places.length) return { message: pick.next ? `There are no more ${name} on this page.` : `There ${all.length === 1 ? 'is' : 'are'} only ${all.length} ${all.length === 1 ? name.replace(/s$/, '') : name} there.` };
-        change([...marks, ...places.flatMap((place) => marksFor(style, place, colorFor(style, color)))], '', places.length > 1 ? `the ${name}` : 'that word');
+        change([...marks, ...places.flatMap((place) => marksFor(style, place, colorFor(style, color, meaning), meaning))], '', places.length > 1 ? `the ${name}` : 'that word');
         viewer.reveal(boxesFor(read, places[0])[0]);
         return { done: true, message: `${DONE[style]} ${places.map(({ start, end }) => `“${read.text.slice(start, end).replace(/\s+/g, ' ')}”`).join(' and ')} on page ${nameOfPage(read, pageOf(read, places[0]))}.` };
       }
     }
-    change([...marks, ...places.flatMap((place) => marksFor(style, place, colorFor(style, color)))], '', synonymOf ? 'those words' : `the ${name}`);
+    change([...marks, ...places.flatMap((place) => marksFor(style, place, colorFor(style, color, meaning), meaning))], '', synonymOf ? 'those words' : `the ${name}`);
     viewer.reveal(boxesFor(read, places[0])[0]);
     return { done: true, message: synonymOf ? `${DONE[style]} ${plural(places.length, 'word')} for “${synonymOf}”.` : `${DONE[style]} ${places.length} ${name} ${everywhere ? 'in the whole book' : `on page ${nameOfPage(read, pageOf(read, range))}`}.` };
   },
@@ -523,7 +586,7 @@ const actions = {
   /** The examples, the reasons, the characters, what Joon said. */
   async markParts({ style, parts, color, readings, about, spoken, everywhere, bare }) {
     const { read } = current, nlp = await holding(read, grammar());
-    const made = [], names = [];
+    const made = [], names = [], used = new Set();
     let first = null, thought = false;
     /** The words themselves may be on the page: "highlight the problem". */
     const literally = (message) => { const exact = (readings ?? []).filter(({ partial, skipped }) => !partial && !skipped); return exact.length && locateWords(read, { readings: exact, everywhere }).exact ? actions.mark({ action: 'mark', style, readings: exact, spoken, everywhere, color }) : { message }; };
@@ -549,8 +612,11 @@ const actions = {
       if (!places.length) continue;
       first ??= places[0];
       names.push(guessed ? `the closest match for “${part.said}”` : places.length === 1 && part.one ? `the ${part.said}` : several && places.length > 1 ? `${places.length} ${several}` : plural(places.length, name));
-      const dye = colorFor(style, color ?? (i ? (style === 'highlight' ? 'green' : 'blue') : undefined));
-      made.push(...places.flatMap((place) => marksFor(style, place, dye)));
+      // Two parts in one sentence never look the same.
+      const meaning = meaningOfPart(part), other = i && !MEANINGS[meaning] ? (style === 'highlight' ? ['green', 'pink'] : ['blue', 'green']).find((name) => !used.has(colorFor(style, name))) : undefined;
+      const dye = colorFor(style, color ?? other, meaning);
+      used.add(dye);
+      made.push(...places.flatMap((place) => marksFor(style, place, dye, meaning)));
     }
     if (!made.length) return parts.some(({ kind }) => kind === 'words' || kind === 'quotes') && !readings?.length ? { message: 'I found none on this page.' } : actions.mark({ action: 'mark', style, readings, about: about ?? undefined, spoken, everywhere, color });
     still(read);
@@ -581,8 +647,9 @@ const actions = {
     if (!ranges.length) return { message: 'I lost the place of that mark.' };
     if (!group.some((mark) => pagesOf(mark).some((page) => shown.includes(page)))) return { message: 'The last mark is on another page.' };
     const named = color ?? Object.keys(COLORS).find((name) => name !== 'yellow' && [COLORS[name], INKS[name]].includes(group[0].color) && group[0].color !== colorFor(group[0].type));
+    const { meaning } = group[0];
     const places = ranges.filter((range, i) => ranges.findIndex(({ start, end }) => start === range.start && end === range.end) === i);
-    change([...marks.filter((mark) => !group.includes(mark)), ...places.flatMap((place) => marksFor(style, place, colorFor(style, named)))], '', 'the change');
+    change([...marks.filter((mark) => !group.includes(mark)), ...places.flatMap((place) => marksFor(style, place, colorFor(style, named, meaning), meaning))], '', 'the change');
     return { done: true, message: `${DONE[style]} it instead.` };
   },
 
@@ -656,14 +723,13 @@ const actions = {
     if (!range) return { message: `I couldn't find that ${scope.kind ?? 'page'}.` };
     const parts = (scope.list ? scope.list.map((index) => scopeRange(read, { ...scope, index })).filter(Boolean) : countedParagraphs(read.text, range)).filter((part) => !/^\s*\(?\d+\s*[.)]|_{3}/.test(read.text.slice(part.start, part.end)) && unitsOf(read.text, part, 'sentence').length >= 2);
     if (!parts.length) return { message: 'I need a paragraph with a few sentences for that.' };
-    const own = colorFor(style, color), other = style === 'highlight' ? COLORS.green : INKS.blue;
     const made = [], counts = { main: 0, details: 0 };
     for (const part of parts) {
       for (const idea of ideas) {
         const told = idea === 'main' && preparedIdea(read, part);
         const places = told ? [told] : idea === 'main' ? (await meanings.mainIdeas(read.text, part)).slice(0, 1) : await meanings.details(read.text, part);
         counts[idea] += places.length;
-        for (const { start, end } of places) made.push(...marksFor(style, { start, end }, ideas.length > 1 && idea === 'details' ? other : own));
+        for (const { start, end } of places) made.push(...marksFor(style, { start, end }, colorFor(style, ideas.length > 1 && idea === 'details' ? undefined : color, idea), idea));
       }
     }
     still(read);
@@ -938,6 +1004,8 @@ const actions = {
   async undo({ times = 1, all }) {
     // "Undo" while the app is asking "Delete ...?" means no.
     if (asks.length) { answerAsk(false); return { done: true, message: 'Nothing was deleted.' }; }
+    if (times === 1 && !all && board.stepBack()) return { done: true, message: 'Showing everything.' };
+    if (hidden) { hidden = null; refresh(); }
     const undone = [];
     while (undone.length < (all ? Infinity : times) && (!all || history.next?.pdf === current?.id)) {
       const one = history.undo();
@@ -1057,6 +1125,7 @@ function noteParagraph(text) {
 const withSections = (text, page = viewer.pageInView()) => { const { read } = current; return /\b(?:sections?|parts?|paragraphs?|headings?|under)\b/i.test(text) && read.pages[page - 1] ? nameSections(text, sectionsOf(read.text, read.pages[page - 1])) : text; };
 const WHOLE_BOOK = /[\s,]*\b(?:(?:in|on|from|across|through(?:out)?)\s+(?:the|this|my)\s+(?:whole|entire)\s+(?:pdf|book|document|file)|(?:on|from)\s+(?:every|each|all(?:\s+(?:of\s+)?the)?)\s+pages?|everywhere)\b/i;
 /** Puts what was said in words that are found by counting: page numbers, and "the hook" as a sentence of paragraph 1. */
+const MAIN_IDEA = /\b(?:topic\s+sentences?|main\s+ideas?|thesis)\b/i;
 function plainWords(input, options) {
   const { read } = current;
   if (!read) return { text: input };
@@ -1395,6 +1464,8 @@ async function carryOut(input, options) {
     const more = seen.rest ? await carryOut(seen.rest, options) : { done: 0, heard: 0, messages: [] };
     return { ...more, done: more.done + 1, heard: more.heard + 1, messages: [seen.message, ...more.messages] };
   }
+  const hiding = !(options?.spoken && isReading(input)) && readHideMarks(input, { hidden, board: board.isOpen });
+  if (hiding && !(hiding.hide === 'answer' && !marks.some((mark) => mark.answer))) { const { done, message } = hideMarks(hiding.hide ?? null); return { done: done ? 1 : 0, heard: 1, messages: [message] }; }
   if (document.body.dataset.aside && !activities.isOpen && CLOSE_ASIDE.test(input) && closeAside()) return { done: 1, heard: 1, messages: ['Closed it.'] };
   const timed = timer.take(input);
   if (timed) return { done: 1, heard: 1, messages: [timed.message] };
@@ -1425,7 +1496,7 @@ async function carryOut(input, options) {
     const here = current, had = marks;
     let result;
     for (let tries = 0; !result; tries += 1) {
-      try { result = await actions[command.action]({ ...command, ...(everywhere && { everywhere }), spoken: options?.spoken, before: options?.before }); } catch (error) {
+      try { result = await actions[command.action]({ ...command, ...(commands.length === 1 && command.place && MAIN_IDEA.test(input) && { main: true }), ...(everywhere && { everywhere }), spoken: options?.spoken, before: options?.before }); } catch (error) {
         if (error !== MOVED) throw error;
         if (here !== current) return { done: 0, heard: 0, messages: [] };
         if (tries === 3) result = { message: 'I am still reading these pages. Please say that again in a moment.' };
@@ -1483,6 +1554,7 @@ function useAll() {
 function showAsk() {
   if (screen.isHidden) screen.show(); // the question has to be seen
   $('ask').hidden = !asks.length;
+  if (asks.length && hidden) { hidden = null; refresh(); } // nothing is deleted unseen
   if (asks.length) $('ask-text').textContent = asks[0].question;
 }
 function answerAsk(yes) {
@@ -1643,6 +1715,9 @@ function listMarks() {
   }));
   if (!sorted.length) $('marks-list').textContent = 'No marks yet.';
   $('marks-copy').disabled = !sorted.length;
+  $('marks-hide').disabled = !sorted.length;
+  $('marks-hide').textContent = hidden ? 'Show' : 'Hide';
+  $('marks-hide').setAttribute('aria-pressed', Boolean(hidden));
 }
 $('show-marks').onclick = () => {
   if (!$('marks').hidden) return closePanel('marks')();
@@ -1650,6 +1725,8 @@ $('show-marks').onclick = () => {
   viewer.fit();
   listMarks();
 };
+$('marks-hide').onclick = () => say(hideMarks(hidden ? null : 'all').message);
+draggable($('key'));
 $('marks-copy').onclick = async () => {
   const lines = [...marks].filter((mark) => mark.text).sort((a, b) => pagesOf(a)[0] - pagesOf(b)[0]).map((mark) => `Page ${nameOfPage(current.read, pagesOf(mark)[0])}: ${mark.text.replace(/\s+/g, ' ')}`);
   await desktop.copy(lines.join('\n'));
@@ -2344,6 +2421,7 @@ async function saveCopy() {
 function chooseTool(name) {
   tool = name;
   $('pages').dataset.tool = name;
+  if (hidden && name !== 'move') { hidden = null; refresh(); }
   for (const button of $('tools').children) button.setAttribute('aria-checked', button.dataset.tool === name);
   $('colors').hidden = !(name in colors);
   $('colors').replaceChildren(...(name in colors ? Object.entries(palette()) : []).map(([color, value]) => {
@@ -2360,7 +2438,7 @@ function chooseTool(name) {
 
 addTools({
   viewer, newId, preview: refresh, change: (next, message) => change(next, message, undefined, true), tool: () => tool, color: () => palette()[colors[tool]],
-  marks: () => marks, read: () => current?.read,
+  marks: () => marks, visible: () => marks.filter((mark) => !isHidden(mark, hidden)), showMarks: () => { if (hidden) { hidden = null; refresh(); } }, read: () => current?.read,
 });
 
 async function chooseFile() {

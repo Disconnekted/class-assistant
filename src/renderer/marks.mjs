@@ -6,9 +6,19 @@
 
 import { AnnotationEditorType } from '/node_modules/pdfjs-dist/build/pdf.min.mjs';
 
-export const INKS = { black: '#1a1a1a', blue: '#1f4fd8', red: '#d62828', green: '#1b8a3a', purple: '#7a3fc4', orange: '#c65d00', pink: '#c2257f', yellow: '#a87900' };
+export const INKS = { black: '#1a1a1a', blue: '#1f4fd8', red: '#d62828', green: '#1b8a3a', purple: '#7a3fc4', orange: '#ee8500', pink: '#c2257f', yellow: '#a87900' };
 const UNDERLINE = 1.6, PEN = 1.8, NOTE_LINE = 1.35;
+const thicknessOf = ({ meaning }) => (meaning === 'main' ? 2.6 : UNDERLINE); // the main idea stands out, also from the usual red
 const SVG = 'http://www.w3.org/2000/svg';
+/** Points from a to b, not quite straight, as a hand draws a line. The same two ends always give the same line. */
+function handLine(a, b) {
+  const [x, y] = [b[0] - a[0], b[1] - a[1]], far = Math.hypot(x, y) || 1, count = Math.max(4, Math.ceil(far / 7));
+  const seed = Math.abs(Math.sin(a[0] * 12.9 + a[1] * 78.2)) * 6.28, high = Math.min(0.75, 0.25 + far / 400), slope = Math.sin(seed * 3) * high * 0.6;
+  return Array.from({ length: count + 1 }, (_, i) => {
+    const part = i / count, at = part * far, off = (Math.sin(at / 31 + seed) + 0.45 * Math.sin(at / 11 + seed * 2)) * high * 0.6 + slope * (part - 0.5);
+    return [a[0] + x * part - (y / far) * off, a[1] + y * part + (x / far) * off].map((value) => Math.round(value * 100) / 100);
+  });
+}
 const measure = document.createElement('canvas').getContext('2d');
 
 const shape = (name, attributes) => {
@@ -17,17 +27,22 @@ const shape = (name, attributes) => {
   return element;
 };
 const between = (a, b, part) => [a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part];
-const underlineOf = ([tl, tr, bl, br], strike) => (strike ? [between(bl, tl, 0.42), between(br, tr, 0.42)] : [between(bl, tl, 0.05), between(br, tr, 0.05)]);
+const underlineOf = ([tl, tr, bl, br], strike) => handLine(...(strike ? [between(bl, tl, 0.42), between(br, tr, 0.42)] : [between(bl, tl, 0.05), between(br, tr, 0.05)]));
+const FONT = '"Patrick Hand", Helvetica, Arial, sans-serif', LARGER = 1.18;
+/** This handwriting is smaller than printed letters of the same size. Korean, say, comes from another font. */
+export const noteFont = (size, text = '') => size * (/[^\u0000-\u024f\u2010-\u22ff]/.test(text) ? 1 : LARGER);
+const fontOf = (size, text) => `${noteFont(size, text)}px ${FONT}`;
+await document.fonts.load(fontOf(12)).catch(() => {}); // or the first notes would be measured in another font
 
 export const pagesOf = (mark) => (mark.boxes ? [...new Set(mark.boxes.map((box) => box.page))] : [mark.page]);
 
 export function noteSize({ lines, size }) {
-  measure.font = `${size}px Helvetica, Arial, sans-serif`;
+  measure.font = fontOf(size, lines.join(''));
   return { width: Math.max(12, ...lines.map((line) => measure.measureText(line).width)) + 2, height: lines.length * size * NOTE_LINE };
 }
 
 export function wrapNote(text, size, width) {
-  measure.font = `${size}px Helvetica, Arial, sans-serif`;
+  measure.font = fontOf(size, text);
   const lines = [];
   for (const paragraph of text.split('\n')) {
     let line = '';
@@ -58,8 +73,7 @@ export function drawMarks(marks, page, plan) {
         if (mark.type === 'highlight') under.push(shape('polygon', { points: [tl, tr, br, bl].map(at).join(' '), fill: mark.color }));
         if (mark.type === 'highlight') move(under.at(-1), i, { type: 'highlight', from: at(tl), to: at(tr) });
         else {
-          const [[x1, y1], [x2, y2]] = underlineOf(corners, mark.strike).map(at);
-          over.push(shape('line', { x1, y1, x2, y2, stroke: mark.color, 'stroke-width': UNDERLINE }));
+          over.push(shape('polyline', { class: 'underline', points: underlineOf(corners, mark.strike).map(at).join(' '), fill: 'none', stroke: mark.color, 'stroke-width': thicknessOf(mark), 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
           move(over.at(-1), i, { type: 'line' });
         }
       }
@@ -69,7 +83,7 @@ export function drawMarks(marks, page, plan) {
       }));
       move(over.at(-1), 0, { type: 'line' });
     } else {
-      const text = shape('text', { fill: mark.color, 'font-size': mark.size, 'font-family': 'Helvetica, Arial, sans-serif', 'data-note': mark.id });
+      const text = shape('text', { fill: mark.color, 'font-size': noteFont(mark.size, mark.lines.join('')), 'font-family': FONT, 'data-note': mark.id });
       mark.lines.forEach((line, i) => {
         const row = shape('tspan', { x: mark.x, y: mark.y + mark.size * (1 + i * NOTE_LINE) });
         row.textContent = line || ' ';
@@ -121,9 +135,7 @@ const inkRecord = (page, color, thickness, lines) => ({
   paths: { lines: lines.map((line) => line.flatMap((point) => [...NONE, ...point])), points: lines.map((line) => line.flat()) },
 });
 
-/** PDF's standard fonts only have Western letters, so a note in Korean, say, is saved as a picture. */
-const needsPicture = (text) => /[^\u0000-\u00ff\u2013\u2014\u2018-\u201d\u2022\u2026\u20ac]/.test(text);
-
+/** The handwriting is not in every PDF reader, so a note is saved as a picture of it. */
 function pictureOf({ lines, size, color }, { width, height }) {
   const canvas = document.createElement('canvas');
   const fine = 5;
@@ -131,7 +143,7 @@ function pictureOf({ lines, size, color }, { width, height }) {
   canvas.height = Math.ceil(height * fine);
   const context = canvas.getContext('2d');
   context.scale(fine, fine);
-  context.font = `${size}px Helvetica, Arial, sans-serif`;
+  context.font = fontOf(size, lines.join(''));
   context.fillStyle = color;
   lines.forEach((line, i) => context.fillText(line, 0, size * (1 + i * NOTE_LINE)));
   return createImageBitmap(canvas);
@@ -148,13 +160,10 @@ export function exportRecords(marks, pages) {
         pageIndex: number - 1, rotation: page.viewport.rotation,
         rect: around([page.viewport.convertToPdfPoint(mark.x, mark.y), page.viewport.convertToPdfPoint(mark.x + width, mark.y + height)]),
       };
-      if (needsPicture(mark.text)) {
-        return { ...place, annotationType: AnnotationEditorType.STAMP, bitmapId: mark.id, bitmap: await pictureOf(mark, { width, height }), isSvg: false };
-      }
-      return { ...place, annotationType: AnnotationEditorType.FREETEXT, color: rgb(mark.color), fontSize: mark.size, value: mark.lines.join('\n') };
+      return { ...place, annotationType: AnnotationEditorType.STAMP, bitmapId: mark.id, bitmap: await pictureOf(mark, { width, height }), isSvg: false };
     }
     const corners = mark.boxes.filter((box) => box.page === number).map((box) => box.corners);
-    if (mark.type === 'underline') return inkRecord(page, mark.color, UNDERLINE, corners.map((box) => underlineOf(box, mark.strike)));
+    if (mark.type === 'underline') return inkRecord(page, mark.color, thicknessOf(mark), corners.map((box) => underlineOf(box, mark.strike)));
     return {
       annotationType: AnnotationEditorType.HIGHLIGHT, pageIndex: number - 1, color: rgb(mark.color), opacity: 1, rotation: 0,
       rect: around(corners.flat()), quadPoints: corners.flat(2), outlines: corners.map(([tl, tr, bl, br]) => [tl, tr, br, bl].flat()),

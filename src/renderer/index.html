@@ -89,6 +89,7 @@
       <button id="board-hide">Hide all</button>
       <button id="board-continue">Continue</button>
       <button id="board-next" hidden>Show next</button>
+      <button id="board-whole" hidden>Show everything</button>
       <button id="board-full">Bigger</button>
       <button id="board-delete">Delete</button>
       <button id="board-close">Close</button>
@@ -133,7 +134,7 @@
       <div id="prep-pages"></div>
     </section>
     <section id="marks" hidden>
-      <div class="panel-title"><h2>My marks</h2><button id="marks-copy">Copy all</button><button id="marks-close">Close</button></div>
+      <div class="panel-title"><h2>My marks</h2><button id="marks-hide" aria-pressed="false">Hide</button><button id="marks-copy">Copy all</button><button id="marks-close">Close</button></div>
       <ul id="marks-list"></ul>
     </section>
     <section id="tasks" hidden>
@@ -164,6 +165,7 @@
     <button id="no">Keep</button>
   </div>
   <div id="board-busy" role="status" hidden><span class="dot"></span><span id="board-busy-text"></span><button id="board-stop">Finish</button></div>
+  <div id="key" aria-label="What the colours mean" title="What the colours mean. Drag it to move it." hidden></div>
   <div id="result" role="status" aria-live="polite">
     <span id="message"></span>
     <button id="next" hidden>Show another</button>

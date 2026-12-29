@@ -59,7 +59,9 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
   }
   setInterval(() => { if (busy && Date.now() - lastWord > QUIET) { setBusy(null); waiting = null; } }, 5000);
 
+  let only = null; // what was brought forward: {id} of an idea, or {side}
   function open(next) {
+    if (next?.id !== board?.id) only = last = null;
     board = next;
     $('board').hidden = !board;
     $('board').classList.toggle('full', Boolean(board?.full));
@@ -330,13 +332,26 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     reveal({ what }) {
       const at = what === undefined ? null : find(what);
       if (at === -1) return NOT_A_BOX;
+      if (only && (at === null || !branch(only).has(at))) only = null;
       change('showing', (now) => { now.items.forEach((item, i) => { if (at === null || at === i) delete item.hidden; }); });
       return { done: true, message: at === null ? 'Showing everything.' : `Showing “${board.items[at].text}”.` };
     },
+    /** Brings one idea forward, with all that belongs to it. The others stay as shadows. */
+    only({ what }) {
+      const side = isTitle(what) ? null : sideOf(what), at = find(what);
+      if (at < 0 && !(side >= 0 && side !== null)) return NOT_A_BOX;
+      only = at >= 0 ? { id: board.items[at].id } : { side };
+      if (at >= 0 && board.items[at].hidden) change('showing', (now) => { delete now.items[at].hidden; }); else draw();
+      only.after = history.next;
+      return { done: true, message: `Only “${at >= 0 ? board.items[at].text : board.sides[side]}”. Say “show everything” to see the rest.` };
+    },
+    whole() { only = null; draw(); return { done: true, message: 'Showing everything.' }; },
     next({ asked } = {}) {
       const wanted = asked && question && Date.now() - question.time < 120000 ? board.items.findIndex((item) => item.hidden && item.id === question.id) : -1;
-      const at = wanted >= 0 ? wanted : board.items.findIndex((item) => item.hidden);
+      const inside = only && !(wanted >= 0) ? board.items.findIndex((item, i) => item.hidden && branch(only).has(i)) : -1; // what stands in front comes first
+      const at = wanted >= 0 ? wanted : inside >= 0 ? inside : board.items.findIndex((item) => item.hidden);
       if (at < 0) return { done: false, message: 'Nothing is hidden.' };
+      if (only && !branch(only).has(at)) only = null;
       change('showing', (now) => { delete now.items[at].hidden; });
       return { done: true, message: `Showing “${board.items[at].text}”.` };
     },
@@ -391,6 +406,9 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
   const justFinished = () => Boolean(ended && ended.id === board?.id && Date.now() - ended.time < 180000);
   const rewrite = (item, to) => { item.first ??= item.text; item.text = capital(to); };
 
+  /** Whether these words are the whole of a box or a heading: "your body language" is not the box “Body”. */
+  const named = (words) => Boolean(board) && [...board.items.map(({ text }) => text), ...(board.kind === 'compare' ? board.sides : [])].some((text) => keyOf(text) === keyOf(words));
+
   /**
    * Tries some words as something for the board.
    * @returns {Promise<object|null>} {done, message}; {heard: true} for part of an explanation; null if they are not about the board.
@@ -400,7 +418,7 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     // "Under eating out, what was the second argument?" "That's right, show it."
     const about = board?.items.some((item) => item.hidden) ? readQuestion(text, { sides: board.kind === 'compare' ? board.sides : [], items: board.items }) : null;
     if (about !== null) question = { id: board.items[about].id, time: Date.now() };
-    const talk = readBoardTalk(text, { open: Boolean(board), photos: hasPhoto(), finished: justFinished(), busy: Boolean(busy), spoken, isInstruction, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 || /^(?:both|the middle)$/i.test(words) });
+    const talk = readBoardTalk(text, { open: Boolean(board), photos: hasPhoto(), only: Boolean(only), finished: justFinished(), busy: Boolean(busy), spoken, isInstruction, named, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 || /^(?:both|the middle)$/i.test(words) });
     if (talk?.do === 'continue' && talk.said && isInstruction(talk.said)) return null; // "Let's continue. Go to page five."
     if (talk && !(busy === 'explain' && talk.do === 'explain')) {
       if (spoken && talk.do === 'explain' && /^imagine\b/i.test(talk.said) && !talk.topic && isReading(text)) return null; // the first words of the passage
@@ -421,7 +439,8 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
   // ---------- Drawing ----------
 
   const SVG = 'http://www.w3.org/2000/svg';
-  let before = new Set(); // the boxes already on the screen, so that only new ones appear slowly
+  const born = new Map(); // when each box appears: a new idea grows out of its branch
+  let last = null; // how the board was drawn before, so that everything glides to its new place
 
   let icons = null; // the drawings, read when the first board opens
   /** A small drawing, or the letter for it until the drawings are there. */
@@ -455,7 +474,6 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
       element.append(words);
       element.title = 'Press to change or remove';
     }
-    if (!before.has(item.id)) element.classList.add('fresh');
     return element;
   }
   const branchOf = (index) => { let at = index; for (let i = 0; i < 30 && board.items[at]?.under != null; i += 1) at = board.items[at].under; return board.items.slice(0, at).filter((item) => item.under == null).length; };
@@ -523,17 +541,88 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     lines.setAttribute('height', made.height);
     lines.innerHTML = '<defs><marker id="board-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs>';
     for (const { path, arrow, item, solid } of made.lines) { const line = document.createElementNS(SVG, 'path'); line.setAttribute('d', path); line.setAttribute('class', solid ? 'line solid' : 'line'); if (item !== undefined) line.dataset.color = boxes[item].dataset.color; if (arrow) line.setAttribute('marker-end', 'url(#board-arrow)'); lines.append(line); }
+    // What is brought forward, if it is still there and nothing was added somewhere else
+    const chosen = only ? branch(only) : new Set();
+    if (only && (!chosen.size || items.some((item, i) => last?.id === board.id && !last.places.has(item.id) && !chosen.has(i)))) { only = null; chosen.clear(); }
+    $('board-whole').hidden = !only;
+    const away = (element, yes) => element.classList.toggle('away', Boolean(only) && yes);
+    away(title, true);
+    heads.forEach((head, i) => away(head, only?.side !== i));
+    boxes.forEach((element, i) => away(element, !chosen.has(i)));
+    [...lines.querySelectorAll('path.line')].forEach((line, i) => { const { item } = made.lines[i]; away(line, item === undefined || !chosen.has(item) || items[item].id === only?.id); });
+    const part = { left: 0, top: 0, right: made.width, bottom: made.height };
+    if (only) {
+      const shown = [...boxes.filter((_, i) => chosen.has(i)), ...heads.filter((_, i) => only.side === i)].map((element) => ({ x: parseFloat(element.style.left), y: parseFloat(element.style.top), w: element.offsetWidth, h: element.offsetHeight }));
+      Object.assign(part, { left: Math.min(...shown.map(({ x }) => x)), top: Math.min(...shown.map(({ y }) => y)), right: Math.max(...shown.map(({ x, w }) => x + w)), bottom: Math.max(...shown.map(({ y, h }) => y + h)) });
+    }
     // Small boards are not blown up more than twice, and large ones scroll before they get too small to read.
-    const scale = Math.max(0.45, Math.min(1.9, room.w / made.width, room.h / made.height));
+    const scale = Math.max(0.45, Math.min(only ? 2.4 : 1.9, room.w / (part.right - part.left), room.h / (part.bottom - part.top)));
     sheet.style.width = `${made.width}px`;
     sheet.style.height = `${made.height}px`;
     sheet.style.transform = `scale(${scale})`;
-    sheet.style.left = `${Math.max(24, (space.clientWidth - made.width * scale) / 2)}px`;
-    sheet.style.top = `${Math.max(24, (space.clientHeight - made.height * scale) / 2)}px`;
-    before = new Set(items.map((item) => item.id));
+    const start = (full, from, to) => (only ? full / 2 - ((from + to) / 2) * scale : Math.max(24, (full - to * scale) / 2));
+    const [left, top] = [start(space.clientWidth, part.left, part.right), start(space.clientHeight, part.top, part.bottom)];
+    // Nothing to scroll: no scroll bars either while the drawing glides to its place.
+    const fits = made.width * scale <= room.w + 1 && made.height * scale <= room.h + 1;
+    space.classList.toggle('still', Boolean(only) || fits);
+    if (only || fits) space.scrollTo(0, 0);
+    sheet.style.left = `${left}px`;
+    sheet.style.top = `${top}px`;
+    animate({ sheet, title, heads, boxes, made, lines: [...lines.querySelectorAll('path.line')], now: { left, top, scale }, room });
     const recent = $('board-list');
     recent.replaceChildren(...mine().map((one, i) => Object.assign(document.createElement('option'), { value: one.id, textContent: one.title || `${NAMES[one.kind]} ${i + 1}`, selected: one.id === board.id })));
     recent.hidden = mine().length < 2;
+  }
+
+  /** The boxes that belong to what was brought forward: an idea with everything under it, or one side of a comparison. */
+  function branch({ id, side }) {
+    if (id === undefined) return new Set([...board.items.keys()].filter((i) => (board.items[i].side ?? 0) === side));
+    const found = new Set([board.items.findIndex((item) => item.id === id)].filter((i) => i >= 0));
+    for (let size = 0; size !== found.size;) { size = found.size; board.items.forEach((item, i) => { if (item.under != null && found.has(item.under)) found.add(i); }); }
+    return found;
+  }
+
+  const GLIDE = 450, LINE = 380, POP = 320; // milliseconds
+  /** Lets new branches grow, and everything else glide from where it was. Only the picture moves: the places are set already. */
+  function animate({ sheet, title, heads, boxes, made, lines, now, room }) {
+    const { items, id, kind } = board, time = performance.now();
+    const same = last?.id === id && last.kind === kind;
+    const news = items.filter((item) => !(same && last.places.has(item.id)));
+    if (!same) born.clear();
+    news.forEach((item, i) => born.set(item.id, time + i * Math.min(300, 1800 / news.length)));
+    const settle = { duration: GLIDE, easing: 'cubic-bezier(0.3, 0, 0.2, 1)' };
+    const moved = same && last.room.w === room.w && last.room.h === room.h;
+    const place = (element) => ({ x: parseFloat(element.style.left) + element.offsetWidth / 2, y: parseFloat(element.style.top) + element.offsetHeight / 2 });
+    const glide = (element, was) => { const at = place(element); if (moved && was && Math.hypot(was.x - at.x, was.y - at.y) > 0.5) element.animate([{ transform: `translate(${was.x - at.x}px, ${was.y - at.y}px)` }, { transform: 'none' }], settle); };
+    if (moved && ['left', 'top', 'scale'].some((key) => Math.abs(last.now[key] - now[key]) > 0.001)) {
+      const how = ({ left, top, scale }) => ({ left: `${left}px`, top: `${top}px`, transform: `scale(${scale})` });
+      sheet.animate([how(last.now), how(now)], settle);
+    }
+    glide(title, last?.title);
+    heads.forEach((head, i) => glide(head, last?.heads[i]));
+    const late = (item) => (born.get(item?.id) ?? 0) - time; // when it begins, seen from now
+    boxes.forEach((element, i) => {
+      const begins = late(items[i]) + (kind === 'map' || kind === 'cause' || kind === 'steps' ? LINE * 0.7 : 0);
+      if (begins + POP > 0) element.animate([{ opacity: 0, transform: 'scale(0.7)' }, { opacity: 1, transform: 'scale(1.04)', offset: 0.7 }, { opacity: 1, transform: 'none' }], { delay: begins, duration: POP, easing: 'ease-out', fill: 'backwards' });
+      else if (same && last.hidden.has(items[i].id) && !items[i].hidden) element.animate([{ opacity: 0.2, transform: 'rotateX(80deg)' }, { opacity: 1, transform: 'none' }], { duration: 300, easing: 'ease-out' });
+      else glide(element, last?.places.get(items[i].id));
+    });
+    const paths = new Map();
+    lines.forEach((line, i) => {
+      const { path, to, solid, arrow } = made.lines[i], owner = to ?? (kind === 'steps' ? i + 1 : null), key = owner !== null ? items[owner]?.id : `line ${i}`;
+      paths.set(key, path);
+      const begins = owner !== null ? late(items[owner]) : same ? -Infinity : 0;
+      if (begins + LINE > 0) {
+        const how = { delay: begins, duration: LINE, easing: 'ease-in-out', fill: 'backwards' };
+        if (solid) line.animate({ clipPath: [made.places[owner].x > made.title.x ? 'inset(0 100% 0 0)' : 'inset(0 0 0 100%)', 'inset(0 0 0 0)'] }, how);
+        else if (arrow) line.animate({ opacity: [0, 1] }, how);
+        else { line.setAttribute('pathLength', 1); line.animate([{ strokeDasharray: '1 1.2', strokeDashoffset: 1.1 }, { strokeDasharray: '1 1.2', strokeDashoffset: 0 }], how); }
+        return;
+      }
+      const was = moved && last.paths.get(key), shape = (d) => d.replace(/-?[\d.]+/g, '#');
+      if (was && was !== path && shape(was) === shape(path)) line.animate({ d: [`path("${was}")`, `path("${path}")`] }, settle);
+    });
+    last = { id, kind, room, now, title: place(title), heads: heads.map(place), places: new Map(items.map((item, i) => [item.id, place(boxes[i])])), hidden: new Set(items.filter((item) => item.hidden).map((item) => item.id)), paths };
   }
 
   // ---------- By hand ----------
@@ -574,6 +663,7 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
   $('board-list').onchange = (event) => open(boards.find((one) => one.id === event.target.value));
   $('board-hide').onclick = act('hide');
   $('board-next').onclick = act('next');
+  $('board-whole').onclick = act('whole');
   $('board-close').onclick = act('close');
   $('board-delete').onclick = act('delete');
   $('board-continue').onclick = act('continue');
@@ -589,10 +679,12 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     goesOn: (text) => !busy && Boolean(readContinue(text)),
     /** Whether these words are for the board. */
     wants(text) {
-      const talk = readBoardTalk(text, { open: Boolean(board), photos: hasPhoto(), finished: justFinished(), busy: Boolean(busy), spoken: true, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 });
+      const talk = readBoardTalk(text, { open: Boolean(board), photos: hasPhoto(), only: Boolean(only), finished: justFinished(), busy: Boolean(busy), spoken: true, named, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 });
       return Boolean(talk) && (talk.do !== 'stop' || isStop(text)) && (talk.do !== 'continue' || Boolean(readContinue(text)) || /\bcontinue\b/i.test(text)); // "Got it" and "I'm not finished" are students' words too
     },
     get isOpen() { return Boolean(board); },
+    /** "Undo" right after "show only habitat" is about that. */
+    stepBack() { if (!only || only.after !== history.next) return false; actions.whole(); return true; },
     /** Another PDF was opened, or none. */
     leave() { waiting = null; setBusy(null); if (board) { board = null; $('board').hidden = true; $('show-board').setAttribute('aria-pressed', false); } },
   };

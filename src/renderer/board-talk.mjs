@@ -8,7 +8,7 @@ const all = (body, flags = 'i') => new RegExp(`^\\W*${POLITE}(?:${body})[\\s,.!?
 const KINDS = [
   ['map', /mind\s*-?\s*maps?|word\s+webs?|idea\s+webs?|webs?|spider\s+(?:diagram|web)|concept\s+maps?|brainstorm(?:ing)?|bubble\s+map/i],
   ['timeline', /time\s*-?\s*lines?/i],
-  ['compare', /comparisons?|venn(?:\s+diagram)?|t[\s-]chart|compare(?:\s+chart)?|two\s+columns?|side[\s-]by[\s-]side\s+chart/i],
+  ['compare', /comparisons?|venn(?:\s+diagram)?|\bt[\s-]chart|compare(?:\s+chart)?|two\s+columns?|side[\s-]by[\s-]side\s+chart/i],
   ['cycle', /(?:life\s+)?cycles?(?:\s+diagram)?|circle\s+diagram/i],
   ['cause', /causes?\s+and\s+effects?(?:\s+(?:chart|diagram))?|cause\s+(?:chart|diagram)/i],
   ['steps', /steps?|flow\s*-?\s*charts?|process(?:\s+diagram)?|sequence/i],
@@ -44,6 +44,8 @@ const HALF = all(`make\\s+(?:the\\s+)?(?:it|this|${BOARD})\\s+smaller|(?:show\\s
 const HIDE_ALL = all('(?:hide|cover(?:\\s+up)?)\\s+(?:all(?:\\s+of)?\\s+)?(?:everything|all|them(?:\\s+all)?|it\\s+all|(?:the|all\\s+the)\\s+(?:answers?|ideas?|words?|boxes|steps?|branches|parts?|causes?|effects?|dates?|rest))');
 const SHOW_ALL = all('(?:reveal|show|uncover|open)\\s+(?:all(?:\\s+of)?\\s+)?(?:everything|all|them(?:\\s+all)?|it\\s+all|(?:the|all\\s+the)\\s+(?:answers|ideas|words|boxes|steps|branches|parts|causes|effects|dates|rest))');
 const SHOW_NEXT = all('(?:(?:reveal|show|uncover|open)(?:\\s+(?:me|us))?\\s+)?(?:the\\s+)?(?:next|first)\\s*(?:one|box|step|idea|answer|part|word|branch|event|cause|effect)?|(?:reveal|uncover)(?:\\s+(?:it|one|the\\s+answer))?|show\\s+(?:(?:me|us)\\s+)?(?:it|that\\s+one|the\\s+answer|another\\s+one)');
+const ONLY = all('(?:(?:only|just)\\s+(?:show|see|look\\s+at)(?:\\s+(?:me|us))?|(?:show|see|look\\s+at|keep|leave)\\s+(?:(?:me|us)\\s+)?(?:only|just)|focus\\s+(?:only\\s+)?on|zoom\\s+in\\s+(?:on|to)|bring\\s+(?:up|forward))\\s+(?:the\\s+)?(?:(?:branch|part|side|idea|box|word)\\s+(?:about\\s+|of\\s+|called\\s+)?)?(?<what>.+?)(?:\\s+(?:branch|part|side|idea|box))?');
+const WHOLE = all(`(?:show|see|(?:go\\s+)?back\\s+to|look\\s+at)\\s+(?:(?:me|us)\\s+)?(?:the\\s+(?:whole|full|entire)\\s+(?:${BOARD}|map|thing)|everything|all\\s+of\\s+it|it\\s+all|all\\s+the\\s+(?:branches|ideas))|(?:the\\s+)?(?:whole|full|entire)\\s+(?:${BOARD}|map)|zoom\\s+(?:back\\s+)?out`);
 const HIDE = all('(?:hide|cover(?:\\s+up)?)\\s+(?:the\\s+(?:word|box|idea|part)\\s+)?(?<what>.+?)');
 const REVEAL = all('(?:reveal|show|uncover)\\s+(?:the\\s+(?:word|box|idea|part)\\s+)?(?<what>.+?)');
 const REMOVE = all('(?:remove|delete|erase|take\\s+(?:away|off|out)|cross\\s+out|get\\s+rid\\s+of)\\s+(?<what>.+?)(?:\\s+(?:from|on)\\s+the\\s+\\w+(?:\\s+\\w+)?)?');
@@ -61,6 +63,7 @@ const readUnpicture = (text) => { const match = UNPICTURE.map((pattern) => text.
 const PICTURE = all('(?:add|put|show|find|get|draw)\\s+(?:me\\s+|us\\s+)?(?:a|an|the|some)?\\s*(?:picture|photo|image)s?\\s+(?:of\\s+)(?<what>.+?)(?:\\s+(?:on|to|in|next\\s+to|beside|under|by)\\s+(?:the\\s+)?(?<where>.+?))?');
 const ADD = all('(?:add|write|put|include|we\\s+have|another\\s+(?:one|idea)\\s+is)\\s+(?:another\\s+(?:branch|idea|word|box|step|one)[\\s,:]*|an?\\s+(?:branch|idea|box|step)\\s+(?:called|for|about|saying)\\s+|(?:the\\s+)?(?:words?|ideas?|branch(?:es)?|steps?)\\s+)?(?<what>.+?)(?:\\s+(?:under|below|beneath|to|onto|on|in|next\\s+to|for|beside|as\\s+part\\s+of|inside)\\s+(?:the\\s+)?(?<where>[^,]+?))?');
 const ADD_TO = all('(?:under|for|to|next\\s+to|in|on\\s+the\\s+side\\s+of)\\s+(?:the\\s+)?(?<where>[^,]+?)[\\s,]+(?:add|write|put|we\\s+have)\\s+(?<what>.+?)');
+const PASSAGE = /^(?:the\s+)?(?:(?:main|key|topic|first|second|third|last|body)\s+)?(?:reasons?|causes?|effects?|examples?|details?|ideas?|words?|sentences?|paragraphs?|introduction|conclusion|body|title|headings?|pictures?|questions?|answers?|problem|solution|vocabulary)$/i;
 const PLACE = /^(?:board|(?:mind\s*)?map|list|diagram|timeline|web|chart|middle|centre|center|end|it|this|here|there|screen)$/i;
 const PDF_WORDS = /\b(?:note|comment|star|asterisk|question\s+mark|tick|check\s?mark|exclamation|page|question\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)|number\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)|paragraph|line|sentence|highlights?|underlines?|marks?|annotations?|homework|circle|synonyms?|antonyms?|opposites?|meanings?)\b/i;
 const SCHOOL = /\b(?:your|you|partner|groups?|poster|desks?|bags?|phones?|pencils?|pens?|points?|minutes?|finish|tests?|quiz|every(?:one|body)|any(?:one|body)|answers?|homework|page|pages|notebook|books?)\b/i;
@@ -74,7 +77,7 @@ const listOf = (text) => clean(text).split(/\s*,\s*(?:and\s+|then\s+)?|\s+and\s+
  *   teacher is explaining or brainstorming, and whether some words are on it.
  * @returns {object|null} {do: 'start' | 'explain' | 'stop' | 'turn' | 'show' | ...}
  */
-export function readBoardTalk(text, { open = false, photos = false, finished = false, busy = false, spoken = false, has = () => false, isInstruction = () => false } = {}) {
+export function readBoardTalk(text, { open = false, only = false, photos = false, finished = false, busy = false, spoken = false, has = () => false, named = has, isInstruction = () => false } = {}) {
   let match;
   if (spoken && isPlan(text)) return null;
   if (busy && BACK.test(text)) return { do: open ? 'close' : 'stop' };
@@ -97,6 +100,7 @@ export function readBoardTalk(text, { open = false, photos = false, finished = f
   if (CLOSE.test(text)) return { do: 'close' };
   if (FULL.test(text)) return { do: 'size', full: true };
   if (HALF.test(text)) return { do: 'size', full: false };
+  if (only && WHOLE.test(text)) return { do: 'whole' };
   if (HIDE_ALL.test(text)) return { do: 'hide' };
   if (SHOW_ALL.test(text)) return { do: 'reveal' };
   // "In home cooking, what was the first one? Can you tell me? That's right. Show the next one."
@@ -105,6 +109,8 @@ export function readBoardTalk(text, { open = false, photos = false, finished = f
   if (spoken && before && !isInstruction(before) && !readBoardTalk(before, { open, photos, busy, spoken, has }) && /\b(?:show|reveal|uncover)\b/i.test(final) && SHOW_NEXT.test(final)) return readBoardTalk(final, { open, photos, busy, spoken, has });
   if (SHOW_NEXT.test(text) && !(spoken && /^\W*(?:(?:okay|ok|so|and|now|then|the|well|alright|right|good|great)[\s,.]+)*(?:next|first)\W*$/i.test(text))) return { do: 'next', ...(/\b(?:it|that\s+one|the\s+answer)\W*(?:please|now)?\W*$/i.test(text) && { asked: true }) };
   if (PDF_WORDS.test(text)) return null;
+  // "Focus on the reasons" is about the page.
+  if ((match = text.match(ONLY)) && named(match.groups.what) && !(/^\W*(?:\w+[\s,]+){0,4}?(?:focus|zoom)\b/i.test(text) && PASSAGE.test(clean(match.groups.what)))) return { do: 'only', what: clean(match.groups.what) };
   if ((match = text.match(HIDE)) && has(match.groups.what)) return { do: 'hide', what: clean(match.groups.what) };
   if ((match = text.match(REVEAL)) && has(match.groups.what)) return { do: 'reveal', what: clean(match.groups.what) };
   if ((match = text.match(REMOVE)) && has(match.groups.what)) return { do: 'remove', what: clean(match.groups.what) };

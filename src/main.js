@@ -17,7 +17,7 @@ const { createUpdates } = require('./updates');
 const PDF_FILTER = [{ name: 'PDF files', extensions: ['pdf'] }];
 const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
-  '.wasm': 'application/wasm', '.pdf': 'application/pdf',
+  '.wasm': 'application/wasm', '.pdf': 'application/pdf', '.woff2': 'font/woff2',
 };
 const PAGE = 'app://main/src/renderer/index.html';
 

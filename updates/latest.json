@@ -1,7 +1,7 @@
 {
-  "version": "0.27.0",
+  "version": "0.28.0",
   "needs": 1,
-  "notes": "Mind maps and the other drawings have a new, professional look. Highlights, underlines, circles and notes are now drawn on the page as if by hand.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.27.0.update",
-  "sha256": "c049ad7215345b456d6b097747ec040aef856a9d38edc2beb7afaf715d606975"
+  "notes": "The page glides to the place before marking it. Main ideas, reasons and transition words have their own colours. Notes look handwritten. Mind maps grow, and you can say: show only habitat. New: hide the marks, show the marks.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.28.0.update",
+  "sha256": "6e1befa0886f9d7fb388858397a32e7bcea86680a671bfc8a4a918b5231f0ae5"
 }

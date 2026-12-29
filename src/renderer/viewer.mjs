@@ -22,11 +22,17 @@ export class Viewer {
     this.focus = null; // the one of them that instructions are about
     this.onLayout = () => {};
     for (const type of ['wheel', 'pointerdown', 'touchstart', 'keydown']) scroller.addEventListener(type, () => { this.turning = null; }, { passive: true }); // now the teacher decides where it goes
+    scroller.addEventListener('wheel', () => this.stepBack(), { passive: true });
+    // While the teacher draws, the page stays where it is.
+    holder.addEventListener('pointerdown', () => clearTimeout(this.leaving), true);
+    const soon = () => { if (this.lens) { clearTimeout(this.leaving); this.leaving = setTimeout(() => this.stepBack(), 1500); } };
+    for (const type of ['pointerup', 'pointercancel', 'blur']) addEventListener(type, soon, true); // also when the pointer was let go somewhere else
     holder.addEventListener('pointerdown', (event) => { const page = event.target.closest('.page'); if (page) this.setFocus(Number(page.dataset.number)); }, true);
   }
 
   /** Shows only these pages, next to each other. `margins` has the blank space at the left and right of each page, which is hidden. */
   together(numbers, margins = this.margins) {
+    this.stepBack(true);
     this.turning = null;
     this.margins = margins;
     const kept = this.side ? this.before : { scale: this.scale, page: this.pageInView() };
@@ -109,6 +115,7 @@ export class Viewer {
   }
 
   close() {
+    this.stepBack(true);
     this.turning = null;
     this.side = this.usual = this.focus = this.lit = null;
     this.margins = undefined;
@@ -134,6 +141,9 @@ export class Viewer {
       for (const [element, stroke, how] of moves) draw(element, stroke, how, performance.now());
     }
   }
+
+  /** Marks that come back into sight appear softly. */
+  fadeIn() { for (const page of this.pages) if (page.near) for (const layer of [page.under, page.over]) layer.animate({ opacity: [0, 1] }, 450); }
 
   /** Dims the pages except for some boxes. Null ends it. @returns whether anything changed */
   light(boxes) {
@@ -172,6 +182,7 @@ export class Viewer {
   /** `itself`: the app makes room, so the size that the teacher chose comes back afterwards. */
   zoom(factor, itself = false) {
     if (!itself) this.usual = null;
+    this.stepBack(true);
     this.turning = null;
     const { scroller } = this;
     const middle = (scroller.scrollTop + scroller.clientHeight / 2) / scroller.scrollHeight;
@@ -184,9 +195,9 @@ export class Viewer {
   /** The height on a page, in its own units, of the middle of the part on the screen. */
   middleOf(number) {
     const { element, viewport } = this.pages[number - 1];
-    const page = element.getBoundingClientRect(), screen = this.scroller.getBoundingClientRect();
-    const top = Math.max(page.top, screen.top), bottom = Math.min(page.bottom, screen.bottom);
-    return bottom > top ? ((top + bottom) / 2 - page.top) / this.scale : viewport.height / 2;
+    const start = element.offsetTop, screen = this.scroller.scrollTop;
+    const top = Math.max(start, screen), bottom = Math.min(start + element.offsetHeight, screen + this.scroller.clientHeight);
+    return bottom > top ? ((top + bottom) / 2 - start) / this.scale : viewport.height / 2;
   }
 
   goToMark(mark) {
@@ -222,8 +233,9 @@ export class Viewer {
 
   pageInView() {
     if (this.side) return this.focus;
-    const middle = this.scroller.getBoundingClientRect().top + this.scroller.clientHeight / 2;
-    const page = this.pages.find(({ element }) => element.getBoundingClientRect().bottom >= middle);
+    // Counted in the layout, which stays the same while the pages are shown closer.
+    const middle = this.scroller.scrollTop + this.scroller.clientHeight / 2;
+    const page = this.pages.find(({ element }) => element.offsetTop + element.offsetHeight >= middle);
     return page?.number ?? this.pages.length;
   }
 
@@ -236,15 +248,15 @@ export class Viewer {
   /** The pages the class can see now, the one being looked at first. A strip at the edge of the screen doesn't count. */
   pagesShown() {
     if (this.side) return [this.focus, ...this.side.filter((number) => number !== this.focus)];
-    const here = this.pageInView(), { top, bottom } = this.scroller.getBoundingClientRect();
-    const seen = ({ element }) => { const page = element.getBoundingClientRect(); return Math.min(page.bottom, bottom) - Math.max(page.top, top); };
+    const here = this.pageInView(), top = this.scroller.scrollTop, bottom = top + this.scroller.clientHeight;
+    const seen = ({ element }) => Math.min(element.offsetTop + element.offsetHeight, bottom) - Math.max(element.offsetTop, top);
     return [here, ...this.pages.filter((page) => page.number !== here && seen(page) >= (bottom - top) * 0.25).map(({ number }) => number)];
   }
 
   goTo(number, smooth = true) {
     const page = this.pages[number - 1];
     if (this.side && page) { if (this.side.includes(number)) return this.setFocus(number); return this.apart(number); }
-    if (page) this.#scrollTo(page.element.offsetTop - 12, smooth, true);
+    if (page) { this.stepBack(); this.#scrollTo(page.element.offsetTop - 12, smooth, true); }
   }
 
   /** Glides to a place nearby. Far away it is there at once, because everybody would wait for a blur. */
@@ -253,6 +265,7 @@ export class Viewer {
     const top = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, wanted)), far = Math.abs(top - scroller.scrollTop);
     const glide = smooth && far > 1 && far < scroller.clientHeight * 2;
     scroller.scrollTo({ top, behavior: glide ? 'smooth' : 'instant' });
+    this.headed = glide ? { top, until: performance.now() + 700 } : null;
     const turning = this.turning = glide && turns ? { top } : null;
     if (turning) scroller.addEventListener('scrollend', () => { if (this.turning === turning) this.turning = null; }, { once: true });
   }
@@ -264,14 +277,59 @@ export class Viewer {
     const { scroller } = this;
     const height = Math.max(120, scroller.clientHeight - covered); // a card may lie over the lower part
     const visible = top > scroller.scrollTop + 40 && top < scroller.scrollTop + height - 80;
-    if (!visible) this.#scrollTo(top - height / 3);
+    if (!visible) { this.stepBack(); this.#scrollTo(top - height / 3); }
+  }
+
+  /**
+   * Moves to a part of a page and a little closer to it, so that everybody sees where something is about to be written.
+   * @param {{left: number, top: number, right: number, bottom: number}} part in the page as it is shown. `left` and `right`: all that is printed there, which stays whole.
+   * @param {number} lasts how long the writing takes. After that, the page goes back to its size.
+   * @returns {number} the time to wait before writing, in milliseconds
+   */
+  approach(number, part, lasts) {
+    const { scroller, holder, scale } = this, page = this.pages[number - 1];
+    const [wide, high] = [scroller.clientWidth, scroller.clientHeight];
+    if (this.side || !page || wide < 80) return 0;
+    const top = page.element.offsetTop + part.top * scale, bottom = page.element.offsetTop + part.bottom * scale, tall = bottom - top;
+    let at = this.headed?.until > performance.now() ? this.headed.top : scroller.scrollTop;
+    if (tall < high - 80 && (top < at + 30 || bottom > at + high - 40)) { this.#scrollTo((top + bottom) / 2 - high / 2); at = Math.max(0, Math.min(scroller.scrollHeight - high, (top + bottom) / 2 - high / 2)); }
+    const far = Math.abs(at - scroller.scrollTop), wait = far > 1 && far < high * 2 ? 450 : 0;
+    const across = (part.right - part.left) * scale;
+    const closer = Math.min(1.3, (wide - 24) / across, (high - 90) / tall);
+    if (closer < 1.05) { this.stepBack(); return wait; }
+    const middle = (top + bottom) / 2 - at, room = (tall * closer) / 2 + 30;
+    const shownAt = Math.max(room, Math.min(high - room, middle));
+    const center = page.element.offsetLeft + ((part.left + part.right) / 2) * scale - scroller.scrollLeft, side = (across * closer) / 2 + 10;
+    const x = scroller.scrollLeft + (center * closer - Math.max(side, Math.min(wide - side, center))) / (closer - 1), y = at + (middle * closer - shownAt) / (closer - 1);
+    scroller.classList.add('closer');
+    this.#lens(`translate(${x * (1 - closer)}px, ${y * (1 - closer)}px) scale(${closer})`, 500);
+    this.leaving = setTimeout(() => this.stepBack(), 500 + lasts + 1500);
+    return Math.max(wait, 350);
+  }
+
+  /** Shows the pages in their own size again. */
+  stepBack(atOnce = false) {
+    clearTimeout(this.leaving);
+    if (!this.lens || (this.back && !atOnce)) return;
+    if (!atOnce) this.#lens('none', 500); else { this.lens.cancel(); this.lens = null; }
+    if (atOnce) this.scroller.classList.remove('closer');
+  }
+
+  #lens(transform, duration) {
+    clearTimeout(this.leaving);
+    const from = this.lens ? getComputedStyle(this.holder).transform : 'none';
+    const lens = this.holder.animate([{ transform: from }, { transform }], { duration, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', fill: 'forwards' });
+    this.lens?.cancel();
+    this.lens = lens;
+    this.back = transform === 'none';
+    if (transform === 'none') lens.onfinish = () => { if (this.lens === lens) this.stepBack(true); };
   }
 
   /** The page under the pointer, with the point as shown (`shown`) and in PDF units (`point`). */
   locate(event, page = this.pages[event.target.closest?.('.page')?.dataset.number - 1]) {
     if (!page) return null;
-    const box = page.element.getBoundingClientRect();
-    const shown = [(event.clientX - box.left) / this.scale, (event.clientY - box.top) / this.scale];
+    const box = page.element.getBoundingClientRect(), size = this.scale * (box.width / page.element.offsetWidth || 1); // larger while the pages are shown closer
+    const shown = [(event.clientX - box.left) / size, (event.clientY - box.top) / size];
     return { page, shown, point: page.viewport.convertToPdfPoint(...shown) };
   }
 
