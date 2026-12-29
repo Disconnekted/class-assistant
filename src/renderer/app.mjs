@@ -14,6 +14,7 @@ import { createMistakes } from './mistakes.mjs';
 import { createClasses } from './classes.mjs';
 import { COLORS, parseInstruction, readChoice, readNote, NOTE_IS, readPiece } from './command.mjs';
 import { NUMBER, ORDINALS, toNumber } from './numbers.mjs';
+import { planStrokes } from './hand.mjs';
 import { History } from './history.mjs';
 import { findGrammar, namesIn, wordForms } from './language.mjs';
 import { Listener } from './listening.mjs';
@@ -301,9 +302,21 @@ function showPageNumber() {
 
 // ---------- Changing marks ----------
 
-/** Every change to the marks goes through here, so that it can be undone. */
-function change(next, message, what = 'the last mark') {
+let strokes = new Map(); // when the newest marks are drawn, as if with a pen
+
+/** Plans the drawing of the marks that are not on the pages yet. It is what the user asked for, so it doesn't follow Windows' switch for animations. */
+function planNew(next) {
+  const now = performance.now(), known = new Set(marks.map((mark) => mark.id)), fresh = next.filter((mark) => !known.has(mark.id));
+  if (!fresh.length) return;
+  const going = [...strokes].filter(([, own]) => own.some((stroke) => stroke && stroke.at + stroke.lasts > now));
+  // The page with the first of them is about to be shown. Marks further away are simply there.
+  strokes = new Map([...going, ...planStrokes(fresh, new Set([pagesOf(fresh[0])[0], ...viewer.pagesShown()]), now)]);
+}
+
+/** Every change to the marks goes through here, so that it can be undone. What the user drew by hand is not drawn once more. */
+function change(next, message, what = 'the last mark', byHand = false) {
   const doc = current, before = marks;
+  if (!byHand) planNew(next);
   const put = (list) => { if (current === doc) { marks = list; choice = null; refresh(); store(); } };
   const made = { what, pdf: doc.id, before, after: next, undo: () => put(before), redo: () => put(made.after) };
   put(next);
@@ -315,7 +328,7 @@ function change(next, message, what = 'the last mark') {
 function refresh(shown = marks) {
   const going = new Set(asks.flatMap((ask) => ask.marks ?? []));
   const finding = found ? found.places.map((place, i) => ({ type: 'highlight', color: '#ff9632', found: i === found.index ? 'now' : 'yes', boxes: found.boxes[i] })) : [];
-  viewer.showMarks([...shown.map((mark) => (going.has(mark) ? { ...mark, asking: true } : mark)), ...finding]);
+  viewer.showMarks([...shown.map((mark) => (going.has(mark) ? { ...mark, asking: true } : mark)), ...finding], strokes);
   if (!$('marks').hidden) listMarks();
 }
 
@@ -354,8 +367,10 @@ function marksFor(style, place, color) {
     const across = [(tr[0] - tl[0]) / 2, (tr[1] - tl[1]) / 2], down = [(bl[0] - tl[0]) / 2, (bl[1] - tl[1]) / 2];
     const middle = [tl[0] + across[0] + down[0], tl[1] + across[1] + down[1]];
     const tall = Math.hypot(...down), wide = Math.hypot(...across) || 1;
-    const points = Array.from({ length: 49 }, (_, i) => {
-      const [x, y] = [Math.cos((i / 48) * 2 * Math.PI) * (1 + (tall * 0.55) / wide), Math.sin((i / 48) * 2 * Math.PI) * 1.25];
+    // As a hand does it: from the top round to the left, and a little past the start.
+    const points = Array.from({ length: 53 }, (_, i) => {
+      const angle = -1.2 - (i / 48) * 2 * Math.PI, wider = (i - 15) * 0.012;
+      const [x, y] = [Math.cos(angle) * (1 + (tall * (0.55 + wider * 0.6)) / wide), Math.sin(angle) * (1.25 + wider * 0.25)];
       return [0, 1].map((k) => Math.round((middle[k] + across[k] * x + down[k] * y) * 100) / 100);
     });
     return { id: newId(), type: 'pen', shape: 'circle', color, page, points, ...words };
@@ -1443,7 +1458,9 @@ function useNext() {
   const { options, before, word } = choice;
   choice.index = (choice.index + 1) % options.length;
   const option = options[choice.index];
-  marks = choice.made.after = apply(before, option);
+  const next = apply(before, option);
+  planNew(next);
+  marks = choice.made.after = next;
   refresh();
   store();
   viewer.reveal(option.box);
@@ -1452,7 +1469,9 @@ function useNext() {
 
 function useAll() {
   const { options, before, made, word } = choice;
-  marks = made.after = options.reduce(apply, before);
+  const next = options.reduce(apply, before);
+  planNew(next);
+  marks = made.after = next;
   refresh();
   store();
   choice = null;
@@ -2340,7 +2359,7 @@ function chooseTool(name) {
 }
 
 addTools({
-  viewer, change, newId, preview: refresh, tool: () => tool, color: () => palette()[colors[tool]],
+  viewer, newId, preview: refresh, change: (next, message) => change(next, message, undefined, true), tool: () => tool, color: () => palette()[colors[tool]],
   marks: () => marks, read: () => current?.read,
 });
 

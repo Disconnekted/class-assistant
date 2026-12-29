@@ -162,7 +162,7 @@ await t.app.evaluate(({ ipcMain }) => {
   ipcMain.removeHandler('photo');
   ipcMain.handle('photo', (_event, topic) => (/frog/i.test(topic) ? { picture: image, title: 'Frog', url: '' } : { unfit: true }));
 });
-const photos = () => t.page.locator('#board-sheet img').count();
+const photos = () => t.page.locator('#board-sheet img.photo').count();
 
 let lines = 0;
 const failed = [];

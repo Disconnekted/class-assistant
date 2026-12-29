@@ -377,6 +377,23 @@ if (process.argv[1] === import.meta.filename) {
   await t.say('close the board', /^Closed the board/);
   await t.say('show the board', /^Showing “The life cycle of a frog”/);
   await t.say('close the board', /^Closed the board/);
+  // Marks are drawn as with a pen, and kept at once
+  await t.openFile(passage);
+  const strokes = () => t.page.evaluate(() => document.getAnimations().filter(({ effect }) => effect.target?.closest('.page')).length);
+  await t.page.waitForFunction(() => !document.getAnimations().some(({ effect }) => effect.target?.closest('.page')));
+  const already = (await t.marks()).length;
+  await t.say('Highlight paragraph 3', /^Highlighted/);
+  assert.ok(await strokes() >= 1, 'the highlight is being drawn');
+  assert.equal((await t.marks()).length, already + 1);
+  await t.say('undo', /^Undid/);
+  assert.equal(await strokes(), 0);
+  await t.say('circle the word hive', /^Circled/);
+  assert.equal(await strokes(), 1);
+  await t.page.waitForFunction(() => !document.getAnimations().some(({ effect }) => effect.target?.closest('.page')), null, { timeout: 5000 });
+  await t.say('undo', /^Undid/);
+  await t.say('redo', /again/);
+  assert.equal(await strokes(), 0, 'what comes back is simply there');
+  await t.say('undo', /^Undid/);
   // What a teacher says in pieces
   await t.openFile(passage);
   for (const text of ['Highly', 'Paragraph two.', 'Line one.']) await t.hear(text);

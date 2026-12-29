@@ -423,21 +423,33 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
   const SVG = 'http://www.w3.org/2000/svg';
   let before = new Set(); // the boxes already on the screen, so that only new ones appear slowly
 
+  let icons = null; // the drawings, read when the first board opens
+  /** A small drawing, or the letter for it until the drawings are there. */
+  function drawing(picture) {
+    const span = Object.assign(document.createElement('span'), { className: 'symbol' });
+    if (icons?.[picture]) span.append(Object.assign(document.createElement('img'), { alt: '', src: `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">${icons[picture]}</svg>`)}` }));
+    else span.textContent = picture;
+    return span;
+  }
+  const depthOf = (index) => { let depth = 1; for (let at = index; depth < 30 && board.items[at]?.under != null; at = board.items[at].under) depth += 1; return depth; };
+
   function box(item, index) {
     const element = document.createElement('button');
     element.className = 'box';
     element.dataset.index = index;
+    if (board.kind === 'map') element.dataset.depth = Math.min(3, depthOf(index));
     const branch = board.kind === 'map' ? branchOf(index) : board.kind === 'compare' ? item.side ?? 0 : board.kind === 'cause' ? 0 : index;
     element.dataset.color = branch % 6;
     if (item.hidden) { element.classList.add('covered'); element.textContent = '?'; element.setAttribute('aria-label', 'Hidden. Press to show it.'); }
     else {
-      const picture = item.photo ? Object.assign(document.createElement('img'), { src: item.photo, alt: '' }) : null;
-      const symbol = !picture && pictureFor(item.text, board.title);
-      if (picture) element.append(picture); else if (symbol) element.append(Object.assign(document.createElement('span'), { className: 'symbol', textContent: symbol }));
+      const picture = item.photo ? Object.assign(document.createElement('img'), { className: 'photo', src: item.photo, alt: '' }) : null;
+      element.classList.toggle('with-photo', Boolean(picture));
+      if (board.kind === 'steps' || board.kind === 'cycle') element.append(Object.assign(document.createElement('strong'), { className: 'number', textContent: `${index + 1}` }));
+      const symbol = !picture && item.text.split(/\s+/).length <= 5 && pictureFor(item.text, board.title); // one picture can't show a whole sentence
+      if (picture) element.append(picture); else if (symbol) element.append(drawing(symbol));
       const words = document.createElement('span');
       words.className = 'words';
       if (item.when) words.append(Object.assign(document.createElement('strong'), { textContent: item.when }));
-      if (board.kind === 'steps' || board.kind === 'cycle') words.append(Object.assign(document.createElement('strong'), { textContent: `${index + 1}` }));
       words.append(Object.assign(document.createElement('span'), { textContent: item.text }));
       if (item.more) words.append(Object.assign(document.createElement('small'), { textContent: item.more }));
       element.append(words);
@@ -450,6 +462,7 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
 
   function draw() {
     if (!board) return;
+    if (!icons) { icons = {}; import('./drawings.mjs').then(({ DRAWINGS }) => { icons = DRAWINGS; draw(); }).catch(console.error); }
     const { kind, items } = board;
     $('board-kind').value = kind;
     $('board-full').textContent = board.full ? 'Beside the page' : 'Bigger';
@@ -459,16 +472,36 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     const sheet = $('board-sheet'), space = $('board-space');
     const title = Object.assign(document.createElement('button'), { className: 'topic', title: 'Press to change the title' });
     const symbol = board.photo || kind === 'compare' ? null : pictureFor(board.title);
-    if (board.photo) title.append(Object.assign(document.createElement('img'), { src: board.photo, alt: '' }));
-    else if (symbol) title.append(Object.assign(document.createElement('span'), { className: 'symbol', textContent: symbol }));
+    title.classList.toggle('with-photo', Boolean(board.photo));
+    if (board.photo) title.append(Object.assign(document.createElement('img'), { className: 'photo', src: board.photo, alt: '' }));
+    else if (symbol) title.append(drawing(symbol));
     title.append(Object.assign(document.createElement('span'), { textContent: board.title || (kind === 'map' ? 'Topic?' : NAMES[kind]) }));
-    const heads = kind === 'compare' ? board.sides.map((side, i) => { const head = Object.assign(document.createElement('button'), { className: 'topic side', title: 'Press to change' }); head.dataset.side = i; head.dataset.color = i; const small = pictureFor(side); if (small) head.append(Object.assign(document.createElement('span'), { className: 'symbol', textContent: small })); head.append(side || '?'); return head; }) : [];
+    const heads = kind === 'compare' ? board.sides.map((side, i) => { const head = Object.assign(document.createElement('button'), { className: 'topic side', title: 'Press to change' }); head.dataset.side = i; head.dataset.color = i; const small = pictureFor(side); if (small) head.append(drawing(small)); head.append(Object.assign(document.createElement('span'), { className: 'words', textContent: side || '?' })); return head; }) : [];
     const boxes = items.map(box);
     const lines = document.createElementNS(SVG, 'svg');
     sheet.style.transform = 'none';
     sheet.classList.remove('narrow');
     sheet.dataset.kind = kind;
     sheet.replaceChildren(lines, title, ...heads, ...boxes);
+    /** A box is as wide as its longest line, and the boxes of steps or a comparison are all equally wide. */
+    const tidy = () => {
+      const all = [title, ...heads, ...boxes];
+      for (const element of all) element.style.width = '';
+      const widths = all.map((element) => {
+        const words = element.querySelector('.words, :scope > span:last-child');
+        if (!words || element.offsetHeight < 60) return 0;
+        const range = document.createRange();
+        const lines = words.children.length ? [...words.children] : [words];
+        const zoom = element.getBoundingClientRect().width / element.offsetWidth || 1; // the sheet may still be zoomed from before
+        const width = Math.max(...lines.map((line) => { range.selectNodeContents(line); return range.getBoundingClientRect().width; })) / zoom;
+        return words.offsetWidth - width > 6 && !element.classList.contains('with-photo') ? Math.ceil(element.offsetWidth - words.offsetWidth + width + 1) : 0;
+      });
+      all.forEach((element, i) => { if (widths[i]) element.style.width = `${widths[i]}px`; });
+      if (kind !== 'steps' && kind !== 'compare') return;
+      const widest = Math.max(0, ...boxes.map((element) => element.offsetWidth));
+      for (const element of boxes) element.style.width = `${widest}px`;
+    };
+    tidy();
     const size = (element) => ({ w: element.offsetWidth, h: element.offsetHeight });
     const room = { w: space.clientWidth - 48, h: space.clientHeight - 48 };
     // A board without boxes has only its title.
@@ -478,8 +511,9 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     if (made.places.length && largest(made) < 1.2) {
       // Little room: narrower boxes with more lines may let the words be larger.
       sheet.classList.add('narrow');
+      tidy();
       const slim = arrange();
-      if (largest(slim) > largest(made) * 1.05) made = slim; else sheet.classList.remove('narrow');
+      if (largest(slim) > largest(made) * 1.05) made = slim; else { sheet.classList.remove('narrow'); tidy(); }
     }
     const put = (element, { x, y }) => { element.style.left = `${x - element.offsetWidth / 2}px`; element.style.top = `${y - element.offsetHeight / 2}px`; };
     put(title, made.title);
@@ -488,7 +522,7 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     lines.setAttribute('width', made.width);
     lines.setAttribute('height', made.height);
     lines.innerHTML = '<defs><marker id="board-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs>';
-    for (const { path, arrow } of made.lines) { const line = document.createElementNS(SVG, 'path'); line.setAttribute('d', path); line.setAttribute('class', 'line'); if (arrow) line.setAttribute('marker-end', 'url(#board-arrow)'); lines.append(line); }
+    for (const { path, arrow, item, solid } of made.lines) { const line = document.createElementNS(SVG, 'path'); line.setAttribute('d', path); line.setAttribute('class', solid ? 'line solid' : 'line'); if (item !== undefined) line.dataset.color = boxes[item].dataset.color; if (arrow) line.setAttribute('marker-end', 'url(#board-arrow)'); lines.append(line); }
     // Small boards are not blown up more than twice, and large ones scroll before they get too small to read.
     const scale = Math.max(0.45, Math.min(1.9, room.w / made.width, room.h / made.height));
     sheet.style.width = `${made.width}px`;

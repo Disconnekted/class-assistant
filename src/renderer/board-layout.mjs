@@ -6,7 +6,8 @@ const GAP = 34;
  * @param {{kind: string, items: object[], like?: boolean}} board
  * @param {{title: {w, h}, items: {w, h}[], sides?: {w, h}[]}} sizes
  * @param {number} aspect How wide the space is compared with its height.
- * @returns {{places: {x, y}[], title: {x, y}, sides?: {x, y}[], lines: {path: string, arrow?: boolean}[], width, height}} Places are the middles of the boxes.
+ * @returns {{places: {x, y}[], title: {x, y}, sides?: {x, y}[], lines: {path: string, arrow?: boolean, item?: number, solid?: boolean}[], width, height}} Places are the middles of the boxes.
+ *   A line has the colour of its `item`. A `solid` one is a shape to fill, not a stroke.
  */
 export function layOut({ kind, items, like }, sizes, aspect) {
   const made = { map: web, steps: rows, cycle: ring, timeline: dates, compare: columns, cause: layers }[kind](items, sizes, aspect, like);
@@ -17,13 +18,32 @@ export function layOut({ kind, items, like }, sizes, aspect) {
   const move = ({ x, y }) => ({ x: x - left, y: y - top });
   return {
     places: made.places.map(move), title: move(made.title), ...(made.sides && { sides: made.sides.map(move) }),
-    lines: made.lines.map(({ points, arrow, curve }) => ({ arrow, path: path(points.map(move), curve) })), width: right - left, height: bottom - top,
+    lines: made.lines.map(({ points, arrow, curve, item, wide }) => ({ arrow, item, solid: Boolean(wide), path: path(points.map(move), curve, wide) })), width: right - left, height: bottom - top,
   };
 }
 
 const n = (value) => Math.round(value * 10) / 10;
-function path(points, curve) {
+/** A branch that starts wide at the topic and gets thinner on its way out, like a hand-drawn stroke of a brush. */
+function branch([a, b], [from, to]) {
+  const middle = (a.x + b.x) / 2, over = [], under = [];
+  for (let i = 0; i <= 20; i += 1) {
+    const t = i / 20, u = 1 - t, half = (from + (to - from) * Math.min(1, t * 1.25)) / 2;
+    const x = u ** 3 * a.x + 3 * u * u * t * middle + 3 * u * t * t * middle + t ** 3 * b.x, y = (u ** 3 + 3 * u * u * t) * a.y + (3 * u * t * t + t ** 3) * b.y;
+    const [dx, dy] = [3 * (u * u + t * t) * (middle - a.x) , 6 * u * t * (b.y - a.y)], long = Math.hypot(dx, dy) || 1;
+    over.push({ x: x - (dy / long) * half, y: y + (dx / long) * half });
+    under.unshift({ x: x + (dy / long) * half, y: y - (dx / long) * half });
+  }
+  return `M${[...over, ...under].map(({ x, y }) => `${n(x)} ${n(y)}`).join('L')}Z`;
+}
+function path(points, curve, wide) {
+  if (wide) return branch(points, wide);
   const [first, ...rest] = points;
+  // Straight lines with round corners
+  if (curve === 'corner') return `M${n(first.x)} ${n(first.y)}${rest.slice(0, -1).map((at, i) => {
+    const [was, next] = [points[i], points[i + 2]], round = Math.min(14, Math.hypot(at.x - was.x, at.y - was.y) / 2, Math.hypot(next.x - at.x, next.y - at.y) / 2);
+    const to = (other) => { const far = Math.hypot(other.x - at.x, other.y - at.y) || 1; return `${n(at.x + ((other.x - at.x) / far) * round)} ${n(at.y + ((other.y - at.y) / far) * round)}`; };
+    return `L${to(was)}Q${n(at.x)} ${n(at.y)} ${to(next)}`;
+  }).join('')}L${n(rest.at(-1).x)} ${n(rest.at(-1).y)}`;
   if (curve === 'side') { const [a, b] = points; const middle = (a.x + b.x) / 2; return `M${n(a.x)} ${n(a.y)}C${n(middle)} ${n(a.y)} ${n(middle)} ${n(b.y)} ${n(b.x)} ${n(b.y)}`; }
   if (curve === 'round') { const [a, through, b] = points; return `M${n(a.x)} ${n(a.y)}Q${n(through.x)} ${n(through.y)} ${n(b.x)} ${n(b.y)}`; }
   return `M${n(first.x)} ${n(first.y)}${rest.map(({ x, y }) => `L${n(x)} ${n(y)}`).join('')}`;
@@ -45,25 +65,28 @@ function spread(items, { title, items: sizes }, single) {
   const places = [], lines = [];
   const total = main.reduce((sum, i) => sum + tall(i) + GAP, 0);
   const right = [], left = [];
-  let used = 0;
-  for (const i of main) { if (single || used < total / 2 - 1) right.push(i); else left.push(i); used += tall(i) + GAP; }
+  // The ideas stay in the order in which they came, and both sides get as equally high as that allows.
+  const high = (count) => main.slice(0, count).reduce((sum, i) => sum + tall(i) + GAP, 0);
+  const split = single ? main.length : main.map((_, i) => i + 1).reduce((best, count) => (Math.abs(total - 2 * high(count)) < Math.abs(total - 2 * high(best)) - 1 ? count : best), 1);
+  right.push(...main.slice(0, split));
+  left.push(...main.slice(split));
   const grow = (list, way, from, x) => {
     let y = from.y - list.reduce((sum, i) => sum + tall(i) + (from.main ? GAP : 14), from.main ? -GAP : -14) / 2;
     for (const i of list) {
       const height = tall(i);
       places[i] = { x: x + way * sizes[i].w / 2, y: y + height / 2 };
-      lines.push({ curve: 'side', points: [{ x: from.x, y: from.y }, { x, y: places[i].y }] });
+      lines.push({ curve: 'side', item: i, ...(from.main && !single && { wide: [11, 4] }), points: [{ x: from.x - (from.main ? way * 14 : 0), y: from.y }, { x: x + way * 2, y: places[i].y }] });
       grow(children(i), way, { x: x + way * sizes[i].w, y: places[i].y }, x + way * (sizes[i].w + 46));
       y += height + (from.main ? GAP : 14);
     }
   };
   if (single) {
-    grow(right, 1, { x: 0, y: 0, main: true }, 40);
+    grow(right, 1, { x: 0, y: 0, main: true }, 34);
     const top = Math.min(0, ...right.map((i) => places[i].y - tall(i) / 2));
-    return { places, lines: lines.map((line) => (line.points[0].x === 0 && line.points[0].y === 0 ? { ...line, points: [{ x: 0, y: top - GAP }, line.points[1]] } : line)), title: { x: title.w / 2 - 20, y: top - GAP - title.h / 2 } };
+    return { places, lines: lines.map((line) => (main.includes(line.item) ? { curve: 'corner', points: [{ x: 0, y: top - GAP - 4 }, { x: 0, y: line.points[1].y }, line.points[1]] } : line)), title: { x: title.w / 2 - 28, y: top - GAP - title.h / 2 } };
   }
-  grow(right, 1, { x: title.w / 2, y: 0, main: true }, title.w / 2 + 70);
-  grow(left, -1, { x: -title.w / 2, y: 0, main: true }, -title.w / 2 - 70);
+  grow(right, 1, { x: title.w / 2, y: 0, main: true }, title.w / 2 + 84);
+  grow(left, -1, { x: -title.w / 2, y: 0, main: true }, -title.w / 2 - 84);
   return { places, lines, title: { x: 0, y: 0 } };
 }
 
@@ -80,7 +103,7 @@ function rows(items, { title, items: sizes }, aspect) {
     if (best === 1) return { arrow: true, points: [{ x: from.x, y: from.y + sizes[i].h / 2 + 4 }, { x: to.x, y: to.y - sizes[i + 1].h / 2 - 6 }] };
     if (from.y === to.y) return { arrow: true, points: [{ x: from.x + sizes[i].w / 2 + 4, y: from.y }, { x: to.x - sizes[i + 1].w / 2 - 6, y: to.y }] };
     const between = (from.y + to.y) / 2;
-    return { arrow: true, points: [{ x: from.x, y: from.y + sizes[i].h / 2 + 4 }, { x: from.x, y: between }, { x: to.x, y: between }, { x: to.x, y: to.y - sizes[i + 1].h / 2 - 6 }] };
+    return { arrow: true, curve: 'corner', points: [{ x: from.x, y: from.y + sizes[i].h / 2 + 4 }, { x: from.x, y: between }, { x: to.x, y: between }, { x: to.x, y: to.y - sizes[i + 1].h / 2 - 6 }] };
   });
   return { places, lines, title: above(title, Math.min(items.length, best) * stepX - 64) };
 }
@@ -168,7 +191,12 @@ function layers(items, { title, items: sizes }) {
     const width = wide(i);
     places[i] = { x: left + width / 2, y: tops[depths[i]] + sizes[i].h / 2 };
     let x = left + (width - children(i).reduce((sum, child) => sum + wide(child) + 26, -26)) / 2;
-    for (const child of children(i)) { put(child, x); lines.push({ arrow: true, points: [{ x: places[i].x, y: places[i].y + sizes[i].h / 2 + 4 }, { x: places[child].x, y: places[child].y - sizes[child].h / 2 - 7 }] }); x += wide(child) + 26; }
+    for (const child of children(i)) {
+      put(child, x);
+      const from = { x: places[i].x, y: places[i].y + sizes[i].h / 2 + 2 }, to = { x: places[child].x, y: places[child].y - sizes[child].h / 2 - 7 }, between = tops[depths[child]] - 26;
+      lines.push(Math.abs(from.x - to.x) < 1 ? { arrow: true, points: [from, to] } : { arrow: true, curve: 'corner', points: [from, { x: from.x, y: between }, { x: to.x, y: between }, to] });
+      x += wide(child) + 26;
+    }
   };
   let x = 0;
   items.forEach((item, i) => { if (item.after == null) { put(i, x); x += wide(i) + 40; } });

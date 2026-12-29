@@ -1,7 +1,7 @@
 {
-  "version": "0.26.0",
+  "version": "0.27.0",
   "needs": 1,
-  "notes": "Fixes from your last test. Captions appear while you speak. Say: Number the lines. Question 2, circle B. Synonym for a word in paragraph 2. Start a timer, and just Stop. What you look up, and the answer card, now stand beside the page.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.26.0.update",
-  "sha256": "631ab0fed65b374d1bcd72c8463d6779c8a9e672e7da880f9331b2606c8975cc"
+  "notes": "Mind maps and the other drawings have a new, professional look. Highlights, underlines, circles and notes are now drawn on the page as if by hand.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.27.0.update",
+  "sha256": "c049ad7215345b456d6b097747ec040aef856a9d38edc2beb7afaf715d606975"
 }

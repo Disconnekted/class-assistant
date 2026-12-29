@@ -1,7 +1,7 @@
 // Chooses the small picture beside some words on the board.
 import { PICTURES } from './pictures.mjs';
 
-const PLAIN = new Set('people person man woman day time water food place animal animals home house world fast slow person child children work big small eat drink go make good bad day night year air part'.split(' '));
+const PLAIN = new Set('people person man woman day time water food place animal animals home house world fast slow person child children work big small eat drink go make good bad day night year air part young old warm new fresh'.split(' '));
 const NOT = /\b(?:no|not|never|without|nothing|none|cannot|\w+n['’]t)\b/i;
 
 // "Rain falls", "plants store water" and "watch the video" are something you do, not autumn, a shop or a clock.
@@ -21,6 +21,8 @@ export function pictureFor(text, title = '') {
   const known = (word) => [word, word.replace(/ies$/, 'y'), word.replace(/es$/, ''), word.replace(/s$/, ''), word.replace(/ing$/, ''), word.replace(/ing$/, 'e'), word.replace(/(.)\1ing$/, '$1'), word.replace(/ed$/, ''), word.replace(/d$/, '')].map((form) => PICTURES[form]).find(Boolean);
   const used = title && title !== text ? pictureFor(title) : null;
   const pairs = words.slice(1).map((word, i) => PICTURES[`${words[i]} ${word}`]);
-  const found = [...pairs, ...words.filter((word) => word.length > 2 && !PLAIN.has(word)).map(known), ...words.filter((word) => PLAIN.has(word)).map(known)].filter(Boolean);
+  const clear = [...pairs, ...words.filter((word) => word.length > 2 && !PLAIN.has(word)).map(known)].filter(Boolean);
+  // A baby beside "young frog" would be wrong: the frog is what it is about, and the title has that already.
+  const found = clear.length ? clear : words.filter((word) => PLAIN.has(word)).map(known).filter(Boolean);
   return found.find((picture) => picture !== used) ?? (used ? null : found[0] ?? null);
 }

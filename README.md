@@ -26,6 +26,8 @@ A Windows app that keeps PDFs, marks them by hand, and carries out typed or spok
 - `help.mjs`: "What can I say?"; a test checks that the app understands every phrase on the list. `icons.mjs`: the pictures on the buttons, drawn for this app.
 - `src/listen-ahead.js`: works out the words during a pause, so that they are ready when it counts as the end. Short whole instructions don't wait for that.
 - `src/voice-gate.js`: silences chatter and raises a quiet voice, on the copy of the sound only. The app must never move the microphone level in Windows.
+- `src/renderer/hand.mjs`: new marks are drawn stroke by stroke, as with a pen. The marks themselves are kept at once.
+- `src/renderer/drawings.mjs`: the small pictures on the board, made by `tools/drawings.mjs` from Fluent Emoji.
 - `src/photo-check.js`: which photos a class of children may see; in doubt none. `tools/photo-words.mjs` builds its word list from WordNet.
 - `mistakes.mjs`: the "Mistake" button on each heard line; the reports stay in `mistakes.json` on the PC.
 - `scans.mjs`: reads scanned pages (kept in the library as `scans.json`). `answers.mjs`: finds a question and the space for its answer.
@@ -49,4 +51,4 @@ Speech: Parakeet TDT 0.6B v2 by NVIDIA (CC BY 4.0), run with sherpa-onnx (Apache
 Voice matching: WeSpeaker ResNet34-LM trained on VoxCeleb (CC BY 4.0).
 Meaning: all-MiniLM-L6-v2 and ms-marco-MiniLM-L-6-v2 (Apache 2.0), run with ONNX Runtime Web (MIT). Scanned pages: Tesseract with its English data (Apache 2.0).
 Drawings and simple meanings, if downloaded: Gemma 4 E2B by Google, packed by Unsloth (Apache 2.0), run with node-llama-cpp and llama.cpp (MIT).
-Grammar: compromise (MIT). Meanings and synonyms: WordNet, Princeton University (WordNet licence).
+Small pictures on the board: Fluent Emoji (flat), Microsoft (MIT). Grammar: compromise (MIT). Meanings and synonyms: WordNet, Princeton University (WordNet licence).

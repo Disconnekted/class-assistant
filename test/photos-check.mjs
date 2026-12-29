@@ -16,8 +16,8 @@ const photosAfterStart = async (steps) => {
   await t.openFile(book);
   if (steps) for (const said of steps) await t.hear(said); else await t.page.click('#show-board');
   await t.page.waitForTimeout(800);
-  const count = await t.page.locator('#board-sheet img').count();
-  shown = await t.page.locator('#board-sheet img').evaluateAll((all) => all.map((one) => `${one.closest('.box') ? 'box' : 'title'} ${one.src.length}`));
+  const count = await t.page.locator('#board-sheet img.photo').count();
+  shown = await t.page.locator('#board-sheet img.photo').evaluateAll((all) => all.map((one) => `${one.closest('.box') ? 'box' : 'title'} ${one.src.length}`));
   await t.shot(`photos-${count}`);
   await t.app.close();
   return count;

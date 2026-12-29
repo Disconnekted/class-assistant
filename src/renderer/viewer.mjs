@@ -1,6 +1,7 @@
 // Shows the pages of a PDF, drawing only the ones near the part being looked at.
 
 import * as pdfjs from '/node_modules/pdfjs-dist/build/pdf.min.mjs';
+import { draw } from './hand.mjs';
 import { drawMarks } from './marks.mjs';
 
 const PDFJS = '/node_modules/pdfjs-dist';
@@ -119,16 +120,18 @@ export class Viewer {
     this.holder.replaceChildren();
   }
 
-  showMarks(marks) {
+  /** @param plan when the strokes of new marks are drawn, from planStrokes */
+  showMarks(marks, plan) {
     const used = new Map();
     for (const mark of marks) for (const number of mark.boxes ? new Set(mark.boxes.map((b) => b.page)) : [mark.page]) {
       used.has(number) ? used.get(number).push(mark) : used.set(number, [mark]);
     }
     for (const page of this.pages) {
       if (!used.has(page.number) && !page.under.firstChild && !page.over.firstChild) continue;
-      const { under, over } = drawMarks(used.get(page.number) ?? [], page);
+      const { under, over, moves } = drawMarks(used.get(page.number) ?? [], page, plan);
       page.under.replaceChildren(...under);
       page.over.replaceChildren(...over);
+      for (const [element, stroke, how] of moves) draw(element, stroke, how, performance.now());
     }
   }
 

@@ -40,27 +40,34 @@ export function wrapNote(text, size, width) {
   return lines;
 }
 
-/** The shapes for one page, highlights apart because they go under the text. */
-export function drawMarks(marks, page) {
-  const under = [], over = [];
+/**
+ * The shapes for one page, highlights apart because they go under the text.
+ * @param plan when the strokes of new marks are drawn, from planStrokes. The caller starts `moves` once the shapes are on the page.
+ */
+export function drawMarks(marks, page, plan) {
+  const under = [], over = [], moves = [];
   const at = (point) => page.viewport.convertToViewportPoint(...point);
   for (const mark of marks) {
     if (!pagesOf(mark).includes(page.number)) continue;
-    const [firstUnder, firstOver] = [under.length, over.length];
+    const [firstUnder, firstOver] = [under.length, over.length], strokes = plan?.get(mark.id);
+    const move = (element, i, how) => { if (strokes?.[i]) moves.push([element, strokes[i], how]); };
     if (mark.type === 'highlight' || mark.type === 'underline') {
-      for (const { page: number, corners } of mark.boxes) {
+      for (const [i, { page: number, corners }] of mark.boxes.entries()) {
         if (number !== page.number) continue;
         const [tl, tr, bl, br] = corners;
         if (mark.type === 'highlight') under.push(shape('polygon', { points: [tl, tr, br, bl].map(at).join(' '), fill: mark.color }));
+        if (mark.type === 'highlight') move(under.at(-1), i, { type: 'highlight', from: at(tl), to: at(tr) });
         else {
           const [[x1, y1], [x2, y2]] = underlineOf(corners, mark.strike).map(at);
           over.push(shape('line', { x1, y1, x2, y2, stroke: mark.color, 'stroke-width': UNDERLINE }));
+          move(over.at(-1), i, { type: 'line' });
         }
       }
     } else if (mark.type === 'pen') {
       over.push(shape('polyline', {
         points: mark.points.map(at).join(' '), fill: 'none', stroke: mark.color, 'stroke-width': PEN, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
       }));
+      move(over.at(-1), 0, { type: 'line' });
     } else {
       const text = shape('text', { fill: mark.color, 'font-size': mark.size, 'font-family': 'Helvetica, Arial, sans-serif', 'data-note': mark.id });
       mark.lines.forEach((line, i) => {
@@ -69,11 +76,12 @@ export function drawMarks(marks, page) {
         text.append(row);
       });
       over.push(text);
+      move(text, 0, { type: 'note', lines: mark.lines });
     }
     if (mark.found) for (const element of under.slice(firstUnder)) element.classList.add('found', mark.found);
     if (mark.asking) for (const element of [...under.slice(firstUnder), ...over.slice(firstOver)]) element.classList.add('asking');
   }
-  return { under, over };
+  return { under, over, moves };
 }
 
 function nearLine([x, y], [x1, y1], [x2, y2], reach) {
