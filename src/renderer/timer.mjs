@@ -9,10 +9,14 @@ const END = '(?:[\\s,-]+(?:please|now|everyone|on\\s+the\\s+(?:clock|timer|scree
 const GIVE = new RegExp(`${START}(?:give\\s+(?:them|you(?:\\s+(?:all|guys))?|everyone|everybody|the\\s+(?:class|students|kids)|yourselves|us|each\\s+(?:group|team|pair))|you(?:[\'’]?(?:ve|ll))?\\s+(?:all\\s+|guys\\s+)?(?:have|get|got)(?:\\s+got)?|(?:set|start|put)\\s+(?:up\\s+|on\\s+)?(?:a|the|another)?\\s*(?:timer|countdown|clock|stopwatch)?(?:\\s+(?:for|to|of|at|with))?|timer(?:\\s+(?:for|of))?|count\\s+down(?:\\s+from)?)[\\s,:]+(?:(?:about|just|only|exactly|another(?!\\s+min)|a(?!\\s+(?:min|couple)))\\s+)?${LENGTH}${END}`, 'i');
 const SHORT = new RegExp(`${START}(?:a\\s+)?${LENGTH}[\\s-]+(?:timer|countdown)[\\s.!?]*$`, 'i');
 const MORE = new RegExp(`${START}(?:(?:add|give\\s+(?:them|you|us|everyone|everybody))\\s+(?:another\\s+(?!min))?${LENGTH}(?:\\s+more)?(?:\\s+(?:to\\s+(?:the\\s+)?(?:timer|clock|time|that|it)|please))?)[\\s.!?]*$`, 'i');
-const ON_TIMER = '\\s+(?:the|that|this|our)\\s+(?:timer|countdown|clock|stopwatch|stop\\s+watch)';
+const WATCH_NAME = '(?:stop|star|start|stock|top)\\s*-?\\s*watch'; // "star watch" is how it is often misheard
+const ON_TIMER = `\\s+(?:the|that|this|our)\\s+(?:timer|countdown|clock|${WATCH_NAME})`;
 const only = (body) => new RegExp(`${START}(?:${body})(?:[\\s,]+(?:please|now))?[\\s.!?]*$`, 'i');
 const STOP = only(`(?:stop|cancel|end|close|remove|hide|clear|turn\\s+off|finish)${ON_TIMER}|timer\\s+off|time[\'’]?s\\s+up`);
-const WATCH = only('(?:(?:start|open|set|use|begin|(?:show|give)(?:\\s+(?:me|us|them))?)\\s+(?:up\\s+)?(?:a|the|another)\\s+)?(?:stopwatch|stop\\s+watch)');
+const WATCH = only(`(?:(?:(?:start|open|set|use|begin|(?:show|give)(?:\\s+(?:me|us|them))?)\\s+(?:up\\s+)?(?:a|the|another)\\s+|the\\s+)?${WATCH_NAME}|(?:start|set|open|begin|run|use)\\s+(?:up\\s+)?(?:a|the|another)\\s+(?:timer|clock)|start\\s+timing(?:\\s+(?:them|us|this|it))?|time\\s+(?:them|us))`);
+const JUST_STOP = only('stop(?:\\s+(?:it|that|now|there|the\\s+time))?');
+const BARE = new RegExp(`${START}(?:for\\s+)?${LENGTH}[\\s.!?]*$`, 'i');
+const NAMED = new RegExp(WATCH_NAME, 'gi');
 const PAUSE = only(`(?:pause|hold|freeze)${ON_TIMER}`);
 const GO_ON = only(`(?:resume|continue|restart|unpause|start)${ON_TIMER}(?:\\s+again)?`);
 
@@ -23,20 +27,32 @@ function secondsOf({ half, min, plus, plus1, sec, only: seconds }) {
   return seconds ? number(seconds) : number(min) * 60 + (plus || plus1 ? 30 : 0) + (sec ? number(sec) : 0);
 }
 
-/** @returns {{do: 'start' | 'add', seconds: number} | {do: 'stop' | 'pause' | 'resume' | 'watch'} | null} */
-export function readTimer(text, { running = false, up = false } = {}) {
+/**
+ * `running`: a time is on the screen. `up`: it is the stopwatch. `fresh`: that has just begun. `alone`: nothing else is going on that "stop" could be for.
+ * @returns {{do: 'start' | 'add', seconds: number} | {do: 'stop' | 'pause' | 'resume' | 'watch'} | null}
+ */
+export function readTimer(text, { running = false, up = false, fresh = false, alone = true } = {}) {
   // "Open your books. You have five minutes to read it."
   const sentences = text.split(/(?<=[.!?])\s+/);
-  if (sentences.length > 1) return sentences.map((sentence) => readTimer(sentence, { running, up })).find(Boolean) ?? null;
+  if (sentences.length > 1) {
+    const wishes = sentences.map((sentence) => readTimer(sentence, { running, up, fresh, alone })), first = wishes.find(Boolean) ?? null;
+    if (first?.do !== 'watch') return first;
+    // "Set a timer. You have five minutes." or "Start a timer. Five minutes."
+    const length = sentences.slice(wishes.indexOf(first) + 1).map((sentence) => sentence.match(BARE)).find(Boolean);
+    return wishes.find((wish) => wish?.do === 'start') ?? (length ? { do: 'start', seconds: secondsOf(length.groups) } : first);
+  }
   if (running) {
-    if (!up && WATCH.test(text)) return { do: 'watch' };
-    if (up && /^\W*(?:stopwatch|stop\s+watch)\W*$/i.test(text)) return { do: 'stop' };
+    if (!up && WATCH.test(text) && !GO_ON.test(text.replace(NAMED, ' '))) return { do: 'watch' }; // "start the timer" goes on with the paused countdown
+    if (up && new RegExp(`^\\W*(?:the\\s+)?${WATCH_NAME}\\W*$`, 'i').test(text)) return { do: 'stop' }; // "stop the stopwatch", half heard
+    if (alone && JUST_STOP.test(text) && (up || !/\b(?:it|that)\b/i.test(text)) && !/\b(?:every(?:one|body)|class|guys)\b/i.test(text)) return { do: 'stop' };
     if (STOP.test(text)) return { do: 'stop' };
     if (PAUSE.test(text)) return { do: 'pause' };
     if (GO_ON.test(text)) return { do: 'resume' };
     const more = text.match(MORE);
     if (more && /\b(?:add|more|another)\b/i.test(text)) return { do: 'add', seconds: secondsOf(more.groups) };
   }
+  const length = up && fresh && text.match(BARE); // "Start a timer." "Five minutes."
+  if (length) return { do: 'start', seconds: secondsOf(length.groups) };
   if (WATCH.test(text)) return { do: 'watch' };
   const match = text.match(GIVE) ?? text.match(SHORT);
   const seconds = match && secondsOf(match.groups);
@@ -46,7 +62,7 @@ export function readTimer(text, { running = false, up = false } = {}) {
 const spell = (seconds) => { const m = Math.floor(seconds / 60), s = seconds % 60; return [m && `${m} minute${m === 1 ? '' : 's'}`, s && `${s} seconds`].filter(Boolean).join(' and '); };
 
 /** @param {{$: Function}} parts */
-export function createTimer({ $ }) {
+export function createTimer({ $, isAlone = () => true }) {
   let end = 0, left = 0, ticking = null, away = null, up = false; // `up`: a stopwatch, and `end` is when it began.
   // `left` holds the milliseconds that remain while it is paused
   const box = $('timer');
@@ -106,10 +122,11 @@ export function createTimer({ $ }) {
   $('timer-more').onclick = () => actions.add({ seconds: 60 });
   $('timer-close').onclick = close;
 
+  const state = () => ({ running: isOn(), up, fresh: up && !left && Date.now() - end < 12000, alone: isAlone() });
   return {
-    wants: (text) => Boolean(readTimer(text, { running: isOn(), up })),
+    wants: (text) => Boolean(readTimer(text, state())),
     watch: () => actions.watch(),
     /** Tries some words as something for the timer. Null if they are not. */
-    take(text) { const wish = readTimer(text, { running: isOn(), up }); return wish && { done: true, message: actions[wish.do](wish) }; },
+    take(text) { const wish = readTimer(text, state()); return wish && { done: true, message: actions[wish.do](wish) }; },
   };
 }

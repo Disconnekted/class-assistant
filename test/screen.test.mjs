@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseInstruction } from '../src/renderer/command.mjs';
-import { readingTime, readScreen, splitScreen } from '../src/renderer/screen.mjs';
+import { joinCaption, readingTime, readScreen, splitScreen } from '../src/renderer/screen.mjs';
 import { readTimer } from '../src/renderer/timer.mjs';
 
 test('hides and shows the screen', () => {
@@ -33,4 +33,10 @@ test('looks up what was marked last, but not for students', () => {
   assert.deepEqual(act('Look that up.'), [['lookup', 'that']]);
   assert.deepEqual(act('Circle volcano and look it up.').map(([action]) => action), ['mark', 'lookup']);
   for (const said of ['Read the word and look it up.', 'Can you look it up?', 'Write a note: read the word and look it up.', 'Look it up in your dictionary.', 'You can look it up.', 'Everyone, look it up.']) assert.ok(!act(said).some(([action]) => action === 'lookup'), said);
+});
+
+test('a running caption keeps growing, and loses its oldest words when it is very long', () => {
+  assert.equal(joinCaption('Good morning.', 'Open your books'), 'Good morning. Open your books');
+  const long = Array.from({ length: 170 }, (_, i) => `w${i}`).join(' ');
+  assert.ok(joinCaption(long, 'end').endsWith('w169 end') && joinCaption(long, 'end').split(' ').length === 80);
 });

@@ -166,7 +166,11 @@ polygon.found { fill: #ff9632; fill-opacity: 0.55; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips button { min-height: 0; padding: 3px 9px; }
 
-body.class-view :is(header, #toolbar, #panel, #find) { display: none; }
+body.class-view :is(header, #toolbar, #find), body.class-view:not([data-aside]) #panel { display: none; }
+/* What was looked up is for the class too, in letters that can be read from the back. */
+body.class-view[data-aside="lookup"] #panel > section:not(#lookup), body.class-view[data-aside="word"] #panel > section:not(#word) { display: none; }
+body.class-view #panel { width: min(460px, 34vw); font-size: 21px; line-height: 1.4; }
+body.class-view #panel h2 { font-size: 28px; }
 body.class-view footer { position: absolute; left: -9999px; }
 body.class-view #ask { position: fixed; left: 50%; bottom: 74px; z-index: 8; margin: 0; transform: translateX(-50%); border-radius: 8px; box-shadow: 0 2px 12px rgb(0 0 0 / 30%); }
 #class-bar { position: fixed; right: 18px; bottom: 16px; z-index: 4; display: flex; align-items: center; gap: 10px; max-width: 80vw; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bar); opacity: 0.35; transition: opacity 0.2s; }
@@ -215,7 +219,9 @@ body.class-view #board-bar { display: none; }
 #cover { position: fixed; inset: 0; z-index: 20; display: flex; align-items: flex-end; justify-content: center; background: #14181d; }
 #cover[hidden] { display: none; }
 #cover p { margin: 0 0 24px; font-size: 14px; color: #6d7681; }
-#captions { position: fixed; left: 50%; bottom: 124px; z-index: 5; width: max-content; max-width: min(1300px, 88vw); box-sizing: border-box; padding: 10px 24px 12px; transform: translateX(-50%); border-radius: 12px; font-size: clamp(24px, 2.3vw, 44px); font-weight: 600; line-height: 1.35; text-align: center; text-wrap: balance; color: #fff; background: rgb(15 20 25 / 86%); pointer-events: none; }
+#captions { position: fixed; left: 50%; bottom: 124px; z-index: 5; width: max-content; max-width: min(1300px, 88vw); box-sizing: border-box; padding: 10px 24px 12px; transform: translateX(-50%); border-radius: 12px; font-size: clamp(24px, 2.3vw, 44px); font-weight: 600; line-height: 1.35; color: #fff; background: rgb(15 20 25 / 86%); pointer-events: none; }
+/* The newest three lines: the words stand on the bottom edge, and what is above it is cut off. */
+#captions > span { display: flex; align-items: flex-end; max-height: 4.05em; overflow: hidden; }
 body.class-view #captions { bottom: 72px; }
 #timer { position: fixed; right: 24px; bottom: 128px; cursor: move; z-index: 6; padding: 10px 20px 12px; text-align: center; border: 1px solid var(--line); border-radius: 12px; background: var(--bar); box-shadow: 0 3px 16px rgb(0 0 0 / 25%); }
 body.class-view #timer:not([style]) { top: 20px; bottom: auto; }
@@ -260,6 +266,11 @@ body.with-captions :is(#card, #reading, #timer):not([style]) { bottom: 270px; }
 body.with-captions.class-view :is(#card, #reading):not([style]) { bottom: 220px; }
 body.with-captions.class-view #timer:not([style]) { bottom: auto; }
 body.with-captions #card { max-height: calc(100vh - 290px); }
+#card.docked { position: static; flex: 0 0 clamp(300px, 31vw, 560px); align-self: stretch; width: auto; max-height: none; transform: none; cursor: auto; border-width: 0 0 0 1px; border-radius: 0; box-shadow: none; }
+#card.docked #card-title { font-size: 26px; }
+#card.docked #card-options { grid-template-columns: 1fr; }
+#card.docked :is(#card-options button, #card-answer) { font-size: 21px; }
+body.with-captions #card.docked { max-height: none; }
 @keyframes card { from { opacity: 0; } }
 #card-top { display: flex; align-items: center; gap: 12px; color: var(--muted); }
 #card-label { flex: 1; font-weight: 600; }

@@ -30,6 +30,8 @@ const ADVICE = /\b(?:you|we|they|people|students|children|parents|teachers|schoo
 const ENUMERATES = /^\W*(?:first(?:ly|\s+of\s+all)?|second(?:ly)?|third(?:ly)?|fourth(?:ly)?|to\s+begin\s+with|(?:one|another|the\s+(?:first|second|third|next|last|final|main|other))\s+(?:\p{L}+\s+)?(?:reason|advantage|benefit|problem|point|argument)|in\s+addition|additionally|moreover|furthermore|besides|finally|lastly|also)\b/iu;
 const ANNOUNCES = /\b(?:there\s+are|here\s+are|for)\s+(?:\p{L}+\s+)?(?:reasons|causes|advantages|benefits|ways|problems)\b[^,]*[.:]$/iu;
 const BECAUSE = /\b(?:because(?:\s+of)?|due\s+to|the\s+reason\s+(?:is|was|for)|that\s+is\s+why|this\s+is\s+why|thanks\s+to)\b/i;
+const COUNTS = /^\W*(?:first|second|third|fourth|to\s+begin\s+with|(?:one|another|the\s+(?:first|second|third|next|last|final|main|other))\s+(?:\p{L}+\s+)?(?:reason|advantage|benefit|problem|point|argument))/iu;
+const FOLLOWS = /^\W*(?:because\s+of\s+(?:this|that|these|it)|due\s+to\s+(?:this|that)|(?:that|this)\s+is\s+why|thanks\s+to\s+(?:this|that))\b/i; // what comes of a reason
 const RESULT = /^\W*(?:therefore|as\s+a\s+result|consequently|thus|hence|for\s+(?:this|that)\s+reason|so|that\s+is\s+why|this\s+is\s+why)\b[\s,]*/i;
 
 /** Sentences that a kind names. `list` has the sentences of the passage, each {start, end, words, block}. */
@@ -40,7 +42,10 @@ const SENTENCES = {
     list.forEach((one, i) => {
       if (ANNOUNCES.test(one.words)) for (let next = i + 1; list[next]?.block === one.block; next += 1) told.push(list[next]);
     });
-    return list.filter((one) => told.includes(one) || (!ANNOUNCES.test(one.words) && (BECAUSE.test(one.words) || ENUMERATES.test(one.words))));
+    const may = list.filter(({ words }) => !ANNOUNCES.test(words) && !/\?["”’)]*$/.test(words) && !FOLLOWS.test(words));
+    // "First, ... Second, ..." are the reasons. The claim that they are for often has a "because" too, and isn't one of them.
+    const counted = may.filter(({ words }) => ENUMERATES.test(words)), clear = counted.filter(({ words }) => COUNTS.test(words));
+    return list.filter((one) => told.includes(one) || (clear.length > 1 ? counted : may).includes(one) && (clear.length > 1 || BECAUSE.test(one.words) || counted.includes(one)));
   },
   opinions: (list) => list.filter(({ words }) => OPINION.test(words)),
   writer: (list) => { for (const pattern of OWN_OPINION) { const found = list.filter(({ words }) => pattern.test(words) && !/^\W*(?:some|other|many)\s/i.test(words)); if (found.length) return found.slice(0, 1); } return []; },

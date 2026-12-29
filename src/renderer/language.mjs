@@ -1,6 +1,8 @@
 // Understands talk about words and grammar: "a synonym for leapt is jumped", "underline all the verbs",
 // "find a word that means wet", "the main idea of paragraph two is that frogs adapt".
 
+import { splitPosition } from './positions.mjs';
+
 const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
 const NUMBERS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 const ORDINAL = `(?:${ORDINALS.join('|')}|last)`;
@@ -146,6 +148,13 @@ export function readWordTalk(sentence, { spoken = false } = {}) {
     return a && b && !NOT_WORDS.test(b) && !NOT_WORDS.test(a.split(/\s+/)[0]) && a.split(/\s+/).length <= 4 && b.split(/\s+/).length <= 8 ? { action: 'meaning', word: a, text: b, sign } : null;
   };
   let match;
+
+  // "Synonym for solve in paragraph two"
+  if (/\b(?:synonyms?|antonyms?|opposites?|words?|meaning|definition|mean)\b/i.test(text)) {
+    const split = splitPosition(text.replace(/\?+$/, ''));
+    const asked = split?.words && split.places.length === 1 && /^[\s,]+(?:in|on|of|from)\b/i.test(text.slice(split.words.length)) && readWordTalk(`${split.words}${asks ? '?' : ''}`, { spoken });
+    if (asked?.action === 'define' && asked.word) return { ...asked, within: split.places[0] };
+  }
 
   if (/^\W*(?:\w+[\s,]+){0,6}?(?:cross|highlight|underline|circle|mark|draw|write|put|delete|remove)\b/i.test(text) && !/\bdown$/i.test(text) && !/\bwrite\b.+\b(?:above|over|on\s+top\s+of)\b/i.test(text)) return null; // read elsewhere
   // Questions and requests

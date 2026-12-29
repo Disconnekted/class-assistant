@@ -11,7 +11,7 @@ const CHOICES = 4;
 export function draggable(box) {
   addEventListener('resize', () => box.removeAttribute('style')); // or it could be left outside a smaller window
   box.addEventListener('pointerdown', (event) => {
-    if (event.button || event.target.closest('button, input, textarea')) return;
+    if (event.button || box.classList.contains('docked') || event.target.closest('button, input, textarea')) return;
     const from = box.getBoundingClientRect(), x = event.clientX - from.left, y = event.clientY - from.top;
     box.setPointerCapture(event.pointerId);
     const move = (at) => {
@@ -29,10 +29,10 @@ export function draggable(box) {
  *   write(sentences: string[], some: (made: object[]) => void): Promise<{question, answer, sentence}[]>, gaps(sentences): Promise<{question, answer, sentence}[]>,
  *   words(): AsyncGenerator<{word, meaning} | {others: string[]}>, printed(): AsyncGenerator<{question, choices?: string[], answer: string, place}>, point(sentence | null): void}} app
  */
-export function createActivities({ $, desktop, say, warn, open, classId, passage, write, gaps, words, printed, point }) {
+export function createActivities({ $, desktop, say, warn, open, classId, passage, write, gaps, words, printed, point, onDock = () => {} }) {
   const card = $('card');
   let deck = null; // {kind: 'ask' | 'quiz' | 'pick' | 'groups', items, index, shown}
-  let run = 0;
+  let run = 0, docked = false;
   let all = {}; // {[class]: {names: string[], away: string[]}}
   let had = {}; // {[class]: names that had a turn}
   const ready = desktop.students.read().then((saved) => { all = saved; }).catch(() => {});
@@ -42,12 +42,16 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
   const here = () => { const { names, away } = mine(); return names.filter((name) => !away.includes(name)); };
   const keep = (change, id = classId()) => { all = { ...all, [id]: { ...mine(id), ...change, day: today() } }; desktop.students.write(all).catch(() => warn("I couldn't save the names.")); };
 
+  /** A card about the passage stands beside the page, because the class has to read both. */
+  function dock(yes) { if (card.classList.toggle('docked', yes) !== docked) { docked = yes; onDock(); } }
+
   function close() {
     run += 1;
     if (deck) point(null);
     deck = null;
     card.hidden = true;
     card.removeAttribute('style');
+    dock(false);
   }
 
   function show(next) {
@@ -55,6 +59,7 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
     deck = next;
     card.hidden = false;
     card.dataset.kind = next.kind;
+    dock(['ask', 'quiz', 'check'].includes(next.kind));
     draw();
   }
 

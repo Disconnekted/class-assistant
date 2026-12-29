@@ -42,6 +42,14 @@ class ListenAhead {
     return (this.ready = { start: this.start, samples, result: this.work(samples) });
   }
 
+  /** The stretch of speech that is not over yet, or null. */
+  soFar() {
+    if (this.start === null) return null;
+    const from = this.count - this.frames.length * FRAME, all = new Float32Array(this.frames.length * FRAME);
+    this.frames.forEach((one, i) => all.set(one, i * FRAME));
+    return all.subarray(Math.max(0, this.start - from));
+  }
+
   /** What was made of a finished stretch of speech, if it is the one that was worked out. */
   take(start) {
     const { ready } = this;

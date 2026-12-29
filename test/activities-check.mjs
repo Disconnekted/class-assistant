@@ -37,7 +37,7 @@ assert.ok(answer.length > 1 && !(await text('card-title')).includes(answer));
 assert.equal((await t.marks()).length, marksBefore, 'showing where the answer is leaves no mark');
 assert.ok(await t.count('polygon.found') > 0, 'the sentence is shown on the page');
 await page.waitForTimeout(900);
-assert.ok(await page.evaluate(() => { const box = document.querySelector('polygon.found').getBoundingClientRect(); return box.top > document.querySelector('#viewer').getBoundingClientRect().top && box.bottom < document.querySelector('#card').getBoundingClientRect().top; }), 'the card does not cover it');
+assert.ok(await page.evaluate(() => { const box = document.querySelector('polygon.found').getBoundingClientRect(); return box.top > document.querySelector('#viewer').getBoundingClientRect().top && box.right <= document.querySelector('#card').getBoundingClientRect().left && box.bottom < innerHeight; }), 'the card does not cover it');
 await t.shot('activity-gap');
 await t.hear('Close the question.');
 assert.equal(await open(), false);

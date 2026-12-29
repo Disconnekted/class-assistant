@@ -144,3 +144,17 @@ test('misheard words at the end are left out', () => {
   assert.equal(results('Okay class on page one please highlight photosynthesis in the brain.', { spoken: true })[0].texts[0], 'Photo-\nsynthesis');
   assert.equal(results('highlight the volcano erupted at midnight and nobody saw it', { spoken: true })[0], null);
 });
+
+test('choices of a question, also half heard', () => {
+  const read = (said) => { const { commands: [one] } = parseInstruction(said, { spoken: true }); return one?.action === 'answer' ? [one.number, one.text, one.style] : null; };
+  for (const said of ['Question two, circle B.', 'Circle B in question two.', 'Question two. Circle the letter B.', 'Question to circle be.', 'Okay, question 2, the answer is B.']) assert.deepEqual(read(said), [2, 'B', 'circle'], said);
+  assert.deepEqual(read('Question to answer is A.'), [2, 'A', 'circle']);
+  assert.deepEqual(read('Highlight C in question four.'), [4, 'C', 'highlight']);
+  assert.deepEqual(read('Circle B.'), [null, 'B', 'circle']);
+  const order = (said) => parseInstruction(said, { spoken: true }).commands.map(({ action }) => action);
+  assert.deepEqual(order('Go to page two. Question two, circle B.'), ['page', 'answer']);
+  assert.deepEqual(order('Go to page two. Question two. Circle B. Underline the title.'), ['page', 'answer', 'mark']);
+  assert.deepEqual(order('Delete that. Question two, circle C.'), ['erase', 'answer']);
+  for (const said of ['Now write the main idea.', "Let's write down the main idea.", 'Can you see everything?']) assert.ok(order(said).every((action) => action === 'ignore'), said);
+  for (const said of ['Pick a.', 'Can you choose B?', 'Everyone, choose A.', 'Circle a frog sat on a stone.', 'The question to answer is number three.', 'Circle the word be careful.']) assert.equal(read(said), null, said);
+});

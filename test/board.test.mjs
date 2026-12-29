@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import nlp from 'compromise';
 import { layOut } from '../src/renderer/board-layout.mjs';
-import { readBoardTalk, readIdea } from '../src/renderer/board-talk.mjs';
+import { readBoardTalk, readIdea, sentenceIdeas } from '../src/renderer/board-talk.mjs';
 import { explain } from '../src/renderer/explain.mjs';
 import { pictureFor } from '../src/renderer/picture-for.mjs';
 import { PICTURES } from '../src/renderer/pictures.mjs';
@@ -79,4 +79,10 @@ test('small pictures fit the meaning, and Windows 10 can draw them', () => {
   // These came with emoji version 13 and later: an empty box on Windows 10.
   const drawn = Object.values(PICTURES).join('');
   for (const box of ['🪴', '🪨', '🪵', '🪺', '🪽', '🫁', '🫓', '🫧', '🧑‍🎓', '🧑‍🏫']) assert.ok(!drawn.includes(box), box);
+});
+
+test('sentences read from the page become short ideas', () => {
+  assert.deepEqual(sentenceIdeas('First, on a trip, you are the leader. You choose the road, and you decide where to sleep at night. Why?', { read: true }), ['you are the leader', 'You choose the road']);
+  assert.ok(sentenceIdeas("First, on a trip you're the leader."));
+  for (const said of ['You choose the road.', 'First, open your books.', 'Then we go home.', 'First, talk to your partner.', 'Next one is Junho.', 'Next, I will call a student.', 'Finally, you are ready.', 'Next, Mina.']) assert.equal(sentenceIdeas(said), null, said);
 });

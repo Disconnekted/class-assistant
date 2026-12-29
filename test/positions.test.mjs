@@ -60,7 +60,10 @@ test('poems, talk and bullets still count as paragraphs', () => {
 
 test('notes: where they go, and what is only talk', () => {
   const note = (text) => { const { action, ...rest } = parseInstruction(text, { spoken: true }).commands[0] ?? {}; return action === 'note' ? rest : action ?? null; };
-  for (const said of ['Make a note.', 'Can you make a note here?', 'Make a note at the top.', 'Make a note in the margin please.']) assert.deepEqual(note(said), { blank: true });
+  for (const said of ['Make a note.', 'Can you make a note here?', 'Make a note in the margin please.']) assert.deepEqual(note(said), { blank: true });
+  assert.deepEqual(note('Make a note at the top.'), { side: 'top', blank: true });
+  for (const said of ['Make a note at the top of the page. Check your spelling.', 'Make a note, check your spelling, at the top of the page.']) assert.equal(note(said).side, 'top', said);
+  assert.equal(note('Make a note: the top of the mountain is cold').text, 'the top of the mountain is cold');
   assert.deepEqual(note('Make a note above the word often.'), { anchor: 'often', blank: true, above: true });
   assert.deepEqual(note('Make a note next to it please.'), { anchor: 'it', blank: true });
   assert.deepEqual(note('Make a note next to theory, important idea.'), { anchor: 'theory', text: 'important idea' });

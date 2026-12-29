@@ -9,7 +9,7 @@ export class Listener {
   #microphone = null;
   #turn = 0; // one more for each start, so that a microphone that opens late is let go
 
-  /** @param events {onState(state), onLevel(0 to 1), onSpeaking(yes), onHeard({id, text, teacher}), onLearning(part), onLearned(voice), onCorrected({id, voice, usual, ease}), onProgress({step, part}), onFetched(), onProblem(text)} */
+  /** @param events {onState(state), onLevel(0 to 1), onSpeaking(yes), onHeard({id, text, teacher}), onCaption(the teacher's words so far), onLearning(part), onLearned(voice), onCorrected({id, voice, usual, ease}), onProgress({step, part}), onFetched(), onProblem(text)} */
   constructor(events) {
     this.events = events;
     speech.onMessage((message) => this.#receive(message));
@@ -63,6 +63,7 @@ export class Listener {
     if (message.type === 'ready' && this.state === 'starting') this.#open();
     else if (message.type === 'speaking') events.onSpeaking(message.value);
     else if (message.type === 'heard') events.onHeard(message);
+    else if (message.type === 'caption') events.onCaption(message.text);
     else if (message.type === 'learning') events.onLearning(message.part);
     else if (message.type === 'learned') events.onLearned(message.voice);
     else if (message.type === 'corrected') events.onCorrected(message.teacher);

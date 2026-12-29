@@ -166,7 +166,9 @@ export class Viewer {
     return corners.every(([x, y]) => x >= Math.min(...all.map(([a]) => a)) - 8 && x <= Math.max(...all.map(([a]) => a)) + 8 && y >= Math.min(...all.map(([, b]) => b)) - 8 && y <= Math.max(...all.map(([, b]) => b)) + 8);
   }
 
-  zoom(factor) {
+  /** `itself`: the app makes room, so the size that the teacher chose comes back afterwards. */
+  zoom(factor, itself = false) {
+    if (!itself) this.usual = null;
     this.turning = null;
     const { scroller } = this;
     const middle = (scroller.scrollTop + scroller.clientHeight / 2) / scroller.scrollHeight;
@@ -193,7 +195,7 @@ export class Viewer {
 
   /** Makes the pages as wide as the screen allows, for reading from the back of a room. */
   fillWidth() {
-    this.zoom(this.#room() / this.#widest() / this.scale);
+    this.zoom(this.#room() / this.#widest() / this.scale, true);
   }
 
   /** Makes room for the board, and goes back to the old size when it closes. */
@@ -204,7 +206,7 @@ export class Viewer {
     const { scroller } = this;
     const page = this.pages[this.pageInView() - 1].element;
     const part = (scroller.scrollTop - page.offsetTop) / page.offsetHeight;
-    if (open) { this.usual ??= this.scale; this.fit(); } else if (this.usual) { this.zoom(this.usual / this.scale); this.usual = null; }
+    if (this.usual || open) { this.usual ??= this.scale; const { usual } = this; if (usual !== this.scale) this.zoom(usual / this.scale, true); this.fit(); if (!open) this.usual = null; }
     scroller.scrollTop = page.offsetTop + part * page.offsetHeight;
   }
 
@@ -212,7 +214,7 @@ export class Viewer {
   fit() {
     const widest = this.#widest() * this.scale;
     const room = this.#room();
-    if (widest > room) this.zoom(room / widest);
+    if (widest > room) this.zoom(room / widest, true);
   }
 
   pageInView() {

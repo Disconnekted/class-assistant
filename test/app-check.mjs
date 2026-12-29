@@ -298,7 +298,7 @@ if (process.argv[1] === import.meta.filename) {
   for (const sheet of sheets) {
     await t.openFile(sheet);
     await t.say('Write metamorphosis in question 1', /Wrote “metamorphosis” for question 1/);
-    await t.say('The answer to question 2 is B', /Marked choice B/);
+    await t.say('The answer to question 2 is B', /Circled choice B/);
     await t.say('Number five a is gills', /question 5a on page 1/);
     await t.say('Write gills in question 5a', /question 5a on page 1/);
     await t.say('Write lungs in question 5a', /question 5a on page 1/);

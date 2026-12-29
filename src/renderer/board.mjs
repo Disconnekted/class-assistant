@@ -4,7 +4,7 @@ import { explain, shorten, titleFrom } from './explain.mjs';
 import { aiIsOn, aiIsSlow, askDrawing, onAi, warmAi } from './ai.mjs';
 import { checkDrawing, looksLikeComparison } from './ai-check.mjs';
 import { layOut } from './board-layout.mjs';
-import { isStop, readBoardTalk, readContinue, readIdea, readQuestion } from './board-talk.mjs';
+import { isStop, readBoardTalk, readContinue, readIdea, readQuestion, sentenceIdeas } from './board-talk.mjs';
 import { isManaging } from './talk.mjs';
 import { pictureFor } from './picture-for.mjs';
 
@@ -408,9 +408,12 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
       if (!spoken && talk.do === 'explain' && !talk.topic && !talk.said) talk.said = '';
       return actions[talk.do](talk);
     }
+    // "First, in a game, you are the hero..." read from the book belongs on the map that is being made.
+    const ofPage = busy === 'brainstorm' && spoken && isReading(text) && sentenceIdeas(text, { read: true });
+    if (ofPage) { lastWord = Date.now(); return add(ofPage); }
     if (!busy || isInstruction(text)) return null;
     if (busy === 'explain') return hear(text);
-    const ideas = readIdea(text);
+    const ideas = readIdea(text) ?? sentenceIdeas(text);
     lastWord = Date.now();
     return ideas && add(ideas);
   }

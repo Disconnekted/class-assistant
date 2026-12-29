@@ -15,3 +15,16 @@ test('changes a timer that runs', () => {
 test('talk about time starts nothing', () => {
   for (const text of ['We have five minutes left.', 'You have five minutes until the break.', 'The bus takes five minutes.', 'You have one minute left.', 'It took ten minutes to walk there.', 'You have to walk for ten minutes.', 'Add a minute.', 'Stop the timer.', 'Give them back.', 'You had five minutes.']) assert.equal(readTimer(text), null, text);
 });
+
+test('“stop” is enough for a running clock, and a timer without a length is a stopwatch', () => {
+  assert.deepEqual(readTimer('Start a timer.'), { do: 'watch' });
+  assert.deepEqual(readTimer('Five minutes.', { running: true, up: true, fresh: true }), { do: 'start', seconds: 300 });
+  assert.equal(readTimer('Five minutes.', { running: true, up: true }), null);
+  for (const said of ['Stop.', 'Okay, stop it.', 'Stop the Star Watch.', 'The stopwatch.']) assert.deepEqual(readTimer(said, { running: true, up: true }), { do: 'stop' }, said);
+  assert.equal(readTimer('Stop.', { running: true, up: true, alone: false }), null, 'it ends the mind map first');
+  for (const said of ['Set a timer. You have five minutes.', 'Start a timer. Five minutes.']) assert.deepEqual(readTimer(said), { do: 'start', seconds: 300 }, said);
+  for (const said of ['Start the timer.', 'Start the clock.']) assert.deepEqual(readTimer(said, { running: true }), { do: 'resume' }, said);
+  assert.deepEqual(readTimer('Start the stopwatch.', { running: true }), { do: 'watch' });
+  for (const said of ['Everyone, finish.', 'Finish it.', 'Stop it.', 'Everyone, stop.']) assert.equal(readTimer(said, { running: true }), null, said);
+  for (const said of ['Stop.', 'Stop talking.', 'Stop the Star Watch.', 'Watch the video.']) assert.equal(readTimer(said), null, said);
+});

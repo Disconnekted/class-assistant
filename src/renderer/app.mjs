@@ -12,7 +12,7 @@ import { createHelp, example, wantsHelp } from './help.mjs';
 import { createPrep, readPrepWish } from './prep.mjs';
 import { createMistakes } from './mistakes.mjs';
 import { createClasses } from './classes.mjs';
-import { COLORS, parseInstruction, readNote, NOTE_IS, readPiece } from './command.mjs';
+import { COLORS, parseInstruction, readChoice, readNote, NOTE_IS, readPiece } from './command.mjs';
 import { NUMBER, ORDINALS, toNumber } from './numbers.mjs';
 import { History } from './history.mjs';
 import { findGrammar, namesIn, wordForms } from './language.mjs';
@@ -23,7 +23,7 @@ import { findBestReading, findPlace, findText, mostOfSentence, normalize, paragr
 import { MeaningFinder } from './meaning.mjs';
 import { readVocabulary } from './vocabulary.mjs';
 import { boxesFor, nameOfPage, pagesNamed, readText, textRightEdge } from './pdf-text.mjs';
-import { countedParagraphs, TASK, placesAt, neighbour, sectionsOf, titleOf, unitsOf } from './places.mjs';
+import { countedParagraphs, linesOf, TASK, placesAt, neighbour, sectionsOf, titleOf, unitsOf } from './places.mjs';
 import { openReader, pagesWithoutText, readScan } from './scans.mjs';
 import { createTaskList } from './task-list.mjs';
 import { addTools, placeAbove, placeFree, placeHeading, placeNote } from './tools.mjs';
@@ -151,7 +151,7 @@ async function openPdf({ id, name, bytes, classId, marks: saved = [], page = 1 }
   resting = warm = false;
   trail = [];
   jumped = false;
-  marked = waitingNote = null;
+  marked = waitingNote = lastQuestion = null;
   talked = [];
   board.leave();
   reader.forget();
@@ -452,6 +452,8 @@ const actions = {
     const boxes = places.flatMap((place) => boxesFor(read, place));
     viewer.reveal(boxes[0]);
     viewer.light(boxes);
+    const asked = command.place?.question?.number ?? command.number;
+    if (asked) lastQuestion = { number: asked, page: boxes[0].page, time: Date.now() };
     return { done: true, message: 'The rest of the page is dim. Say “show the whole page” to end it.' };
   },
   async unfocus() { return viewer.light(null) ? { done: true, message: 'Showing the whole page.' } : { ignore: true, message: '' }; },
@@ -570,31 +572,35 @@ const actions = {
   },
 
   /** Writes 1, 2, 3 in the margin beside the paragraphs, so that students find them. */
-  async number() {
+  async number({ lines: byLine }) {
     const { read } = current, page = viewer.pageInView(), shown = viewer.pages[page - 1];
+    if (byLine) return numberLines(read, page, shown);
     const blocks = countedParagraphs(read.text, read.pages[page - 1]).map((block, i) => ({ ...block, count: i + 1 })).filter(({ start, end }) => !isExercise(read.text.slice(start, end))); // the same numbers as "paragraph two" has
     const by = (i) => `number:${page}:${i}`;
     if (blocks.length < 2) return { message: 'I need a page with a few paragraphs for that.' };
     if (marks.some((mark) => mark.by === by(0))) return { done: true, message: 'The paragraphs already have numbers.' };
+    const edgeOf = leftEdges(read, page, shown);
     const made = blocks.map((block, i) => {
       const [box] = boxesFor(read, block), size = 13;
-      const points = box.corners.map((corner) => shown.viewport.convertToViewportPoint(...corner)), left = Math.min(...boxesFor(read, block).filter((one) => one.page === page).map(({ corners }) => Math.min(...corners.map((corner) => shown.viewport.convertToViewportPoint(...corner)[0]))));
+      const points = box.corners.map((corner) => shown.viewport.convertToViewportPoint(...corner)), left = edgeOf(block);
       const top = Math.min(...points.map(([, y]) => y)), text = String(block.count);
-      return { id: newId(), type: 'note', page, x: Math.max(2, left - 10 - size * 0.62 * text.length), y: top - 1, size, text, lines: [text], color: INKS[colors.note], by: by(i) };
+      return { id: newId(), type: 'note', page, x: Math.max(2, left - (marks.some((mark) => mark.by === `line:${page}:0`) ? 26 : 10) - size * 0.62 * text.length), y: top - 1, size, text, lines: [text], color: INKS[colors.note], by: by(i) };
     });
     change([...marks, ...made], '', 'the paragraph numbers');
     return { done: true, message: `Numbered ${plural(blocks.length, 'paragraph')}.` };
   },
 
   /** Writes the main idea beside one paragraph, or beside each of them, in the AI model's own easy words. */
-  async gist({ all, list, anchor, page: named }) {
+  async gist({ all, list, anchor, page: named, bare }) {
     const doc = current, { read } = doc, page = named ? pagesNamed(read, named)[0] : viewer.pageInView();
     if (!aiIsOn()) return { message: 'Only the AI model on this computer can write a main idea. “Highlight the main ideas” works without it.' };
     if (!page || !read.pages[page - 1]) return { message: `I couldn't find page ${named}.` };
     const textOf = ({ start, end }) => read.text.slice(start, end).replace(/\s+/g, ' ');
     const counted = countedParagraphs(read.text, read.pages[page - 1]).map((range, i) => ({ ...range, number: i + 1 }));
     let wanted;
-    if (all) wanted = counted.filter((range) => isPassage(textOf(range)) && textOf(range).split(' ').length >= 15);
+    const about = bare && talkedAbout?.page === page && Date.now() - talkedAbout.time < 180000 && counted[talkedAbout.index]; // "Write the main idea" of the paragraph talked about, or else of each
+    if (about) wanted = [about];
+    else if (all) wanted = counted.filter((range) => isPassage(textOf(range)) && textOf(range).split(' ').length >= 15);
     else if (list) { wanted = counted.filter(({ number }) => list.includes(number)); if (wanted.length < list.length) return { message: `This page has only ${plural(counted.length, 'paragraph')}.` }; } else {
       const one = await holding(read, anchorPlace(read, anchor, true));
       wanted = one ? [counted.find(({ start, end }) => one.start >= start && one.start < end) ?? one] : [];
@@ -706,10 +712,10 @@ const actions = {
     return { done: true, message };
   },
 
-  async define({ word, opposite, write, spoken }) {
+  async define({ word, opposite, write, spoken, within }) {
     if (!word && spoken && (Date.now() - markedAt > 120000 || !lastMarked() || !pagesOf(lastMarked()).includes(viewer.pageInView()))) return { ignore: true, message: '' };
     word ??= marks.findLast((mark) => mark.boxes && mark.text && mark.text.trim().split(/\s+/).length <= 2)?.text.trim().replace(/[.,!?;:]+$/, '');
-    return word ? showWord(word, opposite, write) : { ignore: spoken, message: 'Tell me which word.' };
+    return word ? showWord(word, opposite, write, within) : { ignore: spoken, message: 'Tell me which word.' };
   },
 
   async mainIdea({ text, scope }) {
@@ -736,9 +742,15 @@ const actions = {
 
   async another() { return choice ? (useNext(), { done: true, again: true, message: $('message').textContent }) : { ignore: true, message: '' }; },
 
-  async answer({ number, part, text, page, said, guess, called, before: earlier }) {
+  async answer({ number, part, text, page, said, guess, called, style = 'circle', onlyChoice, before: earlier }) {
     const { read } = current;
     if (said) text = earlier;
+    if (number === null) {
+      const recent = lastQuestion && Date.now() - lastQuestion.time < 180000 && viewer.pagesShown().includes(lastQuestion.page);
+      const only = questionsIn(read).filter((question) => question.page === viewer.pageInView() && choiceIn(read, question, text));
+      if (!recent && only.length !== 1) return { message: only.length ? `Which question? Say “Question two, circle ${text}”.` : `I see no questions with a choice ${text} on this page.` };
+      number = recent ? lastQuestion.number : only[0].number;
+    }
     if (!text) return { message: "I didn't catch what to write." };
     const name = `question ${number}${part ?? ''}`;
     const allowed = page ? pagesNamed(read, page) : viewer.pagesShown();
@@ -748,6 +760,8 @@ const actions = {
     // "Number four, Mina" calls on a student; "number four, theory" is an answer if theory is a word on the page.
     if (guess && (!found.length || found[0].page !== here || (called && !findText(read.normalized, text, (hit) => pageOf(read, hit) === here, 0)))) return { ignore: true, message: '' };
     if (!found.length) return { message: `I couldn't find ${name} on ${page ? `page ${page}` : 'this page'}.` };
+    lastQuestion = { number, page: found[0].page, time: Date.now() };
+    if (onlyChoice && !found.some((question) => choiceIn(read, question, text))) return { message: `I couldn't find choice ${text} at ${name}.` };
     const options = [];
     for (const question of found) {
       const key = `${question.page}:${number}${part ?? ''}`;
@@ -755,7 +769,8 @@ const actions = {
       const [box] = boxesFor(read, question);
       const picked = choiceIn(read, question, text);
       let made;
-      if (picked) made = [{ type: 'highlight', color: COLORS[colors.highlight], ...picked, boxes: boxesFor(read, picked) }];
+      if (picked) made = marksFor(style, picked, colorFor(style));
+      else if (onlyChoice) continue;
       else {
         const taken = marks.filter((mark) => mark.type === 'note' && mark.page === question.page && mark.answer !== key);
         const notes = await holding(read, answerNotes(read, shown, question, text, taken)) ?? [placeNote(shown, taken, text, box, textRightEdge(read, question.page, shown.viewport))];
@@ -763,7 +778,7 @@ const actions = {
       }
       options.push({ box, page: nameOfPage(read, question.page), picked, replaces: key, marks: made.map((mark) => ({ ...mark, id: newId(), answer: key })) });
     }
-    const written = (option) => (option.picked ? `Marked choice ${text.toUpperCase()} for ${name} on page ${option.page}.` : `Wrote “${shorten(text)}” for ${name} on page ${option.page}.`);
+    const written = (option) => (option.picked ? `${DONE[style]} choice ${text.toUpperCase()} for ${name} on page ${option.page}.` : `Wrote “${shorten(text)}” for ${name} on page ${option.page}.`);
     const before = marks;
     const made = change(apply(marks, options[0]), '', 'the answer');
     viewer.reveal(options[0].box);
@@ -777,12 +792,12 @@ const actions = {
     return { done: true, message };
   },
 
-  async note({ anchor, above, text, blank, said, before, symbol, replace, box = null, heading = false }) {
+  async note({ anchor, above, text, blank, said, before, symbol, replace, box = null, heading = false, side }) {
     if (said) text = before;
     if (!blank && !text) return { message: said ? "I didn't catch what to write." : 'Tell me what the note should say.' };
     const { read } = current;
     // "Make a note. Introduction." names a part of the essay, and goes above it.
-    if (!anchor && !box && text && text.split(/\s+/).length <= 5) {
+    if (!anchor && !box && !side && text && text.split(/\s+/).length <= 5) {
       const { text: counted, message } = nameParts(`highlight ${text.replace(/^(?:(?:this|that|it)(?:['’]s|\s+is)\s+)?(?:called\s+)?/i, '')}`, partsHere);
       const [{ place, ...rest } = {}] = message || counted === `highlight ${text}` ? [] : parseInstruction(counted).commands;
       if (place && !rest.readings && !(place.at?.paragraph?.length > 1)) { anchor = counted.replace(/^highlight\s+/, ''); above = true; }
@@ -802,9 +817,9 @@ const actions = {
       if (symbol && place) return { done: true, message: await noteByWord(place, text, text, (page) => `Put ${text} on page ${page}.`) };
     }
     const written = blank ? 'Note …' : text[0].toUpperCase() + text.slice(1);
-    const { page, id } = await addNote(written, box, blank ? { waiting: true } : {}, replace, above, paragraph);
+    const { page, id } = await addNote(written, box, blank ? { waiting: true } : {}, replace, above, paragraph, side);
     if (blank) {
-      const mine = { id, box, above, heading: Boolean(paragraph), time: Date.now(), change: history.next };
+      const mine = { id, box, above, side, heading: Boolean(paragraph), time: Date.now(), change: history.next };
       waitingNote = mine;
       setTimeout(() => { if (waitingNote === mine && !document.querySelector('.note-editor')) dropWaiting(); }, 30000);
     }
@@ -920,16 +935,43 @@ const actions = {
   async redo() { const redone = redo(); return redone ? { done: true, message: `Did ${redone.what} again.` } : { message: 'There is nothing to redo.' }; },
 };
 
+/** Where the text of a paragraph begins at the left. A paragraph of one indented line goes by the paragraphs around it. */
+function leftEdges(read, page, shown) {
+  const of = (block) => Math.min(...boxesFor(read, block).filter((box) => box.page === page).flatMap(({ corners }) => corners.map((corner) => shown.viewport.convertToViewportPoint(...corner)[0])));
+  const all = countedParagraphs(read.text, read.pages[page - 1]).map(of), near = 45 * Math.max(1, shown.viewport.width / 700);
+  return (block) => { const own = of(block); return Math.min(own, ...all.filter((left) => own - left < near)); };
+}
+/** Writes 1, 2, 3 beside the printed lines: the same numbers as "line three" has. */
+function numberLines(read, page, shown) {
+  const by = (i) => `line:${page}:${i}`;
+  if (marks.some((mark) => mark.by === by(0))) return { done: true, message: 'The lines already have numbers.' };
+  const edgeOf = leftEdges(read, page, shown);
+  const beside = marks.some((mark) => mark.by === `number:${page}:0`) ? 24 : 6, size = 8.5 * Math.max(1, shown.viewport.width / 700);
+  let count = 0;
+  const made = countedParagraphs(read.text, read.pages[page - 1]).flatMap((block) => {
+    const lines = linesOf(read, block).map((line) => ({ line, text: String(count += 1) }));
+    if (isExercise(read.text.slice(block.start, block.end))) return [];
+    const left = edgeOf(block);
+    return lines.map(({ line, text }) => {
+      const ys = boxesFor(read, line)[0].corners.map((corner) => shown.viewport.convertToViewportPoint(...corner)[1]);
+      return { id: newId(), type: 'note', page, x: Math.max(1, left - beside - size * 0.6 * text.length), y: (Math.min(...ys) + Math.max(...ys)) / 2 - size * 0.62, size, text, lines: [text], color: INKS[colors.note] };
+    });
+  }).map((note, i) => ({ ...note, by: by(i) }));
+  if (made.length < 2) return { message: "I couldn't find lines of a passage on this page." };
+  change([...marks, ...made], '', 'the line numbers');
+  return { done: true, message: `Numbered ${plural(made.length, 'line')}. Say, for example, “Underline line ${Math.min(3, made.length)}”.` };
+}
+
 let waitingNote = null; // a note whose words are still to be said: {id, box, time}
 
 /** Puts a note where the page is empty, next to a box if there is one, in place of the note `replace`. */
-async function addNote(text, box, more, replace, above, paragraph) {
+async function addNote(text, box, more, replace, above, paragraph, side) {
   const { read } = current;
   const page = box?.page ?? marks.find(({ id }) => id === replace)?.page ?? viewer.pageInView();
   const shown = viewer.pages[page - 1];
   const inkAt = await holding(read, drawn(shown));
   const others = marks.filter(({ id }) => id !== replace);
-  const free = (above && box && paragraph && placeHeading(shown, (x, y) => inkAt(x * FINE, y * FINE), others, text, box)) || (above && box && placeOver(shown, inkAt, box, text, others)) || placeFree(shown, (x, y) => inkAt(x * FINE, y * FINE), others, text, box, viewer.middleOf(page));
+  const free = (above && box && paragraph && placeHeading(shown, (x, y) => inkAt(x * FINE, y * FINE), others, text, box)) || (above && box && placeOver(shown, inkAt, box, text, others)) || placeFree(shown, (x, y) => inkAt(x * FINE, y * FINE), others, text, box, side ? { top: 0, middle: shown.viewport.height / 2, bottom: shown.viewport.height }[side] : viewer.middleOf(page));
   const note = { id: newId(), color: INKS[colors.note], ...(free ?? placeNote(shown, others, text, box, textRightEdge(read, page, shown.viewport))), ...more };
   if (replace && waitingNote?.id === replace && history.next === waitingNote.change) history.undo(); // one undo takes the whole note away
   change([...marks.filter(({ id }) => id !== replace), note], '', 'the note');
@@ -940,11 +982,13 @@ async function addNote(text, box, more, replace, above, paragraph) {
 /** Writes a few words just above a word, or in the margin when there is no room. @returns what `tell` says about the page */
 const placeOver = (shown, inkAt, box, text, all) => placeAbove(shown, (x, y) => inkAt(x * FINE, y * FINE), box, text, all.filter((mark) => mark.type === 'note' && mark.page === box.page),
   all.flatMap((mark) => (mark.type === 'underline' ? mark.boxes.filter(({ page }) => page === box.page) : [])));
+/** Names the place of a word, so that nothing is written above it twice. */
+const placeKey = (box) => `${box.page}:${box.corners[0].map(Math.round).join()}`;
 async function noteByWord(place, short, long, tell) {
   const { read } = current;
   const [box] = boxesFor(read, place);
   const shown = viewer.pages[box.page - 1];
-  const by = `${box.page}:${box.corners[0].map(Math.round).join()}`;
+  const by = placeKey(box);
   if (marks.some((mark) => mark.by === by && mark.short === short)) return `“${shorten(short)}” is already there, on page ${nameOfPage(read, box.page)}.`;
   const inkAt = await holding(read, drawn(shown));
   const above = placeOver(shown, inkAt, box, short, marks);
@@ -1257,8 +1301,9 @@ const board = createBoard({
   pdf: () => current?.id,
   onResize: () => { if (current && viewer.pages.length) {
     // A word's meaning or a lookup makes way for the board.
+    if (!$('board').hidden) { clearTimeout(leavingAside); delete document.body.dataset.aside; }
     if (!$('board').hidden) { $('word').hidden = $('lookup').hidden = $('marks').hidden = $('prep').hidden = $('help').hidden = $('activities').hidden = true; $('panel').hidden = $('tasks').hidden && $('heard').hidden; }
-    viewer.makeRoom(!$('board').hidden);
+    makeRoom();
   } },
   findPicture: (topic) => desktop.photo(topic).catch(() => null),
 });
@@ -1335,6 +1380,7 @@ async function carryOut(input, options) {
     const more = seen.rest ? await carryOut(seen.rest, options) : { done: 0, heard: 0, messages: [] };
     return { ...more, done: more.done + 1, heard: more.heard + 1, messages: [seen.message, ...more.messages] };
   }
+  if (document.body.dataset.aside && !activities.isOpen && CLOSE_ASIDE.test(input) && closeAside()) return { done: 1, heard: 1, messages: ['Closed it.'] };
   const timed = timer.take(input);
   if (timed) return { done: 1, heard: 1, messages: [timed.message] };
   rememberPage();
@@ -1430,13 +1476,16 @@ $('no').onclick = () => answerAsk(false);
 
 // ---------- Meanings and synonyms ----------
 
+const VAGUE = /^(?:do|make|get|go|be|have|take|give|put|set|run|work|thing|stuff|lick|come|let|bit|one)$/i;
 /** A noun's nearest words are only what kind of thing it is, so they are left out. */
 /** Everyday synonyms first. Rare ones, such as "darning needle" for "dragonfly", are left out. */
 async function everyday(all, of) {
   const words = all.filter((word) => !word.toLowerCase().includes(of.toLowerCase()));
   if (!words.length) return [];
   const counts = await desktop.words.common(words.map((word) => [word.toLowerCase()]));
-  return words.map((word, i) => ({ word, i, common: counts[i] ?? 0 })).filter(({ common }) => common >= 1).sort((a, b) => (b.common >= 5) - (a.common >= 5) || a.i - b.i).map(({ word }) => word);
+  // "Work" is no help beside "work out", and "do" beside nothing.
+  const vague = (word) => VAGUE.test(word) || words.some((other) => other.toLowerCase().startsWith(`${word.toLowerCase()} `));
+  return words.map((word, i) => ({ word, i, common: counts[i] ?? 0 })).filter(({ word, common }) => common >= 1 && !vague(word)).sort((a, b) => (b.common >= 5) - (a.common >= 5) || a.i - b.i).map(({ word }) => word);
 }
 const synonymsOf = ({ part, same, near }) => [...new Set([...same, ...(part === 'adjective' ? near : [])])];
 
@@ -1462,10 +1511,22 @@ async function listedMeaning(word) {
   return null;
 }
 
-async function showWord(word, wantsOpposite, writeIt) {
+async function showWord(word, wantsOpposite, writeIt, within) {
   const read = current?.read;
-  const find = () => { const { places, sure } = current?.read ? locateWords(current.read, { readings: [{ target: word }] }) : {}; return places && sure ? nearest(current.read, places) : null; };
+  const area = within && read ? await holding(read, locatePlace(read, within)) : null;
+  if (area?.message) return area;
+  /** Where the word is. Asked for again, it is the next one on the page that has nothing written above it yet. */
+  const find = (chosen) => {
+    const { places: all, sure } = current?.read ? locateWords(current.read, { readings: [{ target: word }] }) : {};
+    const places = all && sure ? all.filter(({ start, end }) => !area || area.places.some((range) => start >= range.start && end <= range.end)) : [];
+    if (!places.length) return null;
+    if (chosen) return places.find(({ start }) => start === chosen.start) ?? nearest(current.read, places);
+    const sign = wantsOpposite ? '≠' : '=', page = pageOf(current.read, nearest(current.read, places));
+    const free = writeIt ? places.filter((one) => { const [box] = boxesFor(current.read, one); return box.page === page && !marks.some((mark) => mark.by === placeKey(box) && mark.short?.startsWith(sign)); }) : [];
+    return nearest(current.read, free.length ? free : places);
+  };
   const place = find();
+  if (area && !place) return { message: `I couldn't find “${shorten(word)}” in ${sayPosition(within.at)}.` };
   // Not on this page? Then its sentence on another page still tells which meaning is asked for.
   const other = place || !read ? null : locateWords(read, { readings: [{ target: word }], everywhere: true });
   const used = place ?? (other?.sure && other.places ? nearest(read, other.places) : null);
@@ -1480,12 +1541,11 @@ async function showWord(word, wantsOpposite, writeIt) {
   // Rare synonyms, such as "darning needle" for "dragonfly", only confuse students.
   const chipsFor = await holding(read, Promise.all(senses.slice(0, 4).map((sense) => everyday(synonymsOf(sense), word))));
   if (!senses.length && !listed && !known?.meaning && !known?.synonym) return lookUp(word);
-  $('panel').hidden = $('word').hidden = false;
-  viewer.fit();
+  showAside('word', !writeIt);
   $('word-title').textContent = word;
   const write = (sign, text) => async () => {
     for (let tries = 0; tries < 4; tries += 1) {
-      const now = find();
+      const now = find(place);
       if (!now) return warn(`“${word}” isn't in this PDF.`);
       try { return say(await noteByWord(now, `${sign} ${text}`, `${word} ${sign} ${text}`, (page) => `Wrote “${sign} ${text}” on page ${page}.`)); } catch (error) { if (error !== MOVED) throw error; }
     }
@@ -1614,6 +1674,7 @@ $('show-find').onclick = openFind;
 async function enterClassView() {
   if (!current || document.body.classList.contains('class-view')) return;
   document.body.classList.add('class-view');
+  delete document.body.dataset.aside; // looked up before class
   $('class-bar').hidden = false;
   await desktop.fullScreen(true);
   await sleep(300);
@@ -1623,6 +1684,7 @@ async function enterClassView() {
 function leaveClassView() {
   if (!document.body.classList.contains('class-view')) return;
   document.body.classList.remove('class-view');
+  viewer.usual = null; // that size was for the whole screen
   $('class-bar').hidden = true;
   desktop.fullScreen(false);
   setTimeout(() => current && viewer.fit(), 300);
@@ -1646,9 +1708,33 @@ const taskList = createTaskList({
 
 // ---------- Looking things up ----------
 
+/** Shows a part of the side panel at its top. In class view there is no panel, so it opens beside the page for as long as it is of use. */
+let leavingAside;
+function showAside(id, forClass) {
+  $('panel').hidden = $(id).hidden = false;
+  $('panel').scrollTop = 0;
+  if (forClass) {
+    document.body.dataset.aside = id;
+    clearTimeout(leavingAside);
+    leavingAside = setTimeout(() => { if (document.body.classList.contains('class-view')) closeAside(); }, 90000);
+  }
+  document.body.classList.contains('class-view') ? makeRoom() : viewer.fit();
+}
+function closeAside() {
+  clearTimeout(leavingAside);
+  const id = document.body.dataset.aside;
+  if (!id) return false;
+  delete document.body.dataset.aside;
+  closePanel(id)();
+  makeRoom();
+  return true;
+}
+const CLOSE_ASIDE = /^\W*(?:(?:okay|ok|now|please|can\s+you|you\s+can|let[’']?s)[\s,]+)*(?:(?:close|hide)\s+(?:it|that|this|the\s+(?:word|picture|article))|(?:close|hide|remove|clear)\s+the\s+(?:side(?:\s*bar)?|panel|look\s?up|information|info|definition|meaning))(?:[\s,]+(?:please|now|again))*\W*$/i;
+/** The page gives way to what stands beside it, and gets its old size back afterwards. */
+const makeRoom = () => { if (current && viewer.pages.length) viewer.makeRoom(!$('board').hidden || $('card').matches('.docked:not([hidden])') || (document.body.classList.contains('class-view') && Boolean(document.body.dataset.aside))); };
+
 async function lookUp(topic) {
-  $('panel').hidden = $('lookup').hidden = false;
-  viewer.fit();
+  showAside('lookup', true);
   $('lookup-title').textContent = topic[0].toUpperCase() + topic.slice(1);
   $('lookup-results').textContent = 'Looking…';
   const link = (text, url) => {
@@ -1701,7 +1787,7 @@ const listener = new Listener({
     $('class-dot').classList.toggle('on', state === 'on');
     $('listen-label').textContent = { off: 'Listen', starting: 'Starting…', on: 'Listening' }[state];
     if (state === 'starting') desktop.speech.teacher(chosenTeacher() ?? null); // before any sound arrives
-    if (state === 'on') { unfinished = null; showMicrophones(); say('Listening. I act when I hear an instruction.'); }
+    if (state === 'on') { desktop.speech.captions(screen.hasCaptions); unfinished = null; showMicrophones(); say('Listening. I act when I hear an instruction.'); }
   },
   onLevel(level) {
     if (document.hidden || Math.abs(level - shownLevel) < 0.03) return; // drawing it for nothing costs power all lesson long
@@ -1709,9 +1795,11 @@ const listener = new Listener({
     $('level').style.setProperty('--loud', level.toFixed(2));
   },
   onSpeaking(yes) { if (yes) used(); },
+  onCaption(text) { if (current && !reader.talking) screen.caption(text, true); },
   onHeard(heard) {
     // The microphone hears the reading voice too.
     if (reader.talking) { if (reader.on && !reader.paused) { const did = reader.control(heard.text); if (did) say(did); return; } if (reader.isOwn(heard.text)) return; }
+    if (heard.teacher === true && current) screen.caption(heard.text);
     turn = turn.then(() => respond(heard)).catch((error) => console.error(error));
   },
   onProgress({ step: stage, part }) {
@@ -1795,10 +1883,11 @@ desktop.teachers.read().then((saved) => { teachers = saved; showTeachers(); });
 
 let lastSaid = null; // {text, time}: what anyone said before this, for "write that down"
 
-const timer = createTimer({ $ });
-const screen = createScreen({ $, onChange: (on) => $('toggle-captions').setAttribute('aria-pressed', on), knowsTeacher: () => Boolean(chosenTeacher()), isAsking: () => asks.length > 0 });
+const timer = createTimer({ $, isAlone: () => !board.busy });
+const screen = createScreen({ $, onChange: (on) => { $('toggle-captions').setAttribute('aria-pressed', on); desktop.speech.captions(on); }, knowsTeacher: () => Boolean(chosenTeacher()), isAsking: () => asks.length > 0 });
 $('toggle-captions').onclick = () => say(screen.toggleCaptions());
 $('start-watch').onclick = () => say(timer.watch());
+$('viewer').after($('card')); // beside the page, so that it covers nothing
 const reader = createReader({
   $,
   show: (sentence) => showSentence(sentence),
@@ -1942,10 +2031,10 @@ function showSentence(sentence, covered) {
   if (sentence) viewer.reveal(sentence.boxes[0], covered);
 }
 const activities = createActivities({
-  $, desktop, say, warn, point(sentence) {
+  $, desktop, say, warn, onDock: () => makeRoom(), point(sentence) {
     if (!current) return;
     const card = $('card').getBoundingClientRect(), pages = $('viewer').getBoundingClientRect();
-    showSentence(sentence, card.top > pages.top + 160 ? Math.max(0, pages.bottom - card.top) : 0);
+    showSentence(sentence, !$('card').matches('.docked') && card.top > pages.top + 160 ? Math.max(0, pages.bottom - card.top) : 0);
   },
   classId: () => current?.classId ?? '',
   open() { $('panel').hidden = $('activities').hidden = false; $('activities').scrollIntoView({ block: 'start' }); viewer.fit(); },
@@ -2031,7 +2120,6 @@ async function respond({ id, text, teacher }) {
   said.textContent = text;
   item.append(said, outcome);
   $('heard-list').prepend(item);
-  if (teacher === true) screen.caption(text);
   const line = { id: newId(), time: Date.now(), said: text, did: '', pages: viewer.pagesShown(), pdf: current.name, made: [], finished: null };
   mistakes.add(item, line);
   /** Carries it out, and remembers for the "Mistake" button what came of it. */
@@ -2067,20 +2155,21 @@ async function respond({ id, text, teacher }) {
 async function isMeant(text) {
   const soon = (said) => said && Date.now() - said.time < PAUSE;
   if (asks.length) return YES_DELETE.test(text.trim()) || KEEP.test(text.trim()); // a student's "yes" deletes nothing
-  return Boolean(soon(unfinished) || soon(waitingNote) || (board.busy && text.split(/\s+/).length > 4) || timer.wants(text) || screen.wants(text) || wantsHelp(text) || activities.wants(text) || readAloudWish(text) || board.wants(text) || parseInstruction(text, { spoken: true }).commands.some(({ action }) => action !== 'ignore'));
+  return Boolean(readPiece(text)?.cue || soon(unfinished) || soon(waitingNote) || (board.busy && text.split(/\s+/).length > 4) || timer.wants(text) || screen.wants(text) || wantsHelp(text) || activities.wants(text) || readAloudWish(text) || board.wants(text) || parseInstruction(text, { spoken: true }).commands.some(({ action }) => action !== 'ignore'));
 }
 
 /** "Um, I think it's the back legs?" is written down as "the back legs". */
 const tidyAnswer = (text) => text.trim().replace(/^(?:(?:um+|uh+|er+|well|so|teacher|maybe|i think|i guess|is it|it['’]?s|it is|because it['’]?s|the answer is)[\s,]+)+/i, '').replace(/[?.!,\s]+$/, '');
 
 const PAUSE = 12000;
+let lastQuestion = null; // the printed question talked about last: {number, page, time}
 let marked = null; // the last mark, in case it is corrected: {text, style, time, item, change}
 let paragraph = null; // the last instruction that marked a whole paragraph, in case "line three" follows it: {text, time, item}
 
 const BY = /^\W*(?:(?:put|write)\s+(?:it|that)\s+)?(?:right\s+)?(?<way>next\s+to|beside|near|above)\s+(?:the\s+word\s+)?(?<what>[^\s,.]+(?:\s+[^\s,.]+){0,3})\W*$/i;
 /** Writes what was said into the note that is waiting, or moves that note: "next to theory". */
 async function fillNote(text) {
-  const { id, box, above, heading } = waitingNote;
+  const { id, box, above, side, heading } = waitingNote;
   if (!marks.some((mark) => mark.id === id && mark.waiting)) { waitingNote = null; return null; }
   if (/^\W*(?:(?:no|oh|okay|actually|sorry)[\s,]+)*(?:never\s?mind|cancel(?:\s+(?:it|that))?|forget\s+(?:it|that)|no|stop|nothing)\W*$/i.test(text)) {
     dropWaiting();
@@ -2096,6 +2185,11 @@ async function fillNote(text) {
     }
     // "Third paragraph, second body." or "Second body paragraph, above the third paragraph."
     const spot = readNote(text.trim(), true);
+    if (spot.side) { // "At the top of the page."
+      const moved = await actions.note({ ...spot, replace: id });
+      if (spot.text) waitingNote = null;
+      return { done: 1, heard: 1, messages: [moved.message] };
+    }
     if (/\b(?:paragraph|introduction|conclusion)\W*$/i.test(spot.anchor ?? '') && spot.above && !(box && spot.blank)) {
       const moved = await actions.note({ ...spot, replace: id });
       if (moved.done) { if (spot.text) waitingNote = null; return { done: 1, heard: 1, messages: [moved.message] }; }
@@ -2106,7 +2200,7 @@ async function fillNote(text) {
     }
     const words = text.trim().replace(NOTE_IS, '').replace(/[\s.,]+$/, '').replace(/^["“](.*)["”]$/, '$1');
     if (!words) return null;
-    const { message } = await actions.note({ text: words, box, above, heading, replace: id });
+    const { message } = await actions.note({ text: words, box, above, side, heading, replace: id });
     waitingNote = null;
     return { done: 1, heard: 1, messages: [message] };
   } catch (error) { if (error === MOVED) return null; throw error; }
@@ -2124,6 +2218,7 @@ async function follow(text, item, outcome, before) {
   const join = (said) => `${said.text.replace(/[.,!?\s]+$/, '')}, ${text}`;
   const continued = (said) => { said.item.classList.add('done'); said.item.querySelector('.outcome').textContent = 'Continued above'; };
   const piece = readPiece(text);
+  if (piece?.question) lastQuestion = { number: piece.question, page: viewer.pageInView(), time: Date.now() };
   let whole = text;
   let result = null;
   // "Highlight." and then a sentence read from the page, even one that sounds like the start of an explanation.
@@ -2158,16 +2253,17 @@ async function follow(text, item, outcome, before) {
   if (!result && recent(waitingNote) && parseInstruction(text, { spoken: true }).commands.some(({ action }) => action === 'task')) result = await fillNote(text);
   result ??= await carryOut(text, { spoken: true, before });
   // "Make a note." and then what it should say, or where it goes.
-  if (!result.done && !result.heard && !result.drawn && !piece && recent(waitingNote) && !/^(?:(?:okay|ok|um+|uh+|so|now|right|well|yes|no)[\s.,!?…]*)+$/i.test(text)) {
+  if (!result.done && !result.heard && !result.drawn && (!piece || piece.question) && recent(waitingNote) && !/^(?:(?:okay|ok|um+|uh+|so|now|right|well|yes|no)[\s.,!?…]*)+$/i.test(text)) {
     result = (await fillNote(text)) ?? result;
   }
   // Teachers pause: "Highlight the sentence..." and then the sentence. Try both parts together.
-  if (!result.done && !result.drawn && recent(unfinished)) {
+  // "Question two, circle E" is whole, although there is no E.
+  if (!result.done && !result.drawn && recent(unfinished) && !readChoice(unfinished.text)?.number && (!unfinished.question || readChoice(join(unfinished)) || /^\W*(?:the\s+)?(?:(?:correct|right)\s+)?answer(?:\s+is|[’']s)\s/i.test(text))) {
     const both = unfinished.place ? join(unfinished) : join(unfinished).replace(', ', ' ');
     const joined = await carryOut(both, { spoken: true });
     if (joined.done) { whole = both; continued(unfinished); result = joined; }
   }
-  const said = { text: piece?.cue ?? whole, time: Date.now(), item, place: Boolean(piece?.place), change: history.next };
+  const said = { text: piece?.cue ?? whole, time: Date.now(), item, place: Boolean(piece?.place), question: piece?.question, change: history.next };
   paragraph = result.done === 1 && /^(?:Highlight|Underlin)ed/.test(result.messages[0] ?? '') && /\bparagraph\b/i.test(whole) && !/\b(?:line|sentence)s?\b/i.test(whole.replace(/\bunder\s?line/gi, '')) && /\b(?:highlight|underline)/i.test(whole) ? said : null;
   const style = result.done === 1 && /^(Highlight|Underlin|Circl)ed/.exec(result.messages[0] ?? '')?.[1];
   marked = style ? { ...said, text: whole, style: { Highlight: 'Highlight', Underlin: 'Underline', Circl: 'Circle' }[style] } : null;
@@ -2265,7 +2361,7 @@ $('all').onclick = useAll;
 $('listen').onclick = toggleListening;
 $('microphone').onchange = () => { listener.stop(); listener.start($('microphone').value); };
 for (const button of $('tools').children) button.onclick = () => chooseTool(button.dataset.tool);
-const closePanel = (section) => () => { $(section).hidden = true; $('panel').hidden = $('heard').hidden && $('lookup').hidden && $('tasks').hidden && $('word').hidden && $('marks').hidden && $('prep').hidden && $('help').hidden && $('activities').hidden; };
+const closePanel = (section) => () => { if (document.body.dataset.aside === section) { delete document.body.dataset.aside; makeRoom(); } $(section).hidden = true; $('panel').hidden = $('heard').hidden && $('lookup').hidden && $('tasks').hidden && $('word').hidden && $('marks').hidden && $('prep').hidden && $('help').hidden && $('activities').hidden; };
 $('lookup-close').onclick = closePanel('lookup');
 $('heard-close').onclick = closePanel('heard');
 $('tasks-close').onclick = closePanel('tasks');

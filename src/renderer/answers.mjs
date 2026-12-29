@@ -21,8 +21,13 @@ export function questionsIn({ text, pages }) {
 }
 
 function partOf(text, question, letter) {
-  const parts = [...text.slice(question.end, question.stop).matchAll(/(?:^|[\n\s])(\(?([a-h])[.)])(?=\s)/gi)]
+  let parts = [...text.slice(question.end, question.stop).matchAll(/(?:^|[\n\s])(\(?([a-h])[.)])(?=\s)/gi)]
     .map((match) => ({ letter: match[2].toLowerCase(), start: question.end + match.index + match[0].length - match[1].length, end: question.end + match.index + match[0].length }));
+  // "ⓑ sleep" and "b sleep" have no dot, so a and b must both be there.
+  if (parts.length < 2) for (const pattern of [/(?:^|[\n\s])(([ⓐ-ⓗⒶ-Ⓗ]))/g, /(?:^|\n)[ \t]*(([a-hA-H]))[ \t]+(?=\S)/g]) {
+    const found = [...text.slice(question.end, question.stop).matchAll(pattern)].map((match) => ({ letter: match[2].normalize('NFKC').toLowerCase(), start: question.end + match.index + match[0].length - match[1].length, end: question.end + match.index + match[0].length }));
+    if (found.length > 1 && found.every((part, i) => part.letter === 'abcdefgh'[i])) { parts = found; break; }
+  }
   const at = parts.findIndex((part) => part.letter === letter);
   return at < 0 ? null : { ...question, ...parts[at], stop: parts[at + 1]?.start ?? question.stop };
 }

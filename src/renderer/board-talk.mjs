@@ -152,6 +152,23 @@ export function readQuestion(text, { sides = [], items }) {
   return (/last/i.test(nth) ? all.at(-1) : all[['first', 'second', 'third', 'fourth', 'fifth'].indexOf(nth.toLowerCase())]) ?? null;
 }
 
+const COUNTING = /^\W*(?:first(?:ly|\s+of\s+all)?|second(?:ly)?|third(?:ly)?|next|then|also|finally|lastly|in\s+addition|another\s+(?:one|idea|thing)\s+is(?:\s+that)?)\b[\s,:]*/i;
+/**
+ * Whole sentences as ideas for a mind map, each made short: "First, in a game, you are the hero." gives "You are the hero".
+ * @param {{read?: boolean}} [how] `read`: the words are printed on the page. Otherwise only "First, ..." and the like are ideas, because teachers also just talk.
+ */
+export function sentenceIdeas(text, { read = false } = {}) {
+  const sentences = text.split(/(?<=[.!?])\s+/).filter((sentence) => /\p{L}/u.test(sentence) && !/\?\W*$/.test(sentence));
+  if (!read && (sentences.length !== 1 || !/^\W*(?:(?:first|second|third|fourth)(?:ly)?,|another\s+(?:one|idea|thing)\s+is)/i.test(text) || isManaging(text) || text.split(/\s+/).length > 16 || /^\W*\w+,\s+(?:talk|think|look|ask|read|draw|make|find|choose|check|get|go|take|put|sit|stand|raise|work|discuss|share|tell|show|come|try|start|stop|circle|underline|highlight)\b|\b(?:i|i[’']ll|your|students?|everyone|everybody|partner|teacher|page|book|question|turn|open|write|listen|homework|let[’']?s|please|we)\b/i.test(text))) return null;
+  const ideas = sentences.map((sentence) => {
+    let words = clean(sentence).replace(COUNTING, '').replace(/^(?:(?:in|on|at|with|for|during|after|before|when|if|because\s+of)\s[^,]{2,40}|for\s+example|however|so|and|but),\s*/i, '');
+    const cut = words.search(/,\s|\s+(?:because|so\s+that|which|although|while|and\s+(?:you|they|we|it|he|she|i)|but)\s/i);
+    if (cut > 0 && words.slice(0, cut).split(/\s+/).length >= 3 && words.split(/\s+/).length > 7) words = words.slice(0, cut);
+    return clean(words);
+  }).filter((words) => { const count = words.split(/\s+/).length; return count >= 2 && count <= 14; });
+  return ideas.length ? ideas.slice(0, 5) : null;
+}
+
 /** While brainstorming, a short answer that the teacher repeats, such as "Good, they eat insects." Null for other talk. */
 export function readIdea(text) {
   if (isManaging(text) || /^\W*(?:exactly|really|correct|interesting|(?:that|it)(?:['’]s|\s+is)\s+(?:so\s+|very\s+)?(?:funny|right|true|good|great|correct|interesting|wrong|nice))\W*$/i.test(text)) return null;

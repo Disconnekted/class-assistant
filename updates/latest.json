@@ -1,7 +1,7 @@
 {
-  "version": "0.25.0",
+  "version": "0.26.0",
   "needs": 1,
-  "notes": "New: \"Turn on the captions\" shows your words in large text (it needs your learned voice, and nothing is saved). \"Hide the screen\", \"Start a stopwatch\", and \"Look that up\" for what you just marked.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.25.0.update",
-  "sha256": "01163ff094d0f986100c83c4dd31229bfb8a0c1a105dd25fa118fdea6b8b386b"
+  "notes": "Fixes from your last test. Captions appear while you speak. Say: Number the lines. Question 2, circle B. Synonym for a word in paragraph 2. Start a timer, and just Stop. What you look up, and the answer card, now stand beside the page.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.26.0.update",
+  "sha256": "631ab0fed65b374d1bcd72c8463d6779c8a9e672e7da880f9331b2606c8975cc"
 }

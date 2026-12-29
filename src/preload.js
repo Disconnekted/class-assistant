@@ -37,7 +37,7 @@ contextBridge.exposeInMainWorld('desktop', {
   teachers: { read: call('teachers-read'), write: call('teachers-write') },
   speech: {
     status: call('speech-status'), microphone: call('microphone-access'), fetch: tell('speech-fetch'), start: tell('speech-start'), audio: tell('speech-audio'), stop: tell('speech-stop'), rest: tell('speech-rest'),
-    teacher: tell('speech-teacher'), learn: tell('speech-learn'), correct: tell('speech-correct'),
+    teacher: tell('speech-teacher'), captions: tell('speech-captions'), learn: tell('speech-learn'), correct: tell('speech-correct'),
     onMessage: (callback) => ipcRenderer.on('speech', (_event, message) => callback(message)),
   },
 });
