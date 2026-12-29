@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readHideMarks } from '../src/renderer/hide-marks.mjs';
+import { readFollowWish } from '../src/renderer/follow.mjs';
 import { readScreen } from '../src/renderer/screen.mjs';
 import { PHRASES, wantsHelp } from '../src/renderer/help.mjs';
 import { parseInstruction } from '../src/renderer/command.mjs';
@@ -17,7 +18,7 @@ test('hears a wish for the list of things to say', () => {
 test('everything on the list is understood', () => {
   const board = (text) => readBoardTalk(text, { open: true, finished: true, has: () => true, busy: false, spoken: true });
   for (const phrase of PHRASES.flatMap(({ say }) => say)) {
-    const known = board(phrase) || readActivity(phrase) || readCardTalk(phrase) || readTimer(phrase) || readScreen(phrase) || readHideMarks(phrase) || readAloudWish(phrase) || readPrepWish(phrase) || parseInstruction(phrase, { spoken: true }).commands.some(({ action }) => action !== 'ignore');
+    const known = board(phrase) || readActivity(phrase) || readCardTalk(phrase) || readTimer(phrase) || readScreen(phrase) || readFollowWish(phrase) || readHideMarks(phrase) || readAloudWish(phrase) || readPrepWish(phrase) || parseInstruction(phrase, { spoken: true }).commands.some(({ action }) => action !== 'ignore');
     assert.ok(known, phrase);
   }
 });

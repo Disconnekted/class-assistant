@@ -63,15 +63,16 @@ function understand(samples) {
 }
 const ahead = new ListenAhead(understand);
 
-// Live captions: the words so far, about once a second, while the teacher is still talking. Only when captions are on, because it is more work.
-let captions = false, captioned = 0, busyUntil = 0;
+// The words so far, about once a second, while the teacher is still talking: for live captions, and to follow what is read aloud.
+// Only while one of them needs it, because it is more work. `anyone`: also without a learned voice.
+let captions = false, anyone = false, captioned = 0, busyUntil = 0;
 function caption(ready) {
-  if (!captions || !teacher || !(ready || ahead.start !== null)) { if (ahead.start === null) captioned = ahead.count; return; }
+  if (!captions || !(teacher || anyone) || !(ready || ahead.start !== null)) { if (ahead.start === null) captioned = ahead.count; return; }
   if (!ready && (ahead.quiet || ahead.count - captioned < RATE || Date.now() < busyUntil)) return;
   captioned = ahead.count;
   const began = Date.now(), { found, text } = ready ?? understand(ahead.soFar());
   busyUntil = Date.now() + (Date.now() - began) * 2; // at most a third of the time, also on a slow computer
-  if (found.teacher === true && text) send({ type: 'caption', text });
+  if (text && (found.teacher === true || (anyone && found.teacher))) send({ type: 'caption', text, sure: found.teacher === true });
 }
 
 let waiting = new Float32Array(0);
@@ -158,7 +159,7 @@ const jobs = {
     teacher = voice;
     ahead.ready = null; // whose voice it is has to be decided again
   },
-  captions({ on }) { captions = on; captioned = ahead.count; },
+  captions({ on, anyone: all }) { captions = on; anyone = Boolean(all); captioned = ahead.count; },
   learn({ on }) { learner = on ? new VoiceLearner() : null; if (vad) again(); },
   // The user says that this was the teacher after all, so the voice is adjusted to include it.
   correct({ id }) {

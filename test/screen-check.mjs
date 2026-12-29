@@ -75,6 +75,32 @@ assert.deepEqual(await t.app.evaluate(() => asked), [], 'nothing is marked yet')
 await t.hear('Circle bridge and look it up.');
 await page.waitForTimeout(500);
 assert.deepEqual(await t.app.evaluate(() => asked), ['bridge']);
+
+// A marker follows what is read aloud, starts by itself, and rests at an instruction.
+const essay = path.join(out, 'essay.pdf');
+await printFile(t.app, path.join(root, 'tools', 'essay.html'), essay);
+await t.openFile(essay); await t.ready();
+const soFar = async (text, sure = true) => { await t.app.evaluate(({ BrowserWindow }, message) => BrowserWindow.getAllWindows()[0].webContents.send('speech', message), { type: 'caption', text, sure }); await page.waitForTimeout(60); };
+const marker = () => page.evaluate(() => { const shown = document.querySelector('.reading-marker:not(.gone)'); return shown && [Number(shown.dataset.line), Number.parseFloat(shown.style.width)]; });
+await soFar('many parents believe that');
+assert.equal(await marker(), null, 'nothing was read yet');
+await t.hear('Many parents believe that camping is good for children because it teaches them new skills.');
+const [first] = await marker();
+await soFar('First, on a trip, you are');
+const [second, wide] = await marker();
+assert.ok(second > first);
+await soFar('First, on a trip, you are the leader. You choose the path');
+assert.ok((await marker())[1] > wide);
+await t.shot('follow');
+await t.hear('Underline the transition words in paragraph three.');
+assert.equal(await marker(), null);
+await t.hear('Stop following me.');
+await t.hear('Many parents believe that camping is good for children because it teaches them new skills.');
+assert.equal(await marker(), null, 'switched off');
+await t.hear('Follow my reading.');
+await soFar('some parents argue that camping');
+assert.ok(await marker(), 'and on again, at once');
+
 await t.app.close();
 assert.deepEqual(errors, []);
 console.log('Passed');

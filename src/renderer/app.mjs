@@ -16,6 +16,7 @@ import { keyOf as colourKey, meaningOfPart, MEANINGS } from './colour-key.mjs';
 import { isHidden, readHideMarks } from './hide-marks.mjs';
 import { COLORS, parseInstruction, readChoice, readNote, NOTE_IS, readPiece } from './command.mjs';
 import { NUMBER, ORDINALS, toNumber } from './numbers.mjs';
+import { createFollower, readFollowWish, wordsIn } from './follow.mjs';
 import { planStrokes } from './hand.mjs';
 import { History } from './history.mjs';
 import { findGrammar, namesIn, wordForms } from './language.mjs';
@@ -90,6 +91,7 @@ async function showHome() {
   meanings.forget();
   leaveClassView();
   history.closePdf();
+  follower.rest();
   marks = []; hidden = null; choice = null; asks = []; paragraph = unfinished = null; closeFind();
   showAsk();
   reader.stop();
@@ -158,6 +160,7 @@ async function openPdf({ id, name, bytes, classId, marks: saved = [], page = 1 }
   talked = [];
   board.leave();
   reader.forget();
+  follower.rest();
   meanings.forget();
   history.closePdf();
   marks = saved; hidden = null; choice = null; asks = []; paragraph = unfinished = null; closeFind();
@@ -1450,6 +1453,8 @@ async function carryOut(input, options) {
     const yes = YES_DELETE.test(reply) || (soon && YES.test(reply) && !(options?.spoken && /^(?:sure|okay|ok)\b/i.test(reply))), no = KEEP.test(reply) || (soon && NO.test(reply));
     if (yes || no) { answerAsk(yes); return { done: 1, heard: 1, messages: [$('message').textContent] }; }
   }
+  const follow = readFollowWish(input);
+  if (follow && !follower.wasRead(input)) return { done: 1, heard: 1, messages: [follower.set(follow === 'on')] };
   const reading = reader.control(input);
   if (reading) return { done: 1, heard: 1, messages: [reading] };
   if (wantsHelp(input)) {
@@ -1883,7 +1888,8 @@ const listener = new Listener({
     $('class-dot').classList.toggle('on', state === 'on');
     $('listen-label').textContent = { off: 'Listen', starting: 'Starting…', on: 'Listening' }[state];
     if (state === 'starting') desktop.speech.teacher(chosenTeacher() ?? null); // before any sound arrives
-    if (state === 'on') { desktop.speech.captions(screen.hasCaptions); unfinished = null; showMicrophones(); say('Listening. I act when I hear an instruction.'); }
+    if (state === 'off') follower.rest();
+    if (state === 'on') { hearSoFar(); unfinished = null; showMicrophones(); say('Listening. I act when I hear an instruction.'); }
   },
   onLevel(level) {
     if (document.hidden || Math.abs(level - shownLevel) < 0.03) return; // drawing it for nothing costs power all lesson long
@@ -1891,11 +1897,18 @@ const listener = new Listener({
     $('level').style.setProperty('--loud', level.toFixed(2));
   },
   onSpeaking(yes) { if (yes) used(); },
-  onCaption(text) { if (current && !reader.talking) screen.caption(text, true); },
+  onCaption(text, sure) { if (!current || reader.talking) return; if (sure) screen.caption(text, true); // the class sees only what is surely the teacher's
+    if (!$('board').classList.contains('full')) follower.hear(text, false); },
   onHeard(heard) {
     // The microphone hears the reading voice too.
     if (reader.talking) { if (reader.on && !reader.paused) { const did = reader.control(heard.text); if (did) say(did); return; } if (reader.isOwn(heard.text)) return; }
     if (heard.teacher === true && current) screen.caption(heard.text);
+    if (heard.teacher && current && !$('board').classList.contains('full')) {
+      try { // whatever goes wrong here, the words still count as an instruction
+        if ((isInstruction(heard.text) || readAloudWish(heard.text)) && !isReading(heard.text, true)) follower.rest(); // the page is needed for its mark
+        else follower.hear(heard.text, true, () => isReading(heard.text));
+      } catch (error) { console.error(error); }
+    }
     turn = turn.then(() => respond(heard)).catch((error) => console.error(error));
   },
   onProgress({ step: stage, part }) {
@@ -1980,10 +1993,24 @@ desktop.teachers.read().then((saved) => { teachers = saved; showTeachers(); });
 let lastSaid = null; // {text, time}: what anyone said before this, for "write that down"
 
 const timer = createTimer({ $, isAlone: () => !board.busy });
-const screen = createScreen({ $, onChange: (on) => { $('toggle-captions').setAttribute('aria-pressed', on); desktop.speech.captions(on); }, knowsTeacher: () => Boolean(chosenTeacher()), isAsking: () => asks.length > 0 });
+const screen = createScreen({ $, onChange: (on) => { $('toggle-captions').setAttribute('aria-pressed', on); hearSoFar(); }, knowsTeacher: () => Boolean(chosenTeacher()), isAsking: () => asks.length > 0 });
 $('toggle-captions').onclick = () => say(screen.toggleCaptions());
 $('start-watch').onclick = () => say(timer.watch());
 $('viewer').after($('card')); // beside the page, so that it covers nothing
+/** The words so far of a sentence are worked out only while something needs them. */
+const hearSoFar = () => desktop.speech.captions({ on: screen.hasCaptions || follower.listens, anyone: follower.listens });
+const follower = createFollower({
+  viewer, listen: () => hearSoFar(), source: () => ({ read: current?.read, pages: viewer.pagesShown().join() }),
+  /** The words of the pages on the screen, each with where its printed line begins. */
+  wordsOf() {
+    const read = current?.read;
+    if (!read) return [];
+    const shown = viewer.pagesShown().sort((a, b) => a - b);
+    return [...shown, shown.at(-1) + 1].filter((page) => read.pages[page - 1]).flatMap((page) => linesOf(read, read.pages[page - 1]).flatMap((line) => wordsIn(read.text, line).map((word) => ({ ...word, line: line.start, page }))));
+  },
+  boxOf: (start, end) => current?.read && boxesFor(current.read, { start, end }).at(-1),
+});
+
 const reader = createReader({
   $,
   show: (sentence) => showSentence(sentence),
@@ -2251,8 +2278,9 @@ async function respond({ id, text, teacher }) {
 async function isMeant(text) {
   const soon = (said) => said && Date.now() - said.time < PAUSE;
   if (asks.length) return YES_DELETE.test(text.trim()) || KEEP.test(text.trim()); // a student's "yes" deletes nothing
-  return Boolean(readPiece(text)?.cue || soon(unfinished) || soon(waitingNote) || (board.busy && text.split(/\s+/).length > 4) || timer.wants(text) || screen.wants(text) || wantsHelp(text) || activities.wants(text) || readAloudWish(text) || board.wants(text) || parseInstruction(text, { spoken: true }).commands.some(({ action }) => action !== 'ignore'));
+  return Boolean(readPiece(text)?.cue || readFollowWish(text) || soon(unfinished) || soon(waitingNote) || (board.busy && text.split(/\s+/).length > 4) || timer.wants(text) || screen.wants(text) || wantsHelp(text) || activities.wants(text) || readAloudWish(text) || board.wants(text) || isInstruction(text));
 }
+const isInstruction = (text) => parseInstruction(text, { spoken: true }).commands.some(({ action }) => action !== 'ignore');
 
 /** "Um, I think it's the back legs?" is written down as "the back legs". */
 const tidyAnswer = (text) => text.trim().replace(/^(?:(?:um+|uh+|er+|well|so|teacher|maybe|i think|i guess|is it|it['’]?s|it is|because it['’]?s|the answer is)[\s,]+)+/i, '').replace(/[?.!,\s]+$/, '');

@@ -1,7 +1,7 @@
 {
-  "version": "0.28.0",
+  "version": "0.29.0",
   "needs": 1,
-  "notes": "The page glides to the place before marking it. Main ideas, reasons and transition words have their own colours. Notes look handwritten. Mind maps grow, and you can say: show only habitat. New: hide the marks, show the marks.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.28.0.update",
-  "sha256": "6e1befa0886f9d7fb388858397a32e7bcea86680a671bfc8a4a918b5231f0ae5"
+  "notes": "New: a soft marker follows the line while you read aloud from the page. It starts by itself after the first sentence, or say: follow my reading. Say: stop following, to switch it off.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.29.0.update",
+  "sha256": "74efe84aada908db331dcb0ed234c120d110c6317033e8e3bbe302c00ffff379"
 }

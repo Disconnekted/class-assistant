@@ -168,7 +168,7 @@ ipcMain.on('speech-fetch', () => speechWorker().postMessage({ type: 'fetch', roo
 ipcMain.on('speech-start', () => speechWorker().postMessage({ type: 'start', root: modelRoot() }));
 ipcMain.on('speech-audio', (_event, samples) => worker?.postMessage({ type: 'audio', samples }));
 ipcMain.on('speech-teacher', (_event, voice) => speechWorker().postMessage({ type: 'teacher', voice }));
-ipcMain.on('speech-captions', (_event, on) => worker?.postMessage({ type: 'captions', on }));
+ipcMain.on('speech-captions', (_event, { on, anyone }) => worker?.postMessage({ type: 'captions', on, anyone }));
 ipcMain.on('speech-learn', (_event, on) => speechWorker().postMessage({ type: 'learn', on }));
 ipcMain.on('speech-correct', (_event, id) => worker?.postMessage({ type: 'correct', id }));
 // Gives the memory back when nobody is listening. The next start loads it again.

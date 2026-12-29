@@ -85,6 +85,9 @@ body:has(#welcome:not([hidden])) header { border-bottom: 1px solid var(--line); 
 .page canvas, .page svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .page svg.dim { z-index: 1; fill: rgb(15 20 25 / 72%); fill-rule: evenodd; animation: dim 0.35s; }
 @keyframes dim { from { opacity: 0; } }
+/* Moves along the line while the teacher reads: soft, and never over a mark's own colour. */
+.reading-marker { position: absolute; z-index: 1; border-radius: 5px; background: linear-gradient(90deg, rgb(120 190 255 / 22%), rgb(90 170 255 / 42%)); mix-blend-mode: multiply; pointer-events: none; transition: width 0.9s linear, opacity 0.6s; }
+.reading-marker.gone { opacity: 0; }
 .page svg.under { mix-blend-mode: multiply; }
 #pages:not([data-tool="move"]) .page { touch-action: none; }
 #pages:is([data-tool="highlight"], [data-tool="underline"]) .page { cursor: text; }

@@ -63,7 +63,7 @@ export class Listener {
     if (message.type === 'ready' && this.state === 'starting') this.#open();
     else if (message.type === 'speaking') events.onSpeaking(message.value);
     else if (message.type === 'heard') events.onHeard(message);
-    else if (message.type === 'caption') events.onCaption(message.text);
+    else if (message.type === 'caption') events.onCaption(message.text, message.sure);
     else if (message.type === 'learning') events.onLearning(message.part);
     else if (message.type === 'learned') events.onLearned(message.voice);
     else if (message.type === 'corrected') events.onCorrected(message.teacher);
