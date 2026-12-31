@@ -30,10 +30,11 @@ export function draggable(box) {
  * @param {{$: Function, desktop: object, say: Function, warn: Function, open(): void, classId(): string,
  *   passage(what: string | null, options): Promise<{name: string, sentences: {text, start, end}[], still(): boolean} | {message: string}>,
  *   write(sentences: string[], some: (made: object[]) => void, level: number): Promise<{question, answer, sentence}[]>,
- *   choices(sentences, some: (made: object[]) => void): Promise<{question, answer, wrong: string[], sentence}[]>, prepared(): {word, meaning}[], gaps(sentences): Promise<{question, answer, sentence}[]>,
+ *   choices(sentences, some: (made: object[]) => void): Promise<{question, answer, wrong: string[], sentence}[]>, yesNo(sentences: string[]): Promise<{question, answer, options, detail, sentence}[]>,
+ *   prepared(): {word, meaning}[], gaps(sentences): Promise<{question, answer, sentence}[]>,
  *   words(): AsyncGenerator<{word, meaning} | {others: string[]}>, printed(): AsyncGenerator<{question, choices?: string[], answer: string, place}>, point(sentence | null): void}} app
  */
-export function createActivities({ $, desktop, say, warn, open, classId, passage, write, choices, prepared, gaps, words, printed, point, onDock = () => {} }) {
+export function createActivities({ $, desktop, say, warn, open, classId, passage, write, choices, yesNo, prepared, gaps, words, printed, point, onDock = () => {} }) {
   const card = $('card');
   let deck = null; // {kind: 'ask' | 'quiz' | 'pick' | 'groups', items, index, shown}
   let run = 0, docked = false;
@@ -68,7 +69,9 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
     run += 1;
     clearInterval(clock);
     if (deck) point(null);
+    const { gone } = deck ?? {};
     deck = null;
+    gone?.();
     card.hidden = true;
     card.removeAttribute('style');
     dock(false);
@@ -77,7 +80,9 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
   function show(next) {
     clearInterval(clock);
     if (deck?.kind !== next.kind) card.removeAttribute('style');
+    const { gone } = deck ?? {};
     deck = next;
+    if (gone && gone !== next.gone) gone();
     card.hidden = false;
     card.dataset.kind = next.kind;
     dock(['ask', 'quiz', 'check'].includes(next.kind));
@@ -94,6 +99,9 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
   function draw() {
     const { kind, items = [], index = 0, shown, label, busy } = deck, item = items[index];
     $('card-label').textContent = busy ? '' : items.length > 1 ? `${label} · ${index + 1} of ${items.length}` : label;
+    $('card-own').replaceChildren(...(deck.own ?? []));
+    $('card-again').hidden = !deck.again;
+    $('card-title').hidden = Boolean(deck.own);
     $('card-title').textContent = busy ?? item?.question ?? deck.title ?? '';
     $('card-who').hidden = !deck.who;
     $('card-who').textContent = deck.who ?? '';
@@ -129,7 +137,7 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
     $('card-harder').disabled = deck.level === HARD;
     $('card-missed').hidden = !shown || !deck.saves;
     $('card-missed').setAttribute('aria-pressed', Boolean(item?.missed));
-    $('card-pick').hidden = Boolean(deck.groups) || (kind !== 'pick' && here().length < 2);
+    $('card-pick').hidden = Boolean(deck.groups || deck.own) || (kind !== 'pick' && here().length < 2);
     $('card-pick').textContent = kind === 'pick' || deck.who ? 'Pick another' : 'Pick a student';
   }
 
@@ -150,7 +158,7 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
     const item = deck?.items?.[deck.index];
     if (!item || !deck.saves || item.missed) return false;
     item.missed = true;
-    if (!item.again) deck.items.push({ ...item, missed: false, again: true, options: mix(item.options) });
+    if (!item.again) (deck.more ? deck.later ??= [] : deck.items).push({ ...item, missed: false, again: true, options: mix(item.options) }); // while words still join, it would come right after itself
     remember((list) => answered(list, item.word, false, Date.now()));
     return true;
   }
@@ -181,6 +189,7 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
   /** Another item has joined the card, or `more` is false: that was all. */
   function joined(more = true) {
     const wanted = deck.waiting;
+    if (!more) deck.items.push(...(deck.later?.splice(0) ?? []));
     Object.assign(deck, { more, waiting: false });
     if (wanted && deck.index + 1 < deck.items.length) next(); else draw();
   }
@@ -261,7 +270,7 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
         if (my !== run) return null;
         if (!found.sentences?.length) return found;
         const { name, sentences } = found;
-        const itemsOf = (made) => made.map(({ question, answer, wrong, sentence }) => ({ question, answer, options: mix([answer, ...wrong]), place: sentences[sentence] }));
+        const itemsOf = (made) => made.map(({ question, answer, wrong, sentence, options: fixed, detail }) => ({ question, answer, detail, options: fixed ?? mix([answer, ...wrong]), place: sentences[sentence] }));
         let items = null;
         const some = (made) => {
           if (my !== run || made.length <= (items?.length ?? 0)) return;
@@ -270,6 +279,12 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
           countDown();
         };
         let made = await choices(sentences.map(({ text }) => text), some);
+        if (my !== run) return null;
+        // Whether the passage says something can always be asked with choices.
+        if (made.length < 3) {
+          if (made.length) some(made);
+          made = [...made, ...await yesNo(sentences.map(({ text }) => text))].slice(0, 5);
+        }
         if (my !== run) return null;
         if (made.length < 2) made = [...made, ...(await gaps(sentences)).map(withWrong).filter(Boolean)].slice(0, 5);
         if (my !== run) return null;
@@ -375,6 +390,7 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
   $('names').onchange = async () => { await ready; saveNames(); drawNames(); };
 
   $('card-close').onclick = close;
+  $('card-again').onclick = () => deck?.again?.();
   $('card-show').onclick = () => reveal();
   $('card-next').onclick = next;
   $('card-pick').onclick = () => actions.pick();
@@ -394,6 +410,11 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
     get isOpen() { return Boolean(deck); },
     /** True for words that are something to do, also when it is not sure that the teacher said them. */
     wants: (text) => Boolean(readActivity(text) || splitActivities(text) || (deck && readCardTalk(text))),
+    /** Questions with their answers, made elsewhere: {question, options, answer, detail, place}. */
+    ask(label, items) { run += 1; point(null); show({ kind: 'ask', label, items, index: 0 }); },
+    /** Something made elsewhere, with a button to do it again. `gone` hears when it is closed. */
+    own(label, own, { again, gone }) { run += 1; point(null); show({ kind: 'word', label, own, again, gone }); },
+    get shows() { return deck?.kind ?? null; },
     run: (wish, options) => actions[wish.do](wish, options),
     /** Tries some words as something for an activity. Null if they are not. */
     async take(text, options) {

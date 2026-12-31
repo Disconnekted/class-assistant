@@ -1,7 +1,7 @@
 {
-  "version": "0.33.0",
+  "version": "0.34.0",
   "needs": 1,
-  "notes": "Reads aloud in your own voice if you want it, straight underlines, branches you can add to, new drawings, “Next” and “Show another”",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.33.0.update",
-  "sha256": "73a8e5a1151cf496e30a5f6b4e57499376f85f52e43911ff20cb156000b97165"
+  "notes": "Warm up before a passage: picture and question, three new words, the kind of text, and guesses to check after reading. Break up long words into syllables that are said aloud. Better questions about a passage.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.34.0.update",
+  "sha256": "b986debfbd69c7404c5a48afdd9b5e7289a41499fd4054d100b8a537ab710787"
 }

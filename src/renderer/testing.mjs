@@ -5,6 +5,14 @@ export const TESTING = true;
 
 /** `say` is spoken (or put in the box with a tap), `see` is what should happen. An `id` never changes: the answers hang on it. */
 export const TESTS = [
+  { title: 'New: before reading, and long words', items: [
+    { id: 'warm', say: 'Warm up', see: 'The page is covered. A picture and a question about your students’ own lives appear. Say “Next” to go on, and “Now read” to begin the passage.' },
+    { id: 'warm-ideas', do: 'During the first step, repeat what a student says, such as “Good, a red kite”', see: 'It appears on the screen as a yellow note. “Undo” takes the last one away.' },
+    { id: 'warm-words', do: 'Look at the three new words and the kind of text', see: 'The words are worth teaching, the meanings are easy, and the kind of text is right.' },
+    { id: 'warm-check', say: 'Check our guesses', see: 'After reading: each sentence you guessed about, the answer, and its place on the page.' },
+    { id: 'break', say: 'Break up photosynthesis', see: 'Its syllables light up while a voice says each one, and then the whole word. Below, what its parts mean.' },
+    { id: 'questions', say: 'Everybody answers', see: 'The questions are clear, and only one answer is right.' },
+  ] },
   { title: 'Fixed after your last try', items: [
     { id: 'aloud', say: 'Read paragraph 2', see: 'With “Read aloud in my voice” switched on (start screen) and about 10 seconds of teaching heard, it sounds like you. “Stop” ends it.' },
     { id: 'causes', do: 'Say “Let me explain why rivers flood”, then a few reasons, and then “Let me explain how to make tea”', see: 'The second one starts a new drawing. In the first, the cause stands on the left and the effect on the right.' },

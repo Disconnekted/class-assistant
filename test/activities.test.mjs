@@ -80,7 +80,7 @@ test('the window may ask the AI model for everything that it can do', () => {
   const read = (file) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
   const allowed = read('main.js').match(/\[([^\]]+)\]\.includes\(job\)/)[1].match(/\w+/g);
   const asked = [...read('renderer/ai.mjs').matchAll(/\bask\('(\w+)'/g)].map(([, job]) => job);
-  assert.equal(asked.length, 6);
+  assert.equal(asked.length, 8);
   assert.deepEqual([...allowed].sort(), [...asked].sort());
 });
 test('finds the sentence that holds the answer', () => {
@@ -94,4 +94,24 @@ test('in a long book, the pages that share words with the topic are read first',
   let at = 0;
   const pages = texts.map((one) => { const page = { start: at, end: at + one.length }; at += one.length + 1; return page; });
   assert.deepEqual(likeliestFirst(text, pages, 2, 'pollution in rivers').map((page) => pages.indexOf(page)), [3, 1, 0, 2]);
+});
+
+test('an answer leaves out what the question says, and is not cut in the middle', async () => {
+  const { isWhole, shortAnswer } = await import('../src/renderer/questions.mjs');
+  assert.equal(shortAnswer('What do clothes show?', 'clothes show who we are'), 'who we are');
+  assert.equal(shortAnswer('What must campers do?', 'campers must solve problems'), 'solve problems');
+  assert.equal(shortAnswer('What was the largest boat?', 'The Star was the largest boat'), 'The Star');
+  assert.equal(shortAnswer('What can lead to floods?', 'Heavy rain and melting snow can all lead to floods'), 'Heavy rain and melting snow');
+  assert.equal(shortAnswer('Why did they rest?', 'they were tired and hungry'), 'they were tired and hungry');
+  assert.equal(isWhole('personality and cost', 'Uniforms limit personality and cost too much.'), false);
+  assert.equal(isWhole('books or trips', 'They could buy books or trips instead.'), true);
+});
+test('questions that nobody can answer alone, or that turn the passage round, are left out', () => {
+  const text = ['These round stones are called pebbles.', 'Noise can keep people awake at night.', 'The bridge is made of stone and wood.'];
+  const kept = (question, answer) => checkQuestions([{ question, answer }], text).length;
+  assert.equal(kept('What are these stones called?', 'pebbles'), 0);
+  assert.equal(kept('What can keep people awake during the day?', 'noise'), 0);
+  assert.equal(kept('What can keep people awake at night?', 'noise'), 1);
+  assert.equal(kept('What does the bridge made of?', 'stone and wood'), 0);
+  assert.equal(kept('What is the bridge made of?', 'stone and wood'), 1);
 });

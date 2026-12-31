@@ -25,6 +25,10 @@ A Windows app that keeps PDFs, marks them by hand, and carries out typed or spok
 - `activity-talk.mjs`: hears "ask a question about paragraph 2", "word quiz", "pick a student", "make groups". `activities.mjs`: the card for them.
 - `src/renderer/review.mjs`: "review last week's words": which words come back, and when.
   `questions.mjs`: keeps only questions of the AI model that the passage answers. Without the model, a sentence with a gap. Names stay in `students.json` on the PC.
+- `src/renderer/warmup.mjs`: "Warm up": a few minutes before a passage is read. `warmup-talk.mjs`: what is said to it, and which questions and guesses of the AI model are good enough.
+  `text-type.mjs`: the kinds of text, how each is built, and the words that show it. Jobs `warmup` and `guess` in `src/ai-worker.js`.
+- `src/renderer/word-break.mjs`: "Break up photosynthesis". `word-parts.mjs`: the parts that mean something, only where it is sure.
+  `src/syllables.js` reads `src/syllables.json.gz`, which `tools/syllables.mjs` makes from the CMU dictionary and the hyphenation patterns of TeX.
 - `help.mjs`: "What can I say?"; a test checks that the app understands every phrase on the list. `icons.mjs`: the pictures on the buttons, drawn for this app.
 - `src/listen-ahead.js`: works out the words during a pause, so that they are ready when it counts as the end. Short whole instructions don't wait for that.
 - `src/voice-gate.js`: silences chatter and raises a quiet voice, on the copy of the sound only. The app must never move the microphone level in Windows.
@@ -48,7 +52,7 @@ A Windows app that keeps PDFs, marks them by hand, and carries out typed or spok
 `npm install`, then `npm start`, `npm test`, `npm run test:app`, `npm run test:listen` (see the file for its arguments),
 `npm run package` (Windows build in `dist/`). The sample PDF is printed from `tools/sample.html`.
 
-To publish an update: raise `version` in package.json, run `npm test`, `npm run test:app`, `npm run test:drawing` `npm run test:power` (resting), `npm run test:activities`, `npm run test:screen`, `npm run test:trial` (what went wrong in the try-out of 0.25), `npm run test:passage` (many ways to talk about a passage), `npm run test:tryout` (the first try-out with a class book) and `npm run test:lesson` (a whole lesson, every line must
+To publish an update: raise `version` in package.json, run `npm test`, `npm run test:app`, `npm run test:drawing` `npm run test:power` (resting), `npm run test:activities`, `npm run test:warmup`, `npm run test:words`, `npm run test:screen`, `npm run test:trial` (what went wrong in the try-out of 0.25), `npm run test:passage` (many ways to talk about a passage), `npm run test:tryout` (the first try-out with a class book) and `npm run test:lesson` (a whole lesson, every line must
 be right), have a separate Claude review the changes, run `node tools/update.mjs updates`, then put version, needs, notes,
 url and sha256 in `updates/latest.json`. If the toolkit, libraries, models or `boot.js` changed, raise `NEEDS` in `src/updates.js` and
 give out the full Windows build instead.
@@ -59,3 +63,4 @@ Voice matching: WeSpeaker ResNet34-LM trained on VoxCeleb (CC BY 4.0).
 Meaning: all-MiniLM-L6-v2 and ms-marco-MiniLM-L-6-v2 (Apache 2.0), run with ONNX Runtime Web (MIT). Scanned pages: Tesseract with its English data (Apache 2.0).
 Drawings and simple meanings, if downloaded: Gemma 4 E2B by Google, packed by Unsloth (Apache 2.0), run with node-llama-cpp and llama.cpp (MIT).
 Small pictures on the board: Fluent Emoji (flat), Microsoft (MIT). Handwriting: Patrick Hand, Patrick Wagesreiter (SIL Open Font License). Grammar: compromise (MIT). Meanings and synonyms: WordNet, Princeton University (WordNet licence).
+Syllables: the CMU Pronouncing Dictionary, Copyright (C) 1993-2015 Carnegie Mellon University (BSD 2-clause, `src/CMUdict-LICENSE.txt`), and American hyphenation patterns, Copyright (C) 1990, 2004, 2005 Gerard D.C. Kuiken (free to copy with this notice).

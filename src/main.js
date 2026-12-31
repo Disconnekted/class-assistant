@@ -9,6 +9,7 @@ const { createLibrary, readSaved, writeSaved } = require('./library');
 const { createLookup } = require('./lookup');
 const { topicFits } = require('./photo-check');
 const { lookUpWord, howCommon } = require('./thesaurus');
+const { syllablesOf } = require('./syllables');
 const { MODEL, isReady, tidySpeech } = require('./speech-model');
 const own = require('./own-voice');
 const ai = require('./ai-model');
@@ -143,6 +144,7 @@ ipcMain.handle('copy', (_event, text) => clipboard.writeText(String(text)));
 ipcMain.handle('words-look', (_event, forms) => lookUpWord(forms));
 ipcMain.handle('words-look-all', (_event, lists) => Promise.all(lists.map(lookUpWord)));
 ipcMain.handle('words-common', (_event, lists) => howCommon(lists));
+ipcMain.handle('words-syllables', (_event, word) => syllablesOf(word));
 
 const lookup = createLookup((url, options) => net.fetch(url, options));
 ipcMain.handle('lookup', (_event, topic) => lookup(String(topic)));
@@ -247,7 +249,7 @@ ipcMain.on('ai-load', async (_event, { processor }) => { await leaving; aiWorker
 let leaving = null; // the old one must give the graphics card back before a new one starts
 ipcMain.on('ai-rest', () => { const old = thinker; thinker = null; if (!old) return; leaving = Promise.race([new Promise((resolve) => { old.once('exit', resolve); }), new Promise((resolve) => { setTimeout(resolve, 5000); })]); old.kill(); }); // on purpose, so the window is not told that it stopped
 ipcMain.on('ai-stop', () => thinker?.kill());
-ipcMain.on('ai-ask', (_event, { id, job, ask }) => { if (thinker && ['explain', 'meaning', 'questions', 'choices', 'find', 'gist'].includes(job)) thinker.postMessage({ type: 'ask', id, job, ask }); else win?.webContents.send('ai', { type: 'answer', id, answer: null }); });
+ipcMain.on('ai-ask', (_event, { id, job, ask }) => { if (thinker && ['explain', 'meaning', 'questions', 'choices', 'find', 'gist', 'warmup', 'guess'].includes(job)) thinker.postMessage({ type: 'ask', id, job, ask }); else win?.webContents.send('ai', { type: 'answer', id, answer: null }); });
 ipcMain.on('ai-cancel', (_event, id) => thinker?.postMessage({ type: 'cancel', id }));
 
 // The teachers whose voices the app has learned: {chosen: id or null, list: [{id, name, voice}]}. Kept only on this computer.

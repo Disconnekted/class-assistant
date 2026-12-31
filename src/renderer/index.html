@@ -99,18 +99,24 @@
     <div id="board-state" role="status" hidden><span class="dot"></span><span id="board-state-text"></span><button id="board-main" hidden>New branch</button><button id="board-go">Continue</button></div>
     <div id="board-space"><div id="board-sheet"></div></div>
   </section>
+  <section id="warmup" aria-label="Warm-up" hidden>
+    <div id="warm-top"><span id="warm-label"></span></div>
+    <div id="warm-body" role="status"></div>
+    <div id="warm-buttons"><button id="warm-back">Back</button><button id="warm-next" class="primary">Next</button><button id="warm-other">Another question</button><button id="warm-read">Read now</button></div>
+  </section>
   <aside id="panel" hidden>
     <section id="lookup" hidden>
       <div class="panel-title"><h2 id="lookup-title"></h2><button id="lookup-close">Close</button></div>
       <div id="lookup-results"></div>
     </section>
     <section id="word" hidden>
-      <div class="panel-title"><h2 id="word-title"></h2><button id="word-close">Close</button></div>
+      <div class="panel-title"><h2 id="word-title"></h2><button id="word-break">Break it up</button><button id="word-close">Close</button></div>
       <div id="word-senses"></div>
     </section>
     <section id="activities" hidden>
       <div class="panel-title"><h2>Activities</h2><button id="activities-close">Close</button></div>
       <div id="activity-buttons">
+        <button id="start-warmup">Warm up before reading</button>
         <button id="start-check">Check the answers</button>
         <button id="toggle-captions" aria-pressed="false">Live captions</button>
         <button id="start-watch">Stopwatch</button>
@@ -232,13 +238,14 @@
   <div id="card-top"><span id="card-label"></span><button id="card-close">Close</button></div>
   <div id="card-who"></div>
   <div id="card-title" role="status"></div>
+  <div id="card-own"></div>
   <div id="card-options"></div>
   <ol id="card-groups"></ol>
   <div id="card-starter"></div>
   <div id="card-count" role="timer" hidden></div>
   <div id="card-answer" role="status"></div>
   <div id="card-think" title="Time to think"><span></span></div>
-  <div id="card-buttons"><button id="card-show" class="primary">Show the answer</button><button id="card-next">Next</button><button id="card-together">Everybody answers</button><button id="card-missed" aria-pressed="false" title="Ask this word once more, and again in the next lesson">Practice again</button><button id="card-pick">Pick a student</button><button id="card-easier">Easier</button><button id="card-harder">Harder</button></div>
+  <div id="card-buttons"><button id="card-again" class="primary" hidden>Say it again</button><button id="card-show" class="primary">Show the answer</button><button id="card-next">Next</button><button id="card-together">Everybody answers</button><button id="card-missed" aria-pressed="false" title="Ask this word once more, and again in the next lesson">Practice again</button><button id="card-pick">Pick a student</button><button id="card-easier">Easier</button><button id="card-harder">Harder</button></div>
 </section>
 <div id="reading" role="group" aria-label="Reading aloud" hidden><span>Reading aloud</span><button id="reading-pause">Pause</button><button id="reading-slower">Slower</button><button id="reading-stop" class="primary">Stop</button></div>
 <div id="class-bar" hidden>

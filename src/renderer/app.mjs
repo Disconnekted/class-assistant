@@ -1,5 +1,5 @@
 import { answerNotes, choiceIn, drawn, FINE, findQuestion, questionsIn } from './answers.mjs';
-import { aiIsOn, askGist, askMeaning, askChoices, askQuestions, askSentences, onAi, restAi, warmAi } from './ai.mjs';
+import { aiIsOn, aiReady, askGist, askMeaning, askPairs, askWarmUp, askChoices, askQuestions, askSentences, onAi, restAi, warmAi } from './ai.mjs';
 import { createBoard } from './board.mjs';
 import { createReader, readAloudWish } from './reader.mjs';
 import { createOwnVoice } from './own-voice.mjs';
@@ -9,6 +9,11 @@ import { createActivities, draggable } from './activities.mjs';
 import { mix, splitActivities } from './activity-talk.mjs';
 import { checkChoices, checkQuestions } from './questions.mjs';
 import { drawIcons } from './icons.mjs';
+import { createWordBreaker } from './word-break.mjs';
+import { asQuestion, createWarmUp } from './warmup.mjs';
+import { checkPairs, guessesFrom } from './warmup-talk.mjs';
+import { pictureFor } from './picture-for.mjs';
+import { readIdea, sentenceIdeas } from './board-talk.mjs';
 import { createHelp, example, wantsHelp } from './help.mjs';
 import { createPrep, readPrepWish } from './prep.mjs';
 import { createMistakes } from './mistakes.mjs';
@@ -98,6 +103,7 @@ async function showHome() {
   showAsk();
   reader.stop();
   activities.close();
+  warmup.leave();
   showPdfControls(false);
   await (await classes).draw();
 }
@@ -174,7 +180,9 @@ async function openPdf({ id, name, bytes, classId, marks: saved = [], page = 1 }
   $('command').placeholder = `Say it, or type it here. For example: ${example(turn)}`;
   prep.leave();
   activities.close();
+  warmup.leave();
   learnt.clear();
+  askedWord = null;
   if (listener.state === 'off') { $('heard').hidden = true; $('heard-list').replaceChildren(); }
   $('panel').hidden = $('tasks').hidden && $('tests').hidden && $('heard').hidden;
   $('file-name').textContent = name;
@@ -1467,8 +1475,13 @@ async function carryOut(input, options) {
     help.show();
     return { done: 1, heard: 1, messages: ['Here is what you can say.'] };
   }
+  const warming = !(options?.spoken && !warmup.isOpen && isReading(input)) && await warmup.take(input);
+  if (warming) { choice = null; return { done: warming.done ? 1 : 0, heard: 1, messages: [warming.message].filter(Boolean) }; }
+  const broken = !(options?.spoken && isReading(input)) && await breaker.take(input);
+  if (broken) { choice = null; return { done: broken.done ? 1 : 0, heard: 1, messages: [broken.message].filter(Boolean) }; }
   const activity = (activities.isOpen || board.busy !== 'explain') && !(options?.spoken && isReading(input)) && await activities.take(input, options);
   if (activity) choice = null;
+  if (activity?.done && warmup.isOpen && activities.shows === 'ask') warmup.close(); // its answers are on the page
   if (activity) return { done: activity.done ? 1 : 0, heard: 1, messages: [activity.message].filter(Boolean) };
   // "Show another": the other question with this number, or the other place. Just after the mark "next" is enough; later that is said to the class.
   if (choice && !activities.isOpen && !board.hides && saysAnother(input, Date.now() - choice.time < 20000) && !(options?.spoken && isReading(input))) { useNext(); return { done: 1, heard: 1, messages: [$('message').textContent] }; }
@@ -1482,6 +1495,16 @@ async function carryOut(input, options) {
   if (document.body.dataset.aside && !activities.isOpen && CLOSE_ASIDE.test(input) && closeAside()) return { done: 1, heard: 1, messages: ['Closed it.'] };
   const timed = timer.take(input);
   if (timed) return { done: 1, heard: 1, messages: [timed.message] };
+  if (warmup.isOpen) {
+    const { commands } = parseInstruction(input, options);
+    const idea = !commands.some(({ action }) => action !== 'ignore') && !board.wants(input) && !readPrepWish(input) && !readAloudWish(input) && warmup.idea(input);
+    if (idea) return { done: idea.done ? 1 : 0, drawn: idea.done, heard: options?.spoken && idea.done ? 0 : 1, messages: [idea.message || 'Added the idea.'] };
+    // Something to do on the page, or on the board: then the class has to see it.
+    // "Look at the title" and "Read the first question" are about what the warm-up shows.
+    const onPage = commands.some(({ action, attend }) => !attend && !['ignore', 'task', 'lookup', 'define', 'undo', 'redo', 'another'].includes(action)) || board.wants(input) || (readAloudWish(input) && !/\b(?:titles?|questions?|words?|meanings?)\b/i.test(input));
+    if (onPage) warmup.close();
+    else if (readAloudWish(input) || commands.some(({ action, attend }) => attend || action === 'another')) return { done: 0, heard: 0, messages: [] };
+  }
   rememberPage();
   if (options?.spoken) talked = [...talked.slice(-30), input];
   const forBoard = await board.take(input, { spoken: options?.spoken, isReading, isInstruction: (words) => parseInstruction(words, options).commands.some(({ action }) => action !== 'ignore') });
@@ -1618,6 +1641,8 @@ async function listedMeaning(word) {
 }
 
 async function showWord(word, wantsOpposite, writeIt, within) {
+  askedWord = word;
+  askedAt = Date.now();
   const read = current?.read;
   const area = within && read ? await holding(read, locatePlace(read, within)) : null;
   if (area?.message) return area;
@@ -1917,10 +1942,11 @@ const listener = new Listener({
     $('level').style.setProperty('--loud', level.toFixed(2));
   },
   onSpeaking(yes) { if (yes) used(); },
-  onCaption(text, sure) { if (!current || reader.talking) return; if (sure) screen.caption(text, true); // the class sees only what is surely the teacher's
+  onCaption(text, sure) { if (!current || reader.talking || breaker.talking) return; if (sure) screen.caption(text, true); // the class sees only what is surely the teacher's
     if (!$('board').classList.contains('full')) follower.hear(text, false); },
   onHeard(heard) {
     // The microphone hears the reading voice too.
+    if (breaker.talking && breaker.isOwn(heard.text)) return;
     if (reader.talking) { if (reader.on && !reader.paused) { const did = reader.control(heard.text); if (did) say(did); return; } if (reader.isOwn(heard.text)) return; }
     if (heard.teacher === true && current) screen.caption(heard.text);
     if (heard.teacher && current && !$('board').classList.contains('full')) {
@@ -2181,6 +2207,17 @@ function showSentence(sentence, covered) {
   refresh();
   if (sentence?.boxes) viewer.reveal(sentence.boxes[0], covered);
 }
+/** The pairs, and what the dictionary knows about their words: "big" and "large" say the same. */
+async function withWords(pairs) {
+  const nlp = await grammar(), words = [...new Set((pairs ?? []).flatMap(({ right, wrong }) => `${right} ${wrong}`.toLowerCase().match(/\p{L}{3,}/gu) ?? []))];
+  const found = await desktop.words.lookAll(words.map((word) => wordForms(nlp, word)));
+  const all = (senses, kinds) => new Set(senses.flatMap((sense) => kinds.flatMap((kind) => sense[kind])));
+  return { pairs, known: new Map(words.map((word, i) => {
+    const same = all(found[i], ['same', 'near']);
+    for (const [, thing] of found[i].slice(0, 2).flatMap(({ part, meaning }) => (part === 'noun' ? [meaning.toLowerCase().match(/^(?:an?|any|the)\s+(?:\w+\s+)?(\p{L}+)\s+(?:that|which|who|with|of|cultivated|having|used)\b/u) ?? []] : []))) if (thing) same.add(thing); // "a plant cultivated for its blooms"
+    return [word, { same, opposite: all(found[i], ['opposite']) }];
+  })) };
+}
 const activities = createActivities({
   $, desktop, say, warn, onDock: () => makeRoom(), point(sentence) {
     if (!current) return;
@@ -2207,12 +2244,17 @@ const activities = createActivities({
   async write(sentences, some, level) {
     warmAi();
     // An easy answer is short, and stands in one sentence just like that.
-    const good = (made) => checkQuestions(made, sentences).filter(({ answer, sentence }) => level !== 1 || (answer.split(' ').length <= 6 && sentences[sentence].toLowerCase().includes(answer.toLowerCase())));
+    const good = (made) => checkQuestions(made, sentences).filter(({ answer, sentence }) => level !== 1 || (answer.split(' ').length <= 8 && sentences[sentence].toLowerCase().includes(answer.toLowerCase())));
     return aiIsOn() ? good(await askQuestions(sentences.join(' '), (made) => some(good(made)), level)) : [];
   },
   async choices(sentences, some) {
     warmAi();
     return aiIsOn() ? checkChoices(await askChoices(sentences.join(' '), (made) => some(checkChoices(made, sentences))), sentences) : [];
+  },
+  async yesNo(sentences) {
+    if (!aiIsOn() || sentences.length < 3) return [];
+    const { pairs, known } = await withWords(await askPairs('', sentences.join(' ')));
+    return guessesFrom(checkPairs(pairs, sentences, known)).map(asQuestion);
   },
   prepared: () => prep.learned(viewer.pageInView()),
   /** Without the AI model: a sentence of the passage with a word left out. */
@@ -2315,7 +2357,7 @@ async function respond({ id, text, teacher }) {
 async function isMeant(text) {
   const soon = (said) => said && Date.now() - said.time < PAUSE;
   if (asks.length) return YES_DELETE.test(text.trim()) || KEEP.test(text.trim()); // a student's "yes" deletes nothing
-  return Boolean(readPiece(text)?.cue || readFollowWish(text) || soon(unfinished) || soon(waitingNote) || (board.busy && text.split(/\s+/).length > 4) || timer.wants(text) || screen.wants(text) || wantsHelp(text) || activities.wants(text) || readAloudWish(text) || board.wants(text) || isInstruction(text));
+  return Boolean(readPiece(text)?.cue || readFollowWish(text) || soon(unfinished) || soon(waitingNote) || (board.busy && text.split(/\s+/).length > 4) || timer.wants(text) || screen.wants(text) || wantsHelp(text) || activities.wants(text) || warmup.wants(text) || breaker.wants(text) || readAloudWish(text) || board.wants(text) || isInstruction(text));
 }
 const isInstruction = (text) => parseInstruction(text, { spoken: true }).commands.some(({ action }) => action !== 'ignore');
 
@@ -2536,6 +2578,86 @@ $('show-activities').onclick = () => ($('activities').hidden ? activities.panel(
 for (const [id, wish] of Object.entries({ check: { do: 'check' }, together: { do: 'together', what: null }, review: { do: 'review', when: 'old' }, ask: { do: 'ask', what: null }, quiz: { do: 'quiz' }, pick: { do: 'pick' }, pairs: { do: 'groups', size: 2 }, threes: { do: 'groups', size: 3 } })) {
   $(`start-${id}`).onclick = async () => { const { done, message } = await activities.run(wish); if (message) (done ? say : warn)(message); };
 }
+let askedWord = null, askedAt = 0; // the word that was looked at last, and when
+const breaker = createWordBreaker({
+  desktop,
+  /** What was heard may be a little off: then the word of the page that is most like it. */
+  async find(word) {
+    if (!current?.read) return null;
+    const { read } = current, { start, end } = read.pages[viewer.pageInView() - 1];
+    const all = [...new Set(read.text.slice(start, end).replace(/-\n(?=\p{Ll})/gu, '').toLowerCase().match(/\p{L}{5,}/gu) ?? [])];
+    const near = all.map((other) => ({ other, far: distance(word, other) })).sort((a, b) => a.far - b.far)[0];
+    return near && near.far <= Math.min(2, Math.floor(word.length / 4)) ? near.other : null;
+  },
+  last: () => askedWord ?? marks.findLast((mark) => mark.boxes && mark.text && /^\W*\p{L}+\W*$/u.test(mark.text))?.text.replace(/[^\p{L}'’-]/gu, '') ?? null,
+  async meaning(word) {
+    const ticked = prep.word([word], viewer.pageInView());
+    if (ticked?.meaning) return ticked.meaning;
+    const { read } = current ?? {}, at = read ? read.text.slice(read.pages[viewer.pageInView() - 1].start, read.pages[viewer.pageInView() - 1].end).toLowerCase().indexOf(word) : -1;
+    const start = at < 0 ? -1 : read.pages[viewer.pageInView() - 1].start + at;
+    warmAi();
+    return (await easyMeaning(word, start < 0 ? '' : sentenceOf(read, { start, end: start + word.length }))).meaning;
+  },
+  justNow: () => Boolean(askedWord) && Date.now() - askedAt < 60000,
+  isWish: (text) => isInstruction(text),
+  show(content, word) { askedWord = word; askedAt = Date.now(); reader.stop(); activities.own('How it is built, and how it is said', content, { again: () => breaker.again(), gone: () => breaker.stop() }); },
+  isShown: () => activities.shows === 'word',
+  onTalk(on) { clearTimeout(talkOver); if (on) desktop.speech.reading(true); else talkOver = setTimeout(() => desktop.speech.reading(false), 2500); },
+});
+$('word-break').onclick = async () => { const { done, message } = await breaker.open(askedWord); if (message) (done ? say : warn)(message); };
+const warmup = createWarmUp({
+  $, desktop, say, warn, pdf: () => current?.id ?? '', picture: (text) => pictureFor(text),
+  ideasIn: (text) => sentenceIdeas(text) ?? readIdea(text),
+  onOpen() { activities.close(); board.leave(); reader.stop(); viewer.light(null); makeRoom(); },
+  go: (page) => { if (viewer.pageInView() !== page) viewer.goTo(page); },
+  check: (items) => activities.ask('Check our guesses', items), busy: () => activities.isOpen,
+  /** The passage on this page, or on the next one: a unit often begins with a page of pictures and questions. */
+  async passage() {
+    const doc = current;
+    if (!doc) return { message: 'Open a PDF first.' };
+    await readHere(doc);
+    await viewer.settled();
+    if (doc !== current) return { message: '' };
+    const here = viewer.pageInView(), { read } = doc;
+    const sizeOf = (number) => (read.pages[number - 1] ? passageOf(read, number).reduce((sum, { start, end }) => { const words = read.text.slice(start, end); return isExercise(words) ? sum : sum + words.split(/\s+/).length; }, 0) : 0);
+    const page = [...new Set([here, ...viewer.pagesShown(), here + 1])].find((number) => sizeOf(number) >= 60);
+    if (!page) return { message: "I couldn't find a passage on this page or the next one." };
+    const parts = passageOf(read, page).filter(({ start, end }) => !isExercise(read.text.slice(start, end)));
+    const heading = titleOf(read, read.pages[page - 1]), tidy = (text) => text.replace(/-\n(?=\p{Ll})/gu, '').replace(/\s+/g, ' ').trim();
+    const sentences = sentencesIn(read, parts).map((one) => ({ ...one, text: tidy(one.text) }));
+    return { key: `${doc.id} ${page}`, page, title: heading ? tidy(read.text.slice(heading.start, heading.end)) : '', doc, text: parts.map(({ start, end }) => tidy(read.text.slice(start, end))).join('\n'), sentences, still: () => doc === current };
+  },
+  async begin(title, text) { warmAi(); await new Promise((resolve) => setTimeout(resolve, 50)); return await aiReady() ? askWarmUp(title, text) : null; },
+  pairs: async (title, text) => (aiIsOn() ? withWords(await askPairs(title, text)) : null),
+  /** The words that were ticked in Prepare, then those that the AI model named, and then those that the class may not know. */
+  async* words({ page, doc }, named) {
+    if (doc !== current) return;
+    const ticked = prep.taught(page);
+    activities.meet(ticked);
+    yield* ticked;
+    if (ticked.length > 2) return;
+    const nlp = await grammar(), parts = passageOf(doc.read, page), said = [];
+    for (const one of named.map((name) => String(name).toLowerCase().trim()).filter((name) => /^\p{L}{4,}$/u.test(name))) {
+      // Only a word that the passage has, and that the dictionary knows: the meaning of any other can't be checked.
+      const at = parts.map(({ start, end }) => { const found = doc.read.text.slice(start, end).search(new RegExp(`(?<!\\p{L})${one}(?!\\p{L})`, 'u')); return found < 0 ? -1 : start + found; }).find((place) => place >= 0);
+      if (at !== undefined && (await desktop.words.look(wordForms(nlp, one))).length) said.push({ word: one, forms: wordForms(nlp, one), start: at, end: at + one.length });
+    }
+    const heading = titleOf(doc.read, doc.read.pages[page - 1]); // the title was talked about already
+    async function* all() { if (said.length) yield* suggestWords(doc, page, said); // Then the rarest ones: everybody knows "apple".
+      const others = await chooseWords(doc, page), counts = await desktop.words.common(others.map((one) => one.forms));
+      yield* suggestWords(doc, page, others.map((one, i) => ({ one, count: counts[i] ?? 0 })).sort((a, b) => a.count - b.count).map(({ one }) => one)); }
+    const met = new Set((heading ? doc.read.text.slice(heading.start, heading.end) : '').toLowerCase().match(/\p{L}+/gu) ?? []);
+    for await (const { word, meaning, forms } of all()) {
+      if (met.has(word.toLowerCase())) continue;
+      if (forms?.some((form) => met.has(form))) continue; // "wind" after "windy"
+      met.add(word.toLowerCase());
+      for (const form of forms ?? []) met.add(form);
+      if (!meaning || ticked.some((one) => forms?.includes(one.word.toLowerCase()))) continue;
+      activities.meet([{ word, meaning }]);
+      yield { word, meaning };
+    }
+  },
+});
 const putInBox = (phrase) => { $('command').value = phrase; $('command').focus(); $('command').select(); };
 const help = createHelp({
   $, onBoard: () => !$('board').hidden,
@@ -2623,7 +2745,7 @@ viewer.scroller.onscroll = () => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key === 'F11') { event.preventDefault(); return document.body.classList.contains('class-view') ? leaveClassView() : enterClassView(); }
-  if (event.key === 'Escape') { if (screen.isHidden) return screen.show(); if (reader.on) return reader.stop(); if (activities.isOpen) return activities.close(); closeFind(); if (viewer.light(null)) return; return leaveClassView(); }
+  if (event.key === 'Escape') { if (screen.isHidden) return screen.show(); if (reader.on) return reader.stop(); if (activities.isOpen) return activities.close(); if (warmup.isOpen) return warmup.close(); closeFind(); if (viewer.light(null)) return; return leaveClassView(); }
   if (!event.ctrlKey && !event.metaKey) return;
   const key = event.key.toLowerCase();
   const typing = event.target.matches('textarea, .wanted') || (event.target === $('command') && $('command').value);

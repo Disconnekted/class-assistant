@@ -6,7 +6,7 @@ import { readReview } from './review.mjs';
 // Not "everyone" or "class": those begin what students should do. "Write a question" is for them too.
 const START = '^\\W*(?:(?:okay|ok|so|and|now|then|well|alright|right|good|great|please|um+|uh+|let[\'’]?s|(?:can|could)\\s+you|(?:i\\s+want|i[\'’]?d\\s+like|time)\\s+to|i[\'’]?(?:ll|m\\s+going\\s+to)|i\\s+will|we[\'’]?ll)[\\s,.]+)*';
 const END = '(?:[\\s,]+(?:please|now|again|first|for\\s+(?:me|us|them)))*[\\s.!?]*$';
-const only = (body) => new RegExp(`${START}(?:${body})${END}`, 'i');
+export const only = (body) => new RegExp(`${START}(?:${body})${END}`, 'i');
 const THEM = '(?:them|the\\s+(?:class|students|kids|children)|everyone|everybody)';
 const SOME = '(?:a|an|some|two|three|four|a\\s+few)';
 const KIND = '(?:(?:comprehension|reading|quick|check|easy)\\s+)*';

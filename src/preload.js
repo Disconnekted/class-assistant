@@ -12,7 +12,7 @@ contextBridge.exposeInMainWorld('desktop', {
   copy: call('copy'),
   fullScreen: call('full-screen'),
   onLeftFullScreen: (callback) => ipcRenderer.on('left-full-screen', () => callback()),
-  words: { look: call('words-look'), lookAll: call('words-look-all'), common: call('words-common') },
+  words: { look: call('words-look'), lookAll: call('words-look-all'), common: call('words-common'), syllables: call('words-syllables') },
   library: { list: call('library-list'), add: call('library-add'), open: call('library-open'), save: call('library-save'), remove: call('library-remove'), move: call('library-move') },
   scans: { read: call('scans-read'), write: call('scans-write') },
   meanings: { read: call('meanings-read'), write: call('meanings-write') },

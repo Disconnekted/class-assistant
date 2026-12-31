@@ -18,8 +18,9 @@ For timeline, each box has a date or an age, and what happened then.
 For compare, first name thing A and thing B in one or two words, then for each box say if it is about A, B or both.`;
 const MEANING = `You are a picture dictionary for children who are learning English. Write what the word means in the sentence, in 2 to 8 very easy words, like a dictionary does. The meaning must be the same kind of word: a describing word for a describing word, a thing for a thing, an action for an action. Do not use the word itself, and do not repeat the sentence.
 Examples: brave = not afraid. heavy = hard to lift. leaped = jumped far. whisper = to speak very quietly. orchard = a place where fruit trees grow.`;
-const ANSWERS = `question: one short and easy question of at most 14 words that is clear without other words around it.
-answer: a short answer of at most 12 words, with words from the passage.`;
+const ANSWERS = `question: one short and easy question of at most 14 words that is clear without other words around it. It names the person or thing it asks about, never "these", "this", "it" or "they". It asks one thing only.
+answer: a short answer of at most 12 words, with words from the passage. It gives only what is asked, and does not repeat the question.
+Example: for "The fox sleeps under the sand to stay cool", the question is "Why does the fox sleep under the sand?" and the answer "to stay cool".`;
 const QUESTIONS = `You are a kind reading teacher. You write questions about a passage for children who are learning English. The answer to every question must be written in the passage. Never ask about anything that the passage does not say.
 Write 4 questions:
 1. a question about a detail, with who, what, where, when or how many
@@ -29,20 +30,21 @@ Write 4 questions:
 ${ANSWERS}`;
 const EASY = `You are a kind reading teacher. You write very easy questions about a passage for beginners who are learning English. One sentence of the passage gives the whole answer, with the same words as the question. Never ask why or how. Never ask about anything that the passage does not say.
 Write 4 questions, each about a different sentence, with who, what, where, when or how many.
-question: at most 10 easy words, clear without other words around it.
-answer: 1 to 5 words, copied from the passage.`;
+question: at most 10 easy words, clear without other words around it. It names the person or thing it asks about, never "these", "this", "it" or "they".
+answer: 1 to 5 words, copied from the passage. It does not repeat the question.
+Example: for "The fox sleeps under the sand to stay cool", the question is "Where does the fox sleep?" and the answer "under the sand".`;
 const HARD = `You are a kind reading teacher. You write harder questions about a passage for children who are learning English. A good question makes them put two or more sentences of the passage together. Never ask about anything that the passage does not say.
 Write 4 questions:
 1. a question that starts with Why, about a reason that the passage gives
 2. a question that starts with How, about how something changes, helps or is different
-3. a question about what two parts of the passage say about the same thing
+3. a question that starts with "What shows that", about something the passage tells with an example or a fact
 4. a question about what the writer mostly wants to say
 ${ANSWERS}`;
 const CHOICES = `You are a kind reading teacher. You write questions with choices about a passage for children who are learning English. The right answer must be written in the passage. Never ask about anything that the passage does not say.
-Write 3 questions, each about a different part of the passage.
-question: one short and easy question of at most 14 words, with who, what, where, when, why or how.
+Write 4 questions, each about a different part of the passage.
+question: one short and easy question of at most 14 words, with who, what, where, when, why or how. It names the person or thing it asks about, never "these", "this" or "it".
 answer: the right answer, 1 to 7 words, with words from the passage.
-wrong: three wrong answers, as long as the right answer and of the same kind. Each is about something that the passage does NOT mention, so that it is surely wrong. Never use something true from the passage. Never two that mean the same.
+wrong: three wrong answers, as long as the right answer, of the same kind and with the same kind of words. Each is about something that the passage does NOT mention, so that it is surely wrong. Never use something true from the passage. Never two that mean the same.
 Example: for "The fox sleeps under the sand to stay cool", the question is "Where does the fox sleep?", the answer "under the sand", and wrong are "in a tall tree", "next to a river" and "inside a house".`;
 const FIND = `You help a reading teacher. You get a passage with numbered sentences, and what the teacher wants to mark in it.
 best: the number of the one sentence that shows it best. For a question, the sentence that gives the answer itself.
@@ -51,6 +53,30 @@ Words of teachers: setting = where and when it happens. problem = what goes wron
 
 const GIST = `You help children who learn English. You get one paragraph of a passage. Write its main idea in very simple English, as a short sentence of 4 to 9 words, in your own words.
 Say what the whole paragraph is about, not only its first or last detail. For a story, say what happens in this paragraph, never a lesson about life. Name the person or thing, not "he" or "it". Never add facts. Never begin with "The paragraph".`;
+
+const WARM = `You help a teacher warm up a class of children who are learning English, before they read a passage. The children have not read it yet.
+about: the thing the passage is about, in 1 to 4 words, as it stands after "What do you know about". Examples: "honeybees", "walking to school".
+see: one thing for a photo that shows what the passage is about, in 1 or 2 words, such as "bee". It must be something that can be seen.
+asks: two easy questions that make the children think about that thing in their own life, of at most 14 words each. The first begins with "Have you ever" or "When do you". The second begins with "What do you think" or "How do you feel when". Each names the thing. They never tell what the passage says.
+Examples: honeybees: "Have you ever seen bees near a flower?" floods: "What do you think a river does after heavy rain?" a story about a lost dog: "How do you feel when you lose something?"
+words: three single words, copied from the passage, that these children may not know but need to understand it. Never an easy word such as "apple" or "school", and never a name.
+kind: what kind of text it is.
+story = something happens to people or animals in a made-up story
+opinion = the writer wants the reader to agree
+two sides = the writer gives reasons for and against, and lets the reader decide
+compare = how two things are alike and different
+problem = a problem and how to solve it
+cause = why something happens and what it leads to
+steps = how to do or make something
+life = the life of a real person or a history, with dates
+facts = tells facts about a thing, an animal or a place`;
+const TYPES = ['story', 'opinion', 'two sides', 'compare', 'problem', 'cause', 'steps', 'life', 'facts'];
+const PAIRS = `You help a teacher warm up a class of children who are learning English. Before they read a passage, they guess which of two sentences is true.
+Write 4 pairs, each about a different main idea of the passage, not about a name, a number or a small detail.
+right: a short and easy sentence of at most 10 words that the passage says is true.
+wrong: the same sentence with the opposite meaning, so that the passage shows it is false. Change one or two words.
+Each sentence is clear alone: it names the thing, never "it", "they", "he" or "she".
+Examples: right "Bees help flowers grow." wrong "Bees hurt flowers." right "Deserts are cold at night." wrong "Deserts are hot at night."`;
 
 let ai = null; // a promise of {llama, chat(system, user, schema, options)}
 
@@ -66,7 +92,7 @@ async function load(root, processor) {
   // The graphics card if there is one. If that fails, the window asks again for the processor alone.
   const made = await start(processor ? false : 'auto');
   const { llama, sequences, grammars } = made;
-  for (const system of [QUESTIONS, EASY, HARD, CHOICES, FIND, GIST]) sequences.set(system, sequences.get(EXPLAIN)); // they share a place, because nobody explains and asks at once
+  for (const system of [QUESTIONS, EASY, HARD, CHOICES, FIND, GIST, WARM, PAIRS]) sequences.set(system, sequences.get(EXPLAIN)); // they share a place, because nobody explains and asks at once
   const grammarOf = async (schema) => {
     const key = JSON.stringify(schema);
     if (!grammars.has(key)) grammars.set(key, await llama.createGrammarForJsonSchema(schema));
@@ -107,7 +133,10 @@ const gistSchema = object({ idea: text(70) });
 
 const questionsSchema = object({ questions: { type: 'array', minItems: 1, maxItems: 4, items: object({ question: text(110), answer: text(90) }) } });
 
-const choicesSchema = object({ questions: { type: 'array', minItems: 1, maxItems: 3, items: object({ question: text(110), answer: text(60), wrong: { type: 'array', minItems: 3, maxItems: 3, items: text(60) } }) } });
+const choicesSchema = object({ questions: { type: 'array', minItems: 1, maxItems: 4, items: object({ question: text(110), answer: text(60), wrong: { type: 'array', minItems: 3, maxItems: 3, items: text(60) } }) } });
+
+const warmSchema = object({ about: text(40), see: text(24), asks: { type: 'array', minItems: 2, maxItems: 2, items: text(100) }, words: { type: 'array', minItems: 3, maxItems: 3, items: text(24) }, kind: { enum: TYPES } });
+const pairsSchema = object({ pairs: { type: 'array', minItems: 4, maxItems: 4, items: object({ right: text(80), wrong: text(80) }) } });
 
 const findSchema = (count) => { const number = { enum: Array.from({ length: count }, (_, i) => i + 1) }; return object({ best: number, more: { type: 'array', minItems: 0, maxItems: 3, items: number } }); };
 
@@ -133,6 +162,10 @@ const jobs = {
   questions: ({ passage, level }, signal, some) => writeQuestions({ 1: EASY, 3: HARD }[level] ?? QUESTIONS, questionsSchema, passage, signal, some),
   /** Questions with one right answer and three wrong ones. */
   choices: ({ passage }, signal, some) => writeQuestions(CHOICES, choicesSchema, passage, signal, some),
+  /** What a warm-up begins with: a thing to show, two questions about the students' own life, the kind of text. */
+  warmup: ({ title, passage }, signal) => ai.then(({ chat }) => chat(WARM, `Title: ${title}\nPassage: ${passage.slice(0, 3600)}`, warmSchema, { maxTokens: 200, signal })),
+  /** Sentences to guess about before reading, each beside its opposite. */
+  guess: ({ title, passage }, signal) => ai.then(({ chat }) => chat(PAIRS, `${title ? `Title: ${title}\n` : ''}Passage: ${passage.slice(0, 3600)}`, pairsSchema, { maxTokens: 300, signal })),
   /** The main idea of a paragraph, in a few easy words. `before` is the paragraph above it, which tells who "she" is. */
   gist({ paragraph, before }, signal) {
     return ai.then(({ chat }) => chat(GIST, `${before ? `The paragraph before it, only to know who and what is meant: ${before.slice(-400)}\n\n` : ''}Paragraph: ${paragraph.slice(0, 1800)}`, gistSchema, { maxTokens: 40, signal }));

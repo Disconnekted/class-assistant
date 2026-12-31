@@ -53,6 +53,11 @@ export const aiIsSlow = () => slow;
 
 /** Loads the model, which takes a few seconds, before it is needed. */
 export function warmAi() { asleep = false; return load(); }
+/** Waits for a model that is being loaded. True when it can be asked. */
+export async function aiReady(patience = 20000) {
+  for (const until = Date.now() + patience; state === 'loading' && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 200));
+  return state === 'on';
+}
 async function load() {
   if (failed || state !== 'off' || Date.now() < notBefore || !(await ai.status()).ready || state !== 'off') return;
   state = 'loading';
@@ -93,6 +98,10 @@ export const askDrawing = ({ said, topic, kind }) => ask('explain', { said, topi
 export const askQuestions = (passage, some, level) => ask('questions', { passage, level }, 45000, some);
 /** Questions with a right and three wrong answers, or null. */
 export const askChoices = (passage, some) => ask('choices', { passage }, 45000, some);
+/** What a warm-up before a passage begins with: {about, see, asks, kind}, or null. */
+export const askWarmUp = (title, passage) => ask('warmup', { title, passage }, 30000);
+/** Pairs of a right and a wrong sentence about a passage, or null. */
+export const askPairs = async (title, passage) => (await ask('guess', { title, passage }, 60000))?.pairs ?? null;
 /** The main idea of a paragraph in a few easy words, or null. */
 export async function askGist(paragraph, before) {
   const idea = (await ask('gist', { paragraph, before }, 12000))?.idea?.replace(/\s+/g, ' ').replace(/[\s.]+$/, '').trim();
