@@ -332,7 +332,7 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
       const turn = pickNext(names, had[classId()] ?? []);
       had[classId()] = turn.had;
       if (['ask', 'quiz'].includes(deck?.kind)) { deck.who = turn.name; draw(); } else { run += 1; show({ kind: 'pick', label: 'Whose turn is it?', title: turn.name }); }
-      return { done: true, message: `${turn.name}, it is your turn.` };
+      return { done: true, message: `${turn.name}, it is your turn. Say “next” for another student.` };
     },
     async groups(wish) {
       await ready;
@@ -399,6 +399,7 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
     async take(text, options) {
       const talk = deck && readCardTalk(text, { choices: Boolean(deck.items?.[deck.index]?.options) });
       if (talk?.do === 'close') { close(); return { done: true, message: 'Closed the card.' }; }
+      if (talk?.do === 'next' && (talk.who || deck.kind === 'pick')) return actions.pick();
       if (talk?.do === 'next' && (deck.items?.length > 1 || deck.more)) { next(); return { done: true, message: deck.waiting ? 'The next one is coming.' : 'Here is the next one.' }; }
       if (talk && ['answer', 'letter'].includes(talk.do) && deck.items) { reveal(talk.index); return { done: true, message: 'Here is the answer.' }; }
       if (talk?.do === 'level' && deck.level) return actions.ask({ what: null, level: talk.level }, options);

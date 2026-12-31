@@ -75,7 +75,7 @@ export function readActivity(text) {
 }
 
 const ANSWER = only('(?:show|reveal|check)(?:\\s+(?:me|us|them|everyone))?\\s+(?:the\\s+)?(?:right\\s+|correct\\s+)?answers?|let[’\']?s\\s+(?:check|see)\\s+the\\s+answers?');
-const NEXT = only('(?:(?:go\\s+(?:on\\s+)?to\\s+|show\\s+(?:me\\s+|us\\s+)?)?(?:the\\s+)?next|(?:(?:ask|give)\\s+(?:(?:me|us|them|the\\s+class)\\s+)?)?(?:another|one\\s+more))(?:\\s+(?:question|word|one))');
+const NEXT = only('(?:(?:go\\s+(?:on\\s+)?to\\s+|show\\s+(?:me\\s+|us\\s+)?)?(?:the\\s+)?next|(?:(?:ask|give)\\s+(?:(?:me|us|them|the\\s+class)\\s+)?)?(?:another|one\\s+more))(?:\\s+(?:question|word|one|student|person|name))|(?:the\\s+)?next|show\\s+(?:(?:me|us)\\s+)?another|go\\s+to\\s+the\\s+next');
 const CLOSE = only('(?:close|stop|end|finish|hide|remove)\\s+(?:the\\s+|this\\s+)?(?:question|questions|quiz|card|game|names?|groups?|words?\\s+quiz)|close\\s+(?:it|this|that)');
 // "It's a..." is how many answers begin, so A is only heard as "letter A" or "answer A".
 const LETTER = only('(?:(?:the\\s+)?(?:right\\s+|correct\\s+)?answer\\s+is|(?:i\\s+think\\s+)?it[\'’]?s|it\\s+is)\\s+(?:(?:letter|answer)\\s+(?<any>[a-d])|(?<letter>[b-d]))|(?:letter|answer)\\s+(?<bare>[a-d])');
@@ -85,10 +85,10 @@ const MISSED = only('(?:nobody|no\\s+one)\\s+(?:knew|got|remembered)\\s+(?:it|th
 // The end of the time to think
 const NOW = only('(?:three\\W+two\\W+one|3\\W+2\\W+1)(?:\\W+(?:go|show(?:\\s+(?:me|us))?(?:\\s+your\\s+answers?)?))?|(?:(?:everyone|everybody)\\W+)?show\\s+(?:(?:me|us)\\s+)?your\\s+answers?|time(?:[\'’]?s|\\s+is)\\s+up|hands\\s+up');
 
-/** What is said while a card is open. @returns {{do: 'answer' | 'next' | 'close' | 'missed' | 'now' | 'together'} | {do: 'level', level: number} | {do: 'letter', index: number} | null} */
+/** What is said while a card is open. @returns {{do: 'next', who?: boolean} | {do: 'answer' | 'close' | 'missed' | 'now' | 'together'} | {do: 'level', level: number} | {do: 'letter', index: number} | null} */
 export function readCardTalk(text, { choices = false } = {}) {
   if (ANSWER.test(text)) return { do: 'answer' };
-  if (NEXT.test(text)) return { do: 'next' };
+  if (NEXT.test(text)) return { do: 'next', ...(/\b(?:student|person|name)\b/i.test(text) && { who: true }) };
   if (CLOSE.test(text)) return { do: 'close' };
   if (MISSED.test(text)) return { do: 'missed' };
   if (NOW.test(text)) return { do: 'now' };

@@ -63,8 +63,8 @@ button[role="radio"][aria-checked="true"] { background: var(--chosen); border-co
 .class-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .class-title h1 { flex: 1; min-width: 0; margin: 0; font-size: 24px; font-weight: 600; overflow-wrap: anywhere; }
 body:has(#welcome:not([hidden])) header { border-bottom: 1px solid var(--line); }
-#ai-offer { margin-block: 14px; padding: 12px 16px; border-radius: 12px; background: var(--bar); box-shadow: var(--shadow); }
-#ai-offer-text { flex: 1; }
+#ai-offer, #voice-offer { margin-block: 14px; padding: 12px 16px; border-radius: 12px; background: var(--bar); box-shadow: var(--shadow); }
+#ai-offer-text, #voice-offer-text { flex: 1; }
 #class-page h2 { margin: 34px 0 0; font-size: 17px; font-weight: 600; }
 #no-pdfs { color: var(--muted); }
 #problem { color: var(--warn); }
@@ -86,7 +86,7 @@ body:has(#welcome:not([hidden])) header { border-bottom: 1px solid var(--line); 
 .page svg.dim { z-index: 1; fill: rgb(15 20 25 / 72%); fill-rule: evenodd; animation: dim 0.35s; }
 @keyframes dim { from { opacity: 0; } }
 /* Moves along the line while the teacher reads: soft, and never over a mark's own colour. */
-.reading-marker { position: absolute; z-index: 1; border-radius: 5px; background: linear-gradient(90deg, rgb(120 190 255 / 22%), rgb(90 170 255 / 42%)); mix-blend-mode: multiply; pointer-events: none; transition: width 0.9s linear, opacity 0.6s; }
+.reading-marker { position: absolute; z-index: 1; border-radius: 5px; background: linear-gradient(90deg, rgb(120 190 255 / 22%), rgb(90 170 255 / 42%)); mix-blend-mode: multiply; pointer-events: none; transition: width 0.35s linear, opacity 0.6s; }
 .reading-marker.gone { opacity: 0; }
 .page svg.under { mix-blend-mode: multiply; }
 #pages:not([data-tool="move"]) .page { touch-action: none; }
@@ -267,6 +267,13 @@ body.class-view #ask { position: fixed; left: 50%; bottom: 74px; z-index: 8; mar
 #board-busy { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; font-weight: 600; }
 #board-busy .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--live); }
 body.class-view #board-bar { display: none; }
+/* Whether the drawing goes on, and where the next idea goes. Also in class view, because the teacher looks there too. */
+#board-state { display: flex; align-items: center; gap: 10px; align-self: center; margin: 10px 12px 0; padding: 6px 8px 6px 16px; border-radius: 22px; background: #ffffff; box-shadow: 0 1px 6px rgb(28 39 64 / 16%); color: #4d5a70; font-size: 16px; font-weight: 600; }
+#board-state .dot { flex: none; width: 11px; height: 11px; border-radius: 50%; background: #9aa5b5; }
+#board-state.on { color: #1d2329; }
+#board-state.on .dot { background: var(--live); }
+#board-state button { min-height: 0; padding: 4px 14px; border-radius: 16px; font-size: 15px; }
+.box.into { outline: 4px solid #f2b01e; outline-offset: 4px; }
 #board-sheet.narrow .box { max-width: 210px; }
 #board-sheet .box[data-depth="1"] { max-width: 280px; }
 #board-sheet.narrow .topic { max-width: 300px; }

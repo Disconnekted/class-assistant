@@ -33,13 +33,17 @@ contextBridge.exposeInMainWorld('desktop', {
     status: call('ai-status'), fetch: tell('ai-fetch'), load: tell('ai-load'), ask: tell('ai-ask'), cancel: tell('ai-cancel'), stop: tell('ai-stop'), rest: tell('ai-rest'),
     onMessage: (callback) => ipcRenderer.on('ai', (_event, message) => callback(message)),
   },
+  ownVoice: {
+    status: call('own-voice-status'), fetch: tell('own-voice-fetch'), say: tell('own-voice-say'), hush: tell('own-voice-hush'), rest: tell('own-voice-rest'), keep: tell('own-voice-keep'), forget: call('own-voice-forget'),
+    onMessage: (callback) => ipcRenderer.on('own-voice', (_event, message) => callback(message)),
+  },
   updates: { check: call('updates-check'), install: call('updates-install') },
   ready: tell('app-ready'),
   openLink: call('open-link'),
   teachers: { read: call('teachers-read'), write: call('teachers-write') },
   speech: {
     status: call('speech-status'), microphone: call('microphone-access'), fetch: tell('speech-fetch'), start: tell('speech-start'), audio: tell('speech-audio'), stop: tell('speech-stop'), rest: tell('speech-rest'),
-    teacher: tell('speech-teacher'), captions: tell('speech-captions'), learn: tell('speech-learn'), correct: tell('speech-correct'),
+    teacher: tell('speech-teacher'), captions: tell('speech-captions'), learn: tell('speech-learn'), correct: tell('speech-correct'), reading: tell('speech-reading'),
     onMessage: (callback) => ipcRenderer.on('speech', (_event, message) => callback(message)),
   },
 });

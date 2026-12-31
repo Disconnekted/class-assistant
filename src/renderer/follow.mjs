@@ -65,6 +65,7 @@ function lookFor(page, heard, at) {
   return near >= 0 ? near : best(0, page.length - 1, Math.max(3.4, heard.length * 0.7));
 }
 
+const PACE = 380, LATE = 650, FURTHER = 3; // milliseconds a word, milliseconds that the words heard are behind the voice, and words that it goes on without hearing more
 const OVER = 9000; // milliseconds without a word of the page
 
 /**
@@ -77,12 +78,14 @@ export function createFollower({ viewer, source, wordsOf, boxOf, listen }) {
   for (const kind of ['wheel', 'touchmove', 'keydown', 'pointerdown']) document.getElementById('pages').addEventListener(kind, () => { scrolled = Date.now(); }, { passive: true });
   let wanted = localStorage.getItem('follow-reading') !== 'off', on = false, waiting = false;
   let words = [], from = null, at = -1, missed = 0, marker = null, over = null;
+  let shown = -1, pace = PACE, heardAt = 0, step = null; // the marker goes on ahead of what was heard, because hearing takes a while
 
   function clear(element) { if (!element) return; element.classList.add('gone'); setTimeout(() => element.remove(), 700); }
   function rest() {
     clearTimeout(over);
+    clearInterval(step);
     clear(marker);
-    marker = null; at = -1; missed = 0; words = []; from = null;
+    marker = null; at = shown = -1; heardAt = 0; missed = 0; words = []; from = null;
     if (on || waiting) { on = waiting = false; listen(false); }
   }
   const keepOn = (time = OVER) => { clearTimeout(over); over = setTimeout(rest, time); };
@@ -91,10 +94,24 @@ export function createFollower({ viewer, source, wordsOf, boxOf, listen }) {
   function look() {
     const now = source();
     if (from && now.read === from.read && now.pages === from.pages) return;
+    clearInterval(step);
     const last = from?.read === now.read ? words[at]?.start : undefined;
     words = wordsOf();
     from = now;
     at = last === undefined ? -1 : words.findIndex(({ start }) => start === last);
+    shown = at;
+  }
+
+  /** Moves on at the pace of the reader, as far as the voice must be by now: never past the end of a sentence, where readers pause. */
+  function lead() {
+    clearInterval(step);
+    const most = at + Math.round(LATE / pace) + FURTHER;
+    const ends = (index) => /^[”"’')\]]*[.!?:]/.test(from.read.text.slice(words[index].end, words[index].end + 3));
+    const go = () => { if (!words[shown] || shown >= most || shown + 1 >= words.length || words[shown + 1].page !== words[shown].page || ends(shown)) { clearInterval(step); return false; } shown += 1; return true; };
+    let moved = false;
+    for (let i = Math.round(LATE / pace); i > 0 && shown < at + Math.round(LATE / pace) && go(); i -= 1) moved = true;
+    if (moved) show(shown);
+    step = setInterval(() => { if (go()) show(shown); }, pace);
   }
 
   /** Draws the line as far as it was read. */
@@ -102,8 +119,8 @@ export function createFollower({ viewer, source, wordsOf, boxOf, listen }) {
     const { line, end, page } = words[index];
     const whole = boxOf(line, end);
     if (!whole) return;
-    const shown = viewer.pages[page - 1], points = whole.corners.map((corner) => shown.viewport.convertToViewportPoint(...corner));
-    const [xs, ys] = [0, 1].map((k) => points.map((point) => point[k])), { width, height } = shown.viewport;
+    const sheet = viewer.pages[page - 1], points = whole.corners.map((corner) => sheet.viewport.convertToViewportPoint(...corner));
+    const [xs, ys] = [0, 1].map((k) => points.map((point) => point[k])), { width, height } = sheet.viewport;
     const part = (value, all) => `${(value / all) * 100}%`;
     const place = `${line} ${Math.round(Math.min(...whole.corners.map(([x]) => x)))}`; // a row of a table has more than one piece
     if (marker?.dataset.place !== place) {
@@ -113,7 +130,7 @@ export function createFollower({ viewer, source, wordsOf, boxOf, listen }) {
       marker.dataset.line = line;
       marker.dataset.place = place;
       Object.assign(marker.style, { left: part(Math.min(...xs) - 3, width), top: part(Math.min(...ys) - 1, height), height: part(Math.max(...ys) - Math.min(...ys) + 2, height), width: '0%' });
-      shown.element.append(marker);
+      sheet.element.append(marker);
       void marker.offsetWidth; // so that it grows from the start of the line
       if (Date.now() - scrolled > 8000) viewer.reveal(whole); // not against the teacher's own scrolling
     }
@@ -150,9 +167,14 @@ export function createFollower({ viewer, source, wordsOf, boxOf, listen }) {
       if (!on) { on = true; if (!waiting) listen(true); waiting = false; }
       if (finished) lastRead = text;
       keepOn();
-      if (found === at) return true;
+      if (found === at) { clearInterval(step); return true; } // no new word: the reader waits
+      const now = Date.now(), more = found - at;
+      if (at >= 0 && heardAt && more > 0 && more < 15 && now - heardAt < 4000) pace = Math.max(200, Math.min(700, pace * 0.6 + ((now - heardAt) / more) * 0.4));
+      heardAt = now;
       at = found;
-      show(at);
+      // Back only if it was wrong: a marker that jumps to and fro disturbs.
+      if (shown < at || shown > at + LATE / pace + FURTHER + 1) { shown = at; show(at); }
+      if (finished) clearInterval(step); else lead();
       return true;
     },
     rest,

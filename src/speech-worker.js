@@ -1,12 +1,13 @@
 // Runs apart from the window so that recognising speech never makes the PDF stutter.
 // Takes 16 kHz sound, finds each stretch of speech, checks whose voice it is, and sends back its words.
-// Sound is never stored.
+// Sound is not stored, but for a few seconds of the teacher's own voice if the teacher wants the app to read aloud with it.
 const path = require('node:path');
 const { realFileOf } = require('./files');
 const { fetchModel, folderOf } = require('./speech-model');
 const { RATE, unit, voiced, findTeacher, learnMore, VoiceLearner } = require('./voice-match');
 const { FRAME, VoiceGate } = require('./voice-gate');
 const { ListenAhead, isComplete } = require('./listen-ahead');
+const { SampleKeeper } = require('./own-voice');
 
 const gate = new VoiceGate();
 
@@ -14,6 +15,8 @@ let vad = null, recognizer = null, extractor = null, speaking = false;
 let teacher = null; // the voice to act on, or null for anyone: {id, voice, usual, ease}
 let unsaved = 0; // how often it has learned more since it was last kept
 let learner = null;
+let sampler = null; // collects the teacher's voice for reading aloud, until there is enough
+let reading = false; // the app is talking itself, maybe with the teacher's voice
 const recent = new Map(); // voices of the last stretches of speech, in case the user says one was the teacher
 let count = Date.now(); // so that a line heard before a rest is never mistaken for a new one
 const send = (message) => process.parentPort.postMessage(message);
@@ -63,12 +66,12 @@ function understand(samples) {
 }
 const ahead = new ListenAhead(understand);
 
-// The words so far, about once a second, while the teacher is still talking: for live captions, and to follow what is read aloud.
+// The words so far, about once a second (twice while somebody reads aloud), while the teacher is still talking: for live captions, and to follow what is read aloud.
 // Only while one of them needs it, because it is more work. `anyone`: also without a learned voice.
 let captions = false, anyone = false, captioned = 0, busyUntil = 0;
 function caption(ready) {
   if (!captions || !(teacher || anyone) || !(ready || ahead.start !== null)) { if (ahead.start === null) captioned = ahead.count; return; }
-  if (!ready && (ahead.quiet || ahead.count - captioned < RATE || Date.now() < busyUntil)) return;
+  if (!ready && (ahead.quiet || ahead.count - captioned < (anyone ? RATE * 0.5 : RATE) || Date.now() < busyUntil)) return;
   captioned = ahead.count;
   const began = Date.now(), { found, text } = ready ?? understand(ahead.soFar());
   busyUntil = Date.now() + (Date.now() - began) * 2; // at most a third of the time, also on a slow computer
@@ -114,6 +117,12 @@ function tell(samples, { found, text }) {
   if (!text) return;
   const id = ++count;
   send({ type: 'heard', id, text, teacher: found.teacher }); // first, because the class is waiting
+  if (reading) return;
+  if (sampler && found.teacher === true && teacher && found.parts.length === 1 && found.parts[0] === samples && found.score > 0.5) {
+    const sample = sampler.add(samples, found.score);
+    if (sample) send({ type: 'sample', samples: sample, who: teacher.id });
+    if (sampler.done) sampler = null;
+  }
   if (found.teacher === true && teacher && found.parts[0] === samples && found.score > 0.42 && voiced(samples).length > RATE * 1.5) {
     // Surely the teacher: this is how the voice sounds today, in this room.
     const more = learnMore(teacher, embed(voiced(samples)));
@@ -157,8 +166,12 @@ const jobs = {
     keepTeacher();
     recent.clear();
     teacher = voice;
+    sampler = null; // never two voices in one recording; `sample` comes next
     ahead.ready = null; // whose voice it is has to be decided again
   },
+  /** `have`: seconds of the voice that are kept already, or null if nothing is to be kept. */
+  sample({ have }) { sampler = have === null ? null : new SampleKeeper(have); if (sampler?.done) sampler = null; },
+  reading({ on }) { reading = on; },
   captions({ on, anyone: all }) { captions = on; anyone = Boolean(all); captioned = ahead.count; },
   learn({ on }) { learner = on ? new VoiceLearner() : null; if (vad) again(); },
   // The user says that this was the teacher after all, so the voice is adjusted to include it.

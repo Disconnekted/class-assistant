@@ -2,6 +2,7 @@ import { answerNotes, choiceIn, drawn, FINE, findQuestion, questionsIn } from '.
 import { aiIsOn, askGist, askMeaning, askChoices, askQuestions, askSentences, onAi, restAi, warmAi } from './ai.mjs';
 import { createBoard } from './board.mjs';
 import { createReader, readAloudWish } from './reader.mjs';
+import { createOwnVoice } from './own-voice.mjs';
 import { createScreen } from './screen.mjs';
 import { createTimer } from './timer.mjs';
 import { createActivities, draggable } from './activities.mjs';
@@ -37,7 +38,7 @@ import { findParts, isExercise, isProse, nameSections, trimToWords } from './pas
 import { essayParts, nameParts, placeLast } from './essay.mjs';
 import { isStop } from './board-talk.mjs';
 import { loadPdf, Viewer } from './viewer.mjs';
-import { define, findSynonyms, grammar, keyWords, rareWords } from './words.mjs';
+import { define, findSynonyms, grammar, keyWords, rareWords, SMALL_WORDS } from './words.mjs';
 
 const $ = (id) => document.getElementById(id);
 drawIcons();
@@ -508,7 +509,7 @@ const actions = {
     else if (!sure || located.closest) message = `${word} the closest match on page ${page}: “${shorten(text)}”`;
     else if (all.length > 1) message = `${word} on page ${page}. Those words appear ${all.length} times.`;
     if (located.unread && command.everywhere) message += ` I only had time to check ${plural(read.pages.length - located.unread, 'page')}.`;
-    if (chosen.length === 1 && all.length > 1) choice = { options: all.slice(0, sure ? undefined : 5), index: all.indexOf(chosen[0]), before, made, word, all: sure };
+    if (chosen.length === 1 && all.length > 1) choice = { time: Date.now(), options: all.slice(0, sure ? undefined : 5), index: all.indexOf(chosen[0]), before, made, word, all: sure };
     return { done: true, message };
   },
 
@@ -561,7 +562,7 @@ const actions = {
         const before = marks;
         const made = change([...marks, ...options[0].marks], '', 'the last mark');
         viewer.reveal(options[0].box);
-        if (options.length > 1) choice = { options, index: 0, before, made, word: DONE[style] };
+        if (options.length > 1) choice = { time: Date.now(), options, index: 0, before, made, word: DONE[style] };
         return { done: true, message: `${DONE[style]} “${options[0].marks[0].text}” for “${synonymOf}”.` };
       }
       places = places.filter((place) => place.sure || place.score >= 0.6).concat(places.slice(0, 1)).filter((place, i, all) => all.indexOf(place) === i);
@@ -638,7 +639,7 @@ const actions = {
     const options = places.slice(0, 3).map((place) => ({ box: boxesFor(read, place)[0], page, marks: marksFor(style, place, colorFor(style, color)) }));
     const before = marks, made = change([...marks, ...options[0].marks], '', 'the answer');
     viewer.reveal(options[0].box);
-    if (options.length > 1) choice = { options, index: 0, before, made, word: DONE[style] };
+    if (options.length > 1) choice = { time: Date.now(), options, index: 0, before, made, word: DONE[style] };
     return { done: true, message: `${DONE[style]} the closest match for question ${number} on page ${page}: “${shorten(options[0].marks[0].text.replace(/\s+/g, ' '))}”` };
   },
 
@@ -867,8 +868,8 @@ const actions = {
     const before = marks;
     const made = change(apply(marks, options[0]), '', 'the answer');
     viewer.reveal(options[0].box);
-    if (options.length > 1) choice = { options, index: 0, before, made, word: 'Answered' };
-    return { done: true, message: `${written(options[0])}${options.length > 1 ? ` There are ${options.length} questions with that number.` : ''}` };
+    if (options.length > 1) choice = { time: Date.now(), options, index: 0, before, made, word: 'Answered' };
+    return { done: true, message: `${written(options[0])}${options.length > 1 ? ` There are ${options.length} questions with that number: say “show another”.` : ''}` };
   },
 
   async task(task) {
@@ -1434,6 +1435,9 @@ function isReading(text, exactly) {
   return Boolean(places && sure && !options.partial && !options.skipped && (exact || !exactly) && Math.abs(pageOf(read, nearest(read, places)) - viewer.pageInView()) <= 1);
 }
 
+/** While there is another place to show. The speech recogniser often writes "show another" as a name. */
+const saysAnother = (text, soon) => /^\W*(?:(?:okay|ok|no|and|now|please|can\s+you)[\s,.]+)*(?:show|try|go\s+to|see)\s+(?:(?:me|us)\s+)?(?:an\s*other|the\s+other)(?:\s+(?:one|question|place))?(?:\s+please)?\W*$/i.test(text) || soon && /^\W*(?:(?:okay|ok|no|and|now|please|can\s+you)[\s,.]+)*(?:(?:show|try|go\s+to|see|do)\s+(?:(?:me|us)\s+)?)?(?:an?\s*other|the\s+(?:other|next)|next)(?:\s+(?:one|question|place))?(?:\s+please)?\W*$|^\W*(?:shannon(?:\s+(?:other|one))?|sh(?:own|ow)\s+(?:an?\s+)?other(?:\s+one)?)\W*$/i.test(text);
+
 /** Carries out every instruction in some words. @returns {{done: number, messages: string[], heard: number}} */
 async function carryOut(input, options) {
   const doc = current;
@@ -1464,7 +1468,10 @@ async function carryOut(input, options) {
     return { done: 1, heard: 1, messages: ['Here is what you can say.'] };
   }
   const activity = (activities.isOpen || board.busy !== 'explain') && !(options?.spoken && isReading(input)) && await activities.take(input, options);
+  if (activity) choice = null;
   if (activity) return { done: activity.done ? 1 : 0, heard: 1, messages: [activity.message].filter(Boolean) };
+  // "Show another": the other question with this number, or the other place. Just after the mark "next" is enough; later that is said to the class.
+  if (choice && !activities.isOpen && !board.hides && saysAnother(input, Date.now() - choice.time < 20000) && !(options?.spoken && isReading(input))) { useNext(); return { done: 1, heard: 1, messages: [$('message').textContent] }; }
   const seen = !(options?.spoken && isReading(input)) && screen.take(input);
   if (seen) {
     const more = seen.rest ? await carryOut(seen.rest, options) : { done: 0, heard: 0, messages: [] };
@@ -1478,6 +1485,7 @@ async function carryOut(input, options) {
   rememberPage();
   if (options?.spoken) talked = [...talked.slice(-30), input];
   const forBoard = await board.take(input, { spoken: options?.spoken, isReading, isInstruction: (words) => parseInstruction(words, options).commands.some(({ action }) => action !== 'ignore') });
+  if (forBoard) choice = null;
   if (forBoard) return { done: forBoard.done ? 1 : 0, drawn: forBoard.heard, heard: forBoard.heard && options?.spoken ? 0 : 1, messages: forBoard.message ? [forBoard.message] : forBoard.heard ? ['Added to the drawing.'] : [] };
   const asked = parseInstruction(input, options).commands;
   if (asked.some(({ action }) => action !== 'another')) choice = null;
@@ -1533,6 +1541,7 @@ const apply = (before, { marks: added, replaces }) => [...before.filter((mark) =
 
 function useNext() {
   const { options, before, word } = choice;
+  choice.time = Date.now();
   choice.index = (choice.index + 1) % options.length;
   const option = options[choice.index];
   const next = apply(before, option);
@@ -1630,7 +1639,8 @@ async function showWord(word, wantsOpposite, writeIt, within) {
   const sentence = used && neighbour(read, used, 0, 'sentence');
   const senses = await define(word, sentence ? read.text.slice(sentence.start, sentence.end).replace(/\s+/g, ' ') : '', meanings);
   const around = sentence ? read.text.slice(sentence.start, sentence.end).replace(/\s+/g, ' ') : '';
-  const known = prep.word([word.toLowerCase(), ...wordForms(await grammar(), word)], viewer.pageInView()); // what the teacher prepared
+  const small = SMALL_WORDS.get(word.toLowerCase());
+  const known = prep.word([word.toLowerCase(), ...wordForms(await grammar(), word)], viewer.pageInView()) ?? (small && { synonym: small }); // what the teacher prepared
   const listed = await holding(read, listedMeaning(word));
   // The AI model's meaning is short and made for students. The dictionary is the backup.
   const asked = known?.meaning ? Promise.resolve(known.meaning) : aiIsOn() && (senses.length || listed) ? askMeaning(word, around) : Promise.resolve(null);
@@ -1677,12 +1687,13 @@ async function showWord(word, wantsOpposite, writeIt, within) {
   if (writeIt && !wantsOpposite && place && known?.synonym) return { done: true, message: await noteByWord(place, `= ${known.synonym}`, `${word} = ${known.synonym}`, (page) => `Wrote “= ${known.synonym}” by “${word}” on page ${page}.`) };
   if (writeIt && place && senses.length) {
     // "Synonym for damp" while teaching: write the best one by the word. The others stay on the buttons.
-    const best = wantsOpposite ? [against].filter(Boolean) : (await holding(read, Promise.all(senses.filter(({ part }) => part === senses[0].part).slice(0, 4).map((sense) => everyday(synonymsOf(sense), word))))).find((list) => list.length)?.slice(0, 2) ?? [];
+    const best = wantsOpposite ? [against].filter(Boolean) : (await holding(read, Promise.all(senses.filter(({ part, fit }) => part === senses[0].part && !(fit < senses[0].fit - 0.12)).slice(0, 4).map((sense) => everyday(synonymsOf(sense), word))))).find((list) => list.length)?.slice(0, 2) ?? [];
     if (best.length) {
       const sign = wantsOpposite ? '≠' : '=', words = best.join(', ');
       return { done: true, message: await noteByWord(place, `${sign} ${words}`, `${word} ${sign} ${words}`, (page) => `Wrote “${sign} ${words}” by “${word}” on page ${page}.`) };
     }
   }
+  if (writeIt && !wantsOpposite && !place && chipsFor.flat()[0]) return { done: true, message: `“${word}” is not on this page. It means about the same as “${chipsFor.flat().slice(0, 2).join('” or “')}”.` };
   if (writeIt && !wantsOpposite && senses.length) return { done: true, message: `I don't know an everyday synonym for “${word}”. It means ${simple ?? senses[0].meaning}.` };
   if (wantsOpposite) return { done: true, message: against ? `The opposite of ${word} is ${against}.` : `I don't know an opposite of ${word}.` };
   if (listed) {
@@ -1895,7 +1906,7 @@ const listener = new Listener({
     $('listen').disabled = state === 'starting';
     $('class-dot').classList.toggle('on', state === 'on');
     $('listen-label').textContent = { off: 'Listen', starting: 'Starting…', on: 'Listening' }[state];
-    if (state === 'starting') desktop.speech.teacher(chosenTeacher() ?? null); // before any sound arrives
+    if (state === 'starting') { desktop.speech.teacher(chosenTeacher() ?? null); ownVoice.listening(); } // before any sound arrives
     if (state === 'off') { follower.rest(); clearInterval(teaching); teaching = null; }
     if (state === 'on') teaching ??= setInterval(noteTaught, 30000);
     if (state === 'on') { hearSoFar(); unfinished = null; showMicrophones(); say('Listening. I act when I hear an instruction.'); }
@@ -1967,6 +1978,7 @@ function showTeachers() {
     new Option("Anyone's voice", ''), ...teachers.list.map(({ id, name }) => new Option(`Only ${name}`, id)), new Option('Learn my voice…', 'learn'));
   $('teacher').value = teachers.chosen ?? '';
   $('forget-teacher').hidden = !chosenTeacher();
+  ownVoice.teacherChanged();
 }
 
 $('teacher').onchange = () => {
@@ -1992,9 +2004,10 @@ $('learn-form').onsubmit = (event) => {
 $('learn-cancel').onclick = () => $('learn-voice').close();
 $('learn-voice').onclose = () => { if (learning) { learning = false; desktop.speech.learn(false); } };
 $('forget-teacher').onclick = () => {
-  const { name } = chosenTeacher();
+  const { name, id } = chosenTeacher();
   teachers = { chosen: null, list: teachers.list.filter((t) => t.id !== teachers.chosen) };
   keepTeachers();
+  ownVoice.teacherChanged(id);
   say(`Forgot ${name}'s voice. I act on anyone's voice now.`);
 };
 desktop.teachers.read().then((saved) => { teachers = saved; showTeachers(); });
@@ -2020,8 +2033,14 @@ const follower = createFollower({
   boxOf: (start, end) => current?.read && boxesFor(current.read, { start, end }).at(-1),
 });
 
+const ownVoice = createOwnVoice({ $, desktop, say, knowsTeacher: () => Boolean(chosenTeacher()) });
+ownVoice.refresh();
+ownVoice.onTry(() => reader.start([{ text: 'This is how I sound when I read a page to your class.' }]));
+let talkOver = null;
 const reader = createReader({
-  $,
+  $, own: ownVoice,
+  /** The microphone hears the reading too, and with the teacher's voice nobody could tell. Its last words come a little later. */
+  onTalk(on) { clearTimeout(talkOver); if (on) desktop.speech.reading(true); else talkOver = setTimeout(() => desktop.speech.reading(false), 2500); },
   show: (sentence) => showSentence(sentence),
 });
 
@@ -2158,9 +2177,9 @@ const learnt = new Map(); // words whose meaning the class asked for: word to me
 /** Shows a sentence on the page until something else is shown. */
 function showSentence(sentence, covered) {
   clearTimeout(pointing);
-  found = sentence && { places: [sentence.boxes], boxes: [sentence.boxes], index: 0 };
+  found = sentence?.boxes && { places: [sentence.boxes], boxes: [sentence.boxes], index: 0 };
   refresh();
-  if (sentence) viewer.reveal(sentence.boxes[0], covered);
+  if (sentence?.boxes) viewer.reveal(sentence.boxes[0], covered);
 }
 const activities = createActivities({
   $, desktop, say, warn, onDock: () => makeRoom(), point(sentence) {

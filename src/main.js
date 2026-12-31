@@ -10,6 +10,7 @@ const { createLookup } = require('./lookup');
 const { topicFits } = require('./photo-check');
 const { lookUpWord, howCommon } = require('./thesaurus');
 const { MODEL, isReady, tidySpeech } = require('./speech-model');
+const own = require('./own-voice');
 const ai = require('./ai-model');
 const { ROOT, carryOver, fileOf } = require('./files');
 const { createUpdates } = require('./updates');
@@ -158,7 +159,17 @@ function speechWorker() {
   if (worker) return worker;
   const mine = utilityProcess.fork(path.join(__dirname, 'speech-worker.js'), [], { serviceName: 'Class Assistant speech' });
   worker = mine;
-  mine.on('message', (message) => { if (worker === mine) win?.webContents.send('speech', message); if (message.type === 'ready') tidySpeech(modelRoot()).catch(console.error); });
+  if (readsAloud) mine.postMessage({ type: 'reading', on: true });
+  mine.on('message', (message) => {
+    if (message.type === 'sample') {
+      if (!keepsVoice || message.who !== whose) return;
+      try { own.keepSample(ownRoot(), new Float32Array(message.samples), message.who); } catch (error) { console.error(error); }
+      reader?.postMessage({ type: 'renew' });
+      win?.webContents.send('own-voice', { type: 'sample' });
+      return;
+    }
+    if (worker === mine) win?.webContents.send('speech', message); if (message.type === 'ready') tidySpeech(modelRoot()).catch(console.error);
+  });
   mine.on('exit', () => { if (worker !== mine) return; worker = null; win?.webContents.send('speech', { type: 'failed', during: 'run', message: 'The speech recogniser stopped.' }); });
   return worker;
 }
@@ -167,13 +178,51 @@ ipcMain.handle('speech-status', () => ({ ready: isReady(modelRoot()), megabytes:
 ipcMain.on('speech-fetch', () => speechWorker().postMessage({ type: 'fetch', root: modelRoot() }));
 ipcMain.on('speech-start', () => speechWorker().postMessage({ type: 'start', root: modelRoot() }));
 ipcMain.on('speech-audio', (_event, samples) => worker?.postMessage({ type: 'audio', samples }));
-ipcMain.on('speech-teacher', (_event, voice) => speechWorker().postMessage({ type: 'teacher', voice }));
+ipcMain.on('speech-teacher', (_event, voice) => {
+  speechWorker().postMessage({ type: 'teacher', voice });
+  if (whose === (voice?.id ?? null)) return;
+  whose = voice?.id ?? null;
+  reader?.postMessage({ type: 'renew' });
+  collectVoice();
+});
 ipcMain.on('speech-captions', (_event, { on, anyone }) => worker?.postMessage({ type: 'captions', on, anyone }));
 ipcMain.on('speech-learn', (_event, on) => speechWorker().postMessage({ type: 'learn', on }));
 ipcMain.on('speech-correct', (_event, id) => worker?.postMessage({ type: 'correct', id }));
 // Gives the memory back when nobody is listening. The next start loads it again.
 ipcMain.on('speech-rest', () => { const old = worker; worker = null; old?.kill(); });
 ipcMain.on('speech-stop', () => worker?.postMessage({ type: 'stop' }));
+
+// ---------- Reading aloud with the teacher's own voice ----------
+
+const ownRoot = () => path.join(app.getPath('userData'), 'own-voice');
+let reader = null, keepsVoice = false, readsAloud = false, whose = null; // `whose`: the id of the teacher that is listened to
+/** The seconds that may be used: only of the teacher that is chosen. */
+const ownSeconds = () => own.seconds(ownRoot(), whose);
+const collectVoice = () => worker?.postMessage({ type: 'sample', have: keepsVoice ? ownSeconds() : null });
+function voiceWorker() {
+  if (reader) return reader;
+  const mine = reader = utilityProcess.fork(path.join(__dirname, 'own-voice-worker.js'), [], { serviceName: 'Class Assistant voice' });
+  mine.on('message', (message) => { if (reader === mine) win?.webContents.send('own-voice', message); });
+  mine.on('exit', () => { if (reader === mine) { reader = null; win?.webContents.send('own-voice', { type: 'stopped' }); } });
+  return reader;
+}
+const restVoice = () => { const old = reader; reader = null; old?.kill(); };
+ipcMain.handle('own-voice-status', () => ({ ready: isReady(ownRoot(), own.VOICE), megabytes: Math.round(own.VOICE.size / 1e6), seconds: ownSeconds() }));
+ipcMain.on('own-voice-fetch', () => voiceWorker().postMessage({ type: 'fetch', root: ownRoot() }));
+ipcMain.on('own-voice-say', (_event, { id, text }) => voiceWorker().postMessage({ type: 'say', root: ownRoot(), id, text: String(text) }));
+ipcMain.on('own-voice-hush', () => reader?.postMessage({ type: 'hush' }));
+ipcMain.on('own-voice-rest', restVoice);
+/** Whether the clearest seconds of the teacher's voice may be kept. */
+ipcMain.on('own-voice-keep', (_event, on) => { keepsVoice = Boolean(on); collectVoice(); });
+/** Deletes the recording. With `who`, only if it is of this teacher, and a new teacher may be recorded. */
+ipcMain.handle('own-voice-forget', (_event, who) => {
+  if (who && own.ownerOf(ownRoot()) !== who) return;
+  if (!who) { keepsVoice = false; collectVoice(); }
+  reader?.postMessage({ type: 'hush' });
+  reader?.postMessage({ type: 'renew' });
+  own.forget(ownRoot());
+});
+ipcMain.on('speech-reading', (_event, on) => { readsAloud = Boolean(on); worker?.postMessage({ type: 'reading', on: readsAloud }); });
 
 // ---------- The AI model, for drawings and simple meanings ----------
 
@@ -277,7 +326,7 @@ app.whenReady().then(() => {
   serveAppFiles();
   createWindow();
 });
-app.on('quit', () => thinker?.kill());
+app.on('quit', () => { thinker?.kill(); reader?.kill(); });
 app.on('window-all-closed', async () => {
   await settled();
   app.quit();

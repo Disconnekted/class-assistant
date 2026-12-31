@@ -34,7 +34,7 @@ const DRAWING = `(?:${BOARD}|explanation|explaining|brainstorming|example|ideas?
 const CONTINUE = all(`(?:(?:let\\s+me\\s+)?(?:continue|resume|keep\\s+(?:going|working|adding|on)|go\\s+on|carry\\s+on|go\\s+back\\s+to\\s+(?:adding|working|explaining|drawing))(?:\\s+(?:with|on|to|adding|drawing|making|working\\s+on))*\\s+(?:more\\s+)?(?:the|this|that|our|my|your)?\\s*(?:(?:last|same|previous)\\s+)?(?<kind>${DRAWING})(?:\\s+(?:about|of|on|for)\\s+(?<topic>[^.!?]+?))?`
   + `|(?:add|write|put|draw|explain)\\s+(?:some\\s+|a\\s+few\\s+|a\\s+bit\\s+|a\\s+little\\s+)?(?:more(?:\\s+(?:ideas?|things?|words?|boxes|branches))?|something\\s+else)(?:\\s+(?:to|on|in)\\s+(?:the|this|that|our|my)\\s+(?:last\\s+)?${BOARD})`
   + `|(?:i[\'’]?m|we[\'’]?re|(?:i|we)\\s+(?:am|are))\\s+not\\s+(?:finished|done)(?:\\s+(?:yet|with\\s+(?:the|this|that|our|my)\\s+${BOARD}))?)`);
-const MORE = all(`(?:let\\s+me\\s+)?(?:continue|resume|keep\\s+(?:going|adding)|go\\s+on|carry\\s+on|(?:add|explain|draw)\\s+(?:some\\s+|a\\s+few\\s+|a\\s+bit\\s+|a\\s+little\\s+)?(?:more(?:\\s+(?:ideas?|things?|words?))?|something(?:\\s+else)?|another\\s+thing)|(?:wait[\\s,.]+)?(?:there[\'’]?s|there\\s+is|i\\s+have)\\s+(?:more|(?:one|another)\\s+(?:more\\s+)?thing)|(?:oh[\\s,.]+)?i\\s+forgot(?:\\s+(?:something|one(?:\\s+thing)?))?|(?:and\\s+)?one\\s+more(?:\\s+(?:thing|idea|reason|example))?|wait)(?:\\s+(?:with\\s+)?(?:it|this|that|here))?`);
+const MORE = all(`(?:let\\s+me\\s+)?(?:continue|resume|keep\\s+(?:going|adding)|go\\s+on|carry\\s+on|(?:(?:add|explain|draw)\\s+(?:some\\s+|a\\s+few\\s+|a\\s+bit\\s+|a\\s+little\\s+)?more(?:\\s+(?:ideas?|things?|words?))?|(?:add|draw)\\s+(?:something(?:\\s+else)?|another\\s+thing))|(?:wait[\\s,.]+)?(?:there[\'’]?s|there\\s+is|i\\s+have)\\s+(?:more|(?:one|another)\\s+(?:more\\s+)?thing)|(?:oh[\\s,.]+)?i\\s+forgot(?:\\s+(?:something|one(?:\\s+thing)?))?|(?:and\\s+)?one\\s+more(?:\\s+(?:thing|idea|reason|example))?|wait)(?:\\s+(?:with\\s+)?(?:it|this|that|here))?`);
 const TURN = all(`(?:make|turn|change)\\s+(?:it|this|that|the\\s+${BOARD})\\s+(?:in)?(?:to\\s+)?(?:a|an)?\\s*(?<kind>${KIND})`);
 const SHOW = all(`(?:show|open|bring\\s+back|see|go\\s+back\\s+to|look\\s+at)\\s+(?:me\\s+)?(?:the|our|my)\\s+(?:last\\s+)?(?:${BOARD})`);
 const CLOSE = all(`(?:close|hide|put\\s+away|leave|minimi[sz]e)\\s+(?:the|this|our|that)\\s+(?:${BOARD})|(?:go\\s+)?back\\s+to\\s+the\\s+(?:book|passage|text|pdf|reading|worksheet)`);
@@ -68,6 +68,46 @@ const PLACE = /^(?:board|(?:mind\s*)?map|list|diagram|timeline|web|chart|middle|
 const PDF_WORDS = /\b(?:note|comment|star|asterisk|question\s+mark|tick|check\s?mark|exclamation|page|question\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)|number\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)|paragraph|line|sentence|highlights?|underlines?|marks?|annotations?|homework|circle|synonyms?|antonyms?|opposites?|meanings?)\b/i;
 const SCHOOL = /\b(?:your|you|partner|groups?|poster|desks?|bags?|phones?|pencils?|pens?|points?|minutes?|finish|tests?|quiz|every(?:one|body)|any(?:one|body)|answers?|homework|page|pages|notebook|books?)\b/i;
 
+// "Go to habitat", "more about habitat", "now the habitat branch": the next ideas go there. "Under habitat, ponds" adds at once.
+const INTO = all('(?:(?:go|come|get|move|jump|switch)\\s+(?:back\\s+|over\\s+|on\\s+)?to|back\\s+to|(?:add|write|put)(?:\\s+(?:some\\s+)?(?:more|something(?:\\s+else)?|ideas?|an?\\s+idea|another\\s+(?:one|idea|thing)))?\\s+(?:to|under|on|for|about|in)|(?:(?:say|think)\\s+)?(?:some\\s+)?more\\s+(?:about|on|for|ideas\\s+(?:about|for|on))|(?:continue|go\\s+on|keep\\s+going|carry\\s+on)\\s+(?:with|on)|under|below|next(?:\\s+is)?,?|what\\s+about|about|open)\\s+(?:the\\s+)?(?<what>.+?)(?:\\s+(?:branch|part|side|idea|box))?');
+// "Now habitat": only while ideas are added.
+const NOW = /^\W*(?:(?:okay|ok|and|so|good|great)[\s,.]+)*now[\s,:]+(?:the\s+)?(?<what>.+?)\W*$/i;
+// After "That's it", only what can't be a question or a task for the class: no "What about food?" or "Write about food."
+const AGAIN = /^\W*(?:(?:okay|ok|and|so|now|then|well|let[’']?s|please|can\s+you)[\s,.]+)*(?:(?:go|switch|move|jump)\s+(?:back\s+|over\s+|on\s+)?to|back\s+to|(?:add|put|write)\s+(?:.*\s)?(?:to|under)|(?:add\s+)?(?:some\s+)?more\s+(?:about|on|for|ideas)|continue|go\s+on|keep\s+going|carry\s+on)\b[^?]*$/i;
+const BRANCH = all('(?:the\\s+)?(?<what>.+?)\\s+(?:branch|part)');
+const MIDDLE = /^(?:middle|cent(?:re|er)|top|start|main\s+(?:topic|idea|branch|part)|topic|title|beginning)$/i;
+const ANOTHER = all('(?:(?:let[\'’]?s\\s+)?(?:add|make|start|draw|have|do|create|we\\s+need)\\s+)?(?:(?:a|one)\\s+(?:new|more)|another|a|new)\\s+(?:main\\s+)?branch');
+const ANOTHER_IDEA = all('(?:(?:add|make|write|put|have)\\s+)?(?:(?:a|one)\\s+(?:new|more)|another|a|new)\\s+(?:idea|box|word)');
+const NEW_BRANCH = all('(?:(?:add|make|start|draw|create)\\s+(?:(?:a|one)\\s+(?:new|more)|another|a)\\s+(?:main\\s+)?branch\\s*(?:(?:,|:|is|called|about|for|named|saying)\\s+)?|(?:have\\s+)?(?:(?:a|one)\\s+(?:new|more)|another|a|new)\\s+(?:main\\s+)?branch\\s*(?:,|:|is|called|about|for|named|saying)\\s+)(?<what>.+?)');
+const UNDER = new RegExp(`^\\W*${POLITE}(?:under|below|(?:for|in)(?=[^,]*,))\\s+(?:the\\s+)?(?<rest>.+)$`, 'i');
+const BELONGS = all('(?<what>.+?)\\s+(?:(?:go(?:es)?|comes?|fits?|belongs?)\\s+under|belongs?\\s+(?:to|in|with)|(?:go(?:es)?|fits?)\\s+(?:to|in|with|on)(?=.*\\sbranch\\W*$))\\s+(?:the\\s+)?(?<where>.+?)(?:\\s+(?:branch|part))?');
+const WHO = /^(?:i|you|we|they|he|she|it|this|that|these|those|what|who|which|there|be|don['’]?t|let['’]?s)\b/i; // begins a sentence, not an idea
+/** "Add another branch" is often heard as "at another branch". */
+const mendAdd = (text) => text.replace(/^(\W*(?:(?:okay|ok|and|so|now|then)[\s,.]+)*)(?:at|had|ad|adds?|edit|as)\s+(?=(?:another|a\s+new|one\s+more|more)\s+(?:main\s+)?(?:branch|idea|box|one)\b)/i, '$1add ');
+
+/** Where the next ideas of a mind map go, or an idea for a branch that is named. @returns {object|null} {do: 'into', what: string | null} | {do: 'add', what, to?, top?} */
+function readBranch(text, { named, isTitle, busy, finished }) {
+  let match;
+  if (busy && ANOTHER_IDEA.test(text)) return { do: 'listen' };
+  if (ANOTHER.test(text) && (busy || /\bbranch\b/i.test(text))) return { do: 'into', what: null, fresh: true };
+  if ((match = text.match(NEW_BRANCH))) return { do: 'add', what: listOf(match.groups.what), top: true };
+  if (busy || AGAIN.test(text)) for (match of [text.match(BRANCH), text.match(INTO), text.match(NOW)].filter(Boolean)) {
+    const what = clean(match.groups.what);
+    if (named(what)) return { do: 'into', what };
+    if (MIDDLE.test(what) && (busy || /\bmain\b/i.test(what))) return { do: 'into', what: null };
+  }
+  if ((match = (busy || finished) && text.match(BELONGS)) && named(match.groups.where) && match.groups.what.split(/\s+/).length <= 6 && !/\?\s*$/.test(text) && !WHO.test(match.groups.what) && !isTitle(match.groups.what)) return { do: 'add', what: listOf(match.groups.what), to: clean(match.groups.where) };
+  // "Under habitat, ponds and lakes": the longest name that is on the map, and then the ideas.
+  if ((match = (busy || finished) && text.match(UNDER)) && !/\?\s*$/.test(text)) {
+    const words = match.groups.rest.split(/\s+/);
+    for (let count = Math.min(5, words.length - 1); count > 0; count -= 1) {
+      const where = clean(words.slice(0, count).join(' ')), rest = words.slice(count).join(' ').replace(/^(?:add|write|put|we\s+have|there\s+(?:is|are)|branch|we\s+can\s+(?:say|add|write))[\s,:]+/i, '');
+      if (named(where) && rest && !WHO.test(rest) && rest.split(/\s+/).length <= 9) return { do: 'add', what: listOf(rest), to: where };
+    }
+  }
+  return null;
+}
+
 const clean = (text) => text.trim().replace(/^["“'‘]+|["”'’.,!?\s]+$/g, '').replace(/^(?:the\s+(?:topic|word|idea)\s+)/i, '');
 const listOf = (text) => clean(text).split(/\s*,\s*(?:and\s+|then\s+)?|\s+and\s+(?:also\s+)?/i).map((one) => clean(one).replace(/^(?:the|a|an|some|also|maybe)\s+(?=\S)/i, '')).filter(Boolean);
 
@@ -77,11 +117,13 @@ const listOf = (text) => clean(text).split(/\s*,\s*(?:and\s+|then\s+)?|\s+and\s+
  *   teacher is explaining or brainstorming, and whether some words are on it.
  * @returns {object|null} {do: 'start' | 'explain' | 'stop' | 'turn' | 'show' | ...}
  */
-export function readBoardTalk(text, { open = false, only = false, photos = false, finished = false, busy = false, spoken = false, has = () => false, named = has, isInstruction = () => false } = {}) {
+export function readBoardTalk(text, { open = false, only = false, photos = false, finished = false, busy = false, map = false, spoken = false, has = () => false, named = has, isTitle = () => false, isInstruction = () => false } = {}) {
   let match;
+  if (open) text = mendAdd(text);
   if (spoken && isPlan(text)) return null;
   if (busy && BACK.test(text)) return { do: open ? 'close' : 'stop' };
   if (busy && STOP.test(text)) return { do: 'stop' };
+  if (open && map && !isInstruction(text) && (match = readBranch(text, { named, isTitle, busy, finished }))) return match;
   if (!busy && (match = readContinue(text, { open, finished }))) return match;
   if ((match = text.match(TURN)) && open) return { do: 'turn', kind: kindOf(match.groups.kind) };
   if ((match = text.match(BRAINSTORM)) && !SCHOOL.test(match.groups.topic ?? '')) return { do: 'start', kind: 'map', brainstorm: true, topic: clean(match.groups.topic ?? '') };
@@ -89,7 +131,7 @@ export function readBoardTalk(text, { open = false, only = false, photos = false
   if ((match = text.match(COMPARE)) && !SCHOOL.test(text) && [match.groups.a, match.groups.b].every((side) => side.split(/\s+/).length <= 4 && !/^(?:it|this|that|them|these|those)$/i.test(side))) return { do: 'start', kind: 'compare', topic: '', sides: [match.groups.a, match.groups.b].map((side) => clean(side).replace(/^(?:the|a|an)\s+/i, '')) };
   if ((match = text.match(EXPLAIN)) && !(spoken && NOT_EXAMPLE.test(match.groups.topic ?? match.groups.topic2 ?? (match.groups.body ? '' : match.groups.rest.split(/[.!?]/)[0])))) {
     const { topic, topic2, body, rest } = match.groups;
-    return { do: 'explain', topic: clean((topic ?? topic2 ?? '').replace(/^\s*(?:about\s+)?/i, '').replace(/^(?:with\s+)?(?:an?|this)\s+example$/i, '')), said: body ? `${/imagine/i.test(body) ? 'Imagine ' : ''}${rest}`.trim() : rest.trim() };
+    return { do: 'explain', topic: clean((topic ?? topic2 ?? '').replace(/^\s*(?:about\s+)?/i, '').replace(/^(?:with\s+)?(?:an?|this|another|one\s+more)\s+example$/i, '').replace(/^(?:to\s+you\s+)?(?:something|(?:an)?other\s+(?:one|thing|idea)|one\s+(?:more\s+)?thing|a\s+new\s+(?:one|thing|idea))(?:\s+(?:else|new|different|now))*$/i, '')), said: body ? `${/imagine/i.test(body) ? 'Imagine ' : ''}${rest}`.trim() : rest.trim() };
   }
   if (SHOW.test(text)) return { do: 'show' };
   const picture = text.match(PICTURE);
@@ -142,6 +184,11 @@ export function readContinue(text, { open = false, finished = false } = {}) {
   }
   return null;
 }
+
+/** "Let me explain why rivers flood", said while another explanation is still being drawn: a new drawing. "Let me explain why", "... that", "... the next step" and "imagine..." go on. */
+export const isNewExplanation = (text, { topic = '' } = {}) => /^\W*(?:(?:okay|ok|now|and|so|then|well|alright|right|everyone|class|listen|good|great)[\s,.]+)*(?:let\s+me|i[’']?ll|i\s+will|i[’']?m\s+going\s+to|i\s+want\s+to|i[’']?d\s+like\s+to|we[’']?re\s+going\s+to)\s+(?:try\s+to\s+)?(?:explain|draw|show\s+you)\b/i.test(text)
+  && !/\b(?:explain|draw|show\s+you)\s+(?:(?:to\s+)?you\s+)?(?:it|this|that)\b/i.test(text)
+  && !/^(?:more\b.*|further|again|why|how|what|better|(?:a|some)\s+(?:bit|little|more)\b.*|in\s+.*|with\s+.*|another\s+(?:way|reason|step|part|cause|example)\b.*|(?:the\s+)?(?:next|other|last|final|first|second|third)\s+(?:step|part|reason|one|thing|idea|cause|effect|stage|point|example)\b.*|what\s+(?:happens|comes)\s+(?:next|then|after|now)\b.*|.*\b(?:this|that|these|those)\b.*|.*\bit\b(?!\s+(?:rains|snows|gets|is)\b).*)$/i.test(topic);
 
 /** "That's it", at the end of an explanation. */
 export const isStop = (text) => /^\W*(?:(?:okay|ok|so|and|well|right|alright)[\s,.]+)*that['’]?s\s+(?:it|all)\W*$/i.test(text);

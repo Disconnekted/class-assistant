@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' data: blob:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' data: blob:">
 <title>Class Assistant</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -69,6 +69,7 @@
         <p id="problem" role="alert" hidden></p>
         <div id="update" class="group" role="status" hidden><span id="update-text"></span><button id="update-now" class="primary">Update</button></div>
         <div id="ai-offer" class="group" role="status" hidden><span id="ai-offer-text"></span><button id="ai-get" class="primary">Download</button><button id="ai-later">Not now</button></div>
+        <div id="voice-offer" class="group" role="status" hidden><span id="voice-offer-text"></span><button id="voice-get" class="primary">Download</button><button id="voice-later">Not now</button></div>
         <ul id="library" class="rows" aria-label="PDFs"></ul>
         <p id="no-pdfs"></p>
         <div class="group"><button id="welcome-open" class="primary">Open PDF</button><button id="sample">Try the sample worksheet</button></div>
@@ -95,6 +96,7 @@
       <button id="board-delete">Delete</button>
       <button id="board-close">Close</button>
     </div>
+    <div id="board-state" role="status" hidden><span class="dot"></span><span id="board-state-text"></span><button id="board-main" hidden>New branch</button><button id="board-go">Continue</button></div>
     <div id="board-space"><div id="board-sheet"></div></div>
   </section>
   <aside id="panel" hidden>
@@ -160,6 +162,8 @@
       <button id="forget-teacher" class="link" hidden>Forget this voice</button>
       <label class="setting">Microphone <select id="microphone"></select></label>
       <label class="setting"><input type="checkbox" id="listen-alone"> Start listening when a PDF opens</label>
+      <label class="setting"><input type="checkbox" id="own-voice"> Read aloud in my voice</label>
+      <p class="setting"><span id="voice-state"></span> <button id="voice-try" class="link" hidden>Hear it</button> <button id="voice-forget" class="link" hidden>Delete the recording</button></p>
       <p id="mistakes" class="setting" hidden><span id="mistakes-count"></span> <button id="mistakes-copy" class="link">Copy</button> <button id="mistakes-remove" class="link">Remove</button></p>
       <ol id="heard-list"></ol>
     </section>

@@ -5,11 +5,19 @@ export const TESTING = true;
 
 /** `say` is spoken (or put in the box with a tap), `see` is what should happen. An `id` never changes: the answers hang on it. */
 export const TESTS = [
-  { title: 'Newest: 0.28 and 0.29', items: [
-    { id: 'follow', do: 'Read a paragraph of the page aloud', see: 'After your first sentence, a soft blue marker moves along the line with your voice.' },
+  { title: 'Fixed after your last try', items: [
+    { id: 'aloud', say: 'Read paragraph 2', see: 'With “Read aloud in my voice” switched on (start screen) and about 10 seconds of teaching heard, it sounds like you. “Stop” ends it.' },
+    { id: 'causes', do: 'Say “Let me explain why rivers flood”, then a few reasons, and then “Let me explain how to make tea”', see: 'The second one starts a new drawing. In the first, the cause stands on the left and the effect on the right.' },
+    { id: 'map-more', do: 'In a mind map about frogs, say “Habitat”, then “Go to habitat”, then “Ponds”', see: 'A yellow line shows the branch that you add to. The bar above the drawing says whether you can go on. “Add another branch” goes back to the topic.' },
+    { id: 'synonym', do: 'Say “Synonym for” and a word on the page', see: 'A fitting word is written above it, also between tight lines.' },
+    { id: 'follow', do: 'Read a paragraph of the page aloud', see: 'After your first sentence, a soft blue marker keeps up with your voice.' },
+    { id: 'glide', say: 'Underline the main idea of paragraph 2', see: 'The page glides closer, a pen draws a straight orange line, and the page goes back.' },
+    { id: 'circle', say: 'Question 2, circle B', see: 'If the page has two of them, “Show another” goes to the other one.' },
+    { id: 'pick', say: 'Pick a student', see: 'A name from the list you typed. “Next” picks the next student.' },
+  ] },
+  { title: 'Reading and marks', items: [
     { id: 'follow-first', say: 'Follow my reading', see: 'Now read: the marker follows from the first words.' },
     { id: 'follow-stop', say: 'Stop following', see: 'The marker stays away. “Follow my reading” brings it back.' },
-    { id: 'glide', say: 'Underline the main idea of paragraph 2', see: 'The page glides closer, a pen draws an orange line, and the page goes back.' },
     { id: 'colours', say: 'Highlight the reasons', see: 'On a page that gives reasons: only the reasons turn blue, and a small key shows what the colours mean.' },
     { id: 'note', say: 'Make a note above paragraph 2: first reason', see: 'The note looks handwritten, stands above paragraph 2 and covers no text.' },
     { id: 'hide-marks', say: 'Hide the marks', see: 'The page is clean. “Show the marks” brings them all back.' },
@@ -17,26 +25,20 @@ export const TESTS = [
   { title: 'Mind maps', items: [
     { id: 'map', say: 'Brainstorm about frogs', see: 'Say a few ideas, such as “They live in ponds”, then “That’s it”. Each branch draws itself and looks tidy.' },
     { id: 'map-only', do: 'Say “Show only” and the name of a branch', see: 'Only that branch stays bright. “Show everything” brings back the rest.' },
-    { id: 'map-more', say: 'Continue the mind map', see: 'After “That’s it”, this lets you add more ideas.' },
     { id: 'explain', say: 'Let me explain', see: 'Explain something in a few steps, such as how to make tea. The drawing grows while you talk, and its pictures fit your words.' },
-    { id: 'causes', do: 'Say “Let me explain why rivers flood”, then a few reasons', see: 'The cause stands on the left, the effect on the right, with arrows between them.' },
     { id: 'compare', do: 'Say “Let me explain the difference between cats and dogs”, then some facts', see: 'Each side has its own colour. What is true for both stands in “Both”.' },
   ] },
   { title: 'Passages and questions', items: [
     { id: 'transitions', say: 'Underline the transition words', see: 'All of them on this page, in purple, and no jump to another page.' },
     { id: 'line', say: 'Underline paragraph 2, line 3', see: 'Exactly that line.' },
-    { id: 'synonym', do: 'Say “Synonym for” and a word on the page', see: 'A fitting word is written above it.' },
     { id: 'ideas', say: 'Write the main idea next to each paragraph', see: 'A few easy words at every paragraph. Needs “Smarter drawings” from the start screen.' },
-    { id: 'circle', say: 'Question 2, circle B', see: 'On a page with choices: a circle around B of question 2.' },
     { id: 'answers', say: 'Check the answers', see: 'The first question comes up. “Show the answer” marks its sentence on the page, and “Next question” goes on.' },
   ] },
   { title: 'In front of the class', items: [
     { id: 'tv', do: 'Press Class view with the TV connected', see: 'The TV shows a clean page. Marks, notes and the colour key can be read from the back.' },
     { id: 'captions', say: 'Turn on the captions', see: 'After “Learn my voice”: your words appear while you speak. Students’ words don’t.' },
     { id: 'screen', say: 'Hide the screen', see: 'The page is covered. “Show the screen” brings it back.' },
-    { id: 'aloud', say: 'Read paragraph 2', see: 'The computer reads it aloud. “Stop” ends it.' },
     { id: 'timer', say: 'Give them five minutes', see: 'A countdown appears and can be read from the back.' },
-    { id: 'pick', say: 'Pick a student', see: 'A name from the list you typed. Nobody comes twice before everyone had a turn.' },
     { id: 'together', say: 'Everybody answers', see: 'A question with choices, time to think, then “Show your answer!”. “Show the answer” ends it.' },
     { id: 'easier', say: 'Ask an easier question', see: 'A simpler question about the same part. “Ask a harder question” does the opposite.' },
     { id: 'review', say: 'Review last week\'s words', see: 'In a later lesson: a quiz with words from before. A word they miss comes back sooner.' },
@@ -75,10 +77,10 @@ export function createTesting({ desktop, $, use, open, close, lastHeard }) {
   ]).catch((error) => console.error(error)).then(count);
 
   function count() {
-    const tried = ALL.filter(({ id }) => answers[id]).length;
+    const tried = ALL.filter(({ id }) => answers[id] && (answers[id].state === 'works' || answers[id].version === version)).length; // what was changed since is to be tried again
     $('tests-label').textContent = `To test ${tried}/${ALL.length}`;
     $('tests-count').textContent = tried === ALL.length ? 'You tried everything. Thank you!' : `${tried} of ${ALL.length} tried.`;
-    $('tests-copy').hidden = !tried;
+    $('tests-copy').hidden = !Object.keys(answers).length;
   }
   async function keep(id, answer) {
     const old = answers[id];

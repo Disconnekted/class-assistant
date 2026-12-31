@@ -1,11 +1,11 @@
 {
   "name": "class-assistant",
-  "version": "0.32.0",
+  "version": "0.33.0",
   "description": "Opens PDFs and marks them from typed or spoken instructions",
   "main": "src/boot.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/review.test.mjs test/amounts.test.mjs test/follow.test.mjs test/marks-look.test.mjs test/hand.test.mjs test/understanding.test.mjs test/lookup.test.mjs test/voice-match.test.mjs test/voice-gate.test.mjs test/photo-check.test.mjs test/asking.test.mjs test/updates.test.mjs test/positions.test.mjs test/layout.test.mjs test/board.test.mjs test/talk.test.mjs test/library.test.mjs test/ai.test.mjs test/essay.test.mjs test/timer.test.mjs test/reader.test.mjs test/prep.test.mjs test/help.test.mjs test/activities.test.mjs test/listen-ahead.test.mjs test/passage-parts.test.mjs test/screen.test.mjs",
+    "test": "node --test test/own-voice.test.mjs test/review.test.mjs test/amounts.test.mjs test/follow.test.mjs test/marks-look.test.mjs test/hand.test.mjs test/understanding.test.mjs test/lookup.test.mjs test/voice-match.test.mjs test/voice-gate.test.mjs test/photo-check.test.mjs test/asking.test.mjs test/updates.test.mjs test/positions.test.mjs test/layout.test.mjs test/board.test.mjs test/talk.test.mjs test/library.test.mjs test/ai.test.mjs test/essay.test.mjs test/timer.test.mjs test/reader.test.mjs test/prep.test.mjs test/help.test.mjs test/activities.test.mjs test/listen-ahead.test.mjs test/passage-parts.test.mjs test/screen.test.mjs",
     "test:app": "node test/app-check.mjs",
     "package": "node tools/package.mjs",
     "update": "node tools/update.mjs",
@@ -18,6 +18,7 @@
     "test:activities": "node test/activities-check.mjs",
     "test:passage": "node test/passage-check.mjs",
     "test:trial": "node test/trial-check.mjs",
+    "test:sixth": "node test/sixth-check.mjs",
     "test:screen": "node test/screen-check.mjs",
     "test:power": "node test/power-check.mjs",
     "test:drawing": "node test/drawing-check.mjs",

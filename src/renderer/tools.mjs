@@ -233,7 +233,19 @@ export function placeAbove(page, inkAt, box, text, taken, underlined = []) {
     for (let y = note.y + size * 0.25; y < note.y + size; y += 0.5) for (let x = note.x; x < note.x + width; x += 0.5) if (inkAt(x, y)) ink++;
     if (ink < width * size * 0.06) return note;
   }
-  return null;
+  if (text.length > 26) return null;
+  // Between tight lines, or below an underline: small, with a white edge, where the least is behind it. By the word is better than far from it.
+  let best = null;
+  for (const size of [7, 6]) for (const aside of [0, 4, -4, 8, -8, 14, -14]) {
+    const note = { type: 'note', page: page.number, text, lines: [text], size, x: left + aside, y: top - size * 1.08, halo: true }, { width, height } = noteSize(note);
+    note.x = Math.max(4, Math.min(note.x, page.viewport.width - width - 4));
+    if (note.y < 2 || taken.some((other) => { const o = noteSize(other); return note.x < other.x + o.width && other.x < note.x + width && note.y < other.y + o.height && other.y < note.y + height; })) continue;
+    let ink = 0;
+    for (let y = note.y + size * 0.25; y < note.y + size; y += 0.5) for (let x = note.x; x < note.x + width; x += 0.5) if (inkAt(x, y)) ink += 1;
+    const cost = ink / (width * size) + Math.abs(aside) * 0.004 + (7 - size) * 0.02;
+    if (ink < width * size * 0.9 && (!best || cost < best.cost)) best = { cost, note };
+  }
+  return best?.note ?? null;
 }
 
 /** Where a note about a paragraph goes: above its first line, as large as fits, or beside that line in the left margin. Null if there is no room. */

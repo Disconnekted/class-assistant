@@ -18,7 +18,7 @@ test('hears a wish for the list of things to say', () => {
 });
 const tests = TESTS.flatMap(({ items }) => items);
 test('everything on the list is understood', () => {
-  const board = (text) => readBoardTalk(text, { open: true, finished: true, has: () => true, busy: false, spoken: true });
+  const board = (text) => readBoardTalk(text, { open: true, map: true, finished: true, has: () => true, busy: false, spoken: true });
   for (const phrase of [...PHRASES.flatMap(({ say }) => say), ...tests.flatMap(({ say }) => say ?? [])]) {
     const known = board(phrase) || readActivity(phrase) || readCardTalk(phrase) || readTimer(phrase) || readScreen(phrase) || readFollowWish(phrase) || readHideMarks(phrase) || readAloudWish(phrase) || readPrepWish(phrase) || parseInstruction(phrase, { spoken: true }).commands.some(({ action }) => action !== 'ignore');
     assert.ok(known, phrase);

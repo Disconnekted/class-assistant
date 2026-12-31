@@ -4,7 +4,7 @@ import { explain, shorten, titleFrom } from './explain.mjs';
 import { aiIsOn, aiIsSlow, askDrawing, onAi, warmAi } from './ai.mjs';
 import { checkDrawing, looksLikeComparison } from './ai-check.mjs';
 import { layOut } from './board-layout.mjs';
-import { isStop, readBoardTalk, readContinue, readIdea, readQuestion, sentenceIdeas } from './board-talk.mjs';
+import { isNewExplanation, isStop, readBoardTalk, readContinue, readIdea, readQuestion, sentenceIdeas } from './board-talk.mjs';
 import { isManaging } from './talk.mjs';
 import { amountsIn } from './amounts.mjs';
 import { pictureFor, picturesFor } from './picture-for.mjs';
@@ -27,6 +27,8 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
   let lastWord = 0;
   let warned = false;
   let explaining = null; // the id of the drawing of this explanation
+  let addedAt = 0;
+  let into = null; // the id of the box that new ideas go under
   let ended = null; // the drawing finished last: {id, time}
   let waiting = null; // the words of an explanation that has nothing to draw yet
   const hasPhoto = () => Boolean(board && (board.photo || board.items.some(({ photo }) => photo)));
@@ -58,12 +60,25 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     $('board-busy').hidden = !mode;
     $('board-continue').hidden = Boolean(mode);
     $('board-busy-text').textContent = mode === 'brainstorm' ? 'Adding your ideas' : 'Drawing what you explain';
+    if (mode !== 'brainstorm') into = null;
+    showState();
+  }
+  /** On the board itself: whether the drawing goes on, and where the next idea goes. */
+  function showState() {
+    const under = board?.items.find(({ id }) => id === into);
+    if (!under) into = null;
+    $('board-state').hidden = !board || (!busy && !board.items.length && !board.title);
+    $('board-state').classList.toggle('on', Boolean(busy));
+    $('board-state-text').textContent = under ? `Adding to “${under.text}”` : busy === 'brainstorm' ? (board?.kind === 'map' && board.items.length ? 'Say an idea, or the name of a branch to add to it' : 'Say an idea') : busy ? 'Drawing what you explain' : 'Finished. Say “continue” to add more';
+    $('board-main').hidden = !under;
+    $('board-go').textContent = busy ? 'Finish' : 'Continue';
+    for (const element of $('board-sheet').querySelectorAll('.box')) element.classList.toggle('into', board?.items[element.dataset.index]?.id === into && into !== null);
   }
   setInterval(() => { if (busy && Date.now() - lastWord > QUIET) { setBusy(null); waiting = null; } }, 5000);
 
   let only = null; // what was brought forward: {id} of an idea, or {side}
   function open(next) {
-    if (next?.id !== board?.id) only = last = null;
+    if (next?.id !== board?.id) only = last = into = null;
     board = next;
     $('board').hidden = !board;
     $('board').classList.toggle('full', Boolean(board?.full));
@@ -117,14 +132,21 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
   const sideOf = (words) => (board?.kind === 'compare' ? board.sides.findIndex((side) => side && (keyOf(side) === keyOf(words) || keyOf(side).split(' ').includes(keyOf(words)))) : -1);
   const isTitle = (words) => Boolean(board) && keyOf(words) === keyOf(board.title);
 
-  function add(texts, to) {
+  function add(texts, to, top) {
+    // The name of a branch, said alone while ideas are added: the next ones belong to it.
+    const named = !to && !top && busy === 'brainstorm' && board.kind === 'map' && texts.length === 1 ? board.items.find((item) => keyOf(item.text) === keyOf(texts[0])) : null;
+    if (named && named === board.items.at(-1) && Date.now() - addedAt < 15000) return { done: false, message: `“${named.text}” is already there. Say “go to ${named.text.toLowerCase()}” to add to it.` }; // a student's idea, said again by the teacher
+    if (named) return actions.into({ what: named.text });
+    const inside = !to && !top && busy === 'brainstorm' && board.kind === 'map' ? board.items.findIndex(({ id }) => id === into) : -1;
+    if (top) into = null;
     const fresh = texts.map(capital).filter((text) => !board.items.some((item) => keyOf(item.text) === keyOf(text)));
     if (!fresh.length) return { done: false, message: `“${capital(texts[0])}” is already there.` };
     if (!board.title && board.kind === 'map' && !board.items.length && fresh.length === 1) {
       change('the topic', (now) => { now.title = fresh[0]; });
       return { done: true, message: `The topic is “${fresh[0]}”.` };
     }
-    const under = to && !isTitle(to) ? find(to) : -1, side = to ? sideOf(to) : -1;
+    addedAt = Date.now();
+    const under = inside >= 0 ? inside : to && !isTitle(to) ? find(to) : -1, side = to ? sideOf(to) : -1;
     const both = /^(?:both|the middle)$/i.test(to ?? '');
     change(`adding “${fresh[0]}”`, (now) => {
       for (const text of fresh) {
@@ -363,7 +385,19 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
       changeByHand(`changing “${what}”`, (now) => { if (at < 0 && side >= 0) now.sides[side] = capital(to); else if (at < 0) { now.title = capital(to); now.titled = true; } else rewrite(now.items[at], to); });
       return { done: true, message: `Changed it to “${capital(to)}”.` };
     },
-    add: ({ what, to }) => add(what, to),
+    add: ({ what, to, top }) => add(what, to, top),
+    /** The next ideas go under this box, or, with null, straight to the topic. */
+    into({ what, fresh }) {
+      const at = what === null ? -1 : find(what);
+      if (what !== null && at < 0) return NOT_A_BOX;
+      waiting = cut = null;
+      if (busy !== 'brainstorm') setBusy('brainstorm');
+      into = at >= 0 ? board.items[at].id : null;
+      showState();
+      return { done: true, message: at >= 0 ? `Say an idea for “${board.items[at].text}”. Say “new branch” to go back to the topic.` : fresh ? 'Say the idea for the new branch.' : 'The next ideas go straight to the topic.' };
+    },
+    /** "Another idea?" The next words are one. */
+    listen: () => ({ done: true, message: into ? `Say an idea for “${board.items.find(({ id }) => id === into)?.text}”.` : 'Say the idea.' }),
     async picture({ of, on }) {
       const place = pdf(), on_ = board;
       const looking = findPicture(of);
@@ -420,9 +454,10 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     // "Under eating out, what was the second argument?" "That's right, show it."
     const about = board?.items.some((item) => item.hidden) ? readQuestion(text, { sides: board.kind === 'compare' ? board.sides : [], items: board.items }) : null;
     if (about !== null) question = { id: board.items[about].id, time: Date.now() };
-    const talk = readBoardTalk(text, { open: Boolean(board), photos: hasPhoto(), only: Boolean(only), finished: justFinished(), busy: Boolean(busy), spoken, isInstruction, named, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 || /^(?:both|the middle)$/i.test(words) });
+    const talk = readBoardTalk(text, { open: Boolean(board), photos: hasPhoto(), only: Boolean(only), map: board?.kind === 'map' && busy !== 'explain', finished: justFinished(), busy: Boolean(busy), spoken, isInstruction, named, isTitle, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 || /^(?:both|the middle)$/i.test(words) });
     if (talk?.do === 'continue' && talk.said && isInstruction(talk.said)) return null; // "Let's continue. Go to page five."
-    if (talk && !(busy === 'explain' && talk.do === 'explain')) {
+    const goesOn = busy === 'explain' && talk?.do === 'explain' && !((board?.said?.length || board?.items.length) && isNewExplanation(text, talk));
+    if (talk && !goesOn) {
       if (spoken && talk.do === 'explain' && /^imagine\b/i.test(talk.said) && !talk.topic && isReading(text)) return null; // the first words of the passage
       if (talk.do === 'explain' && talk.said && isInstruction(talk.said)) return null; // "Let me explain. Highlight the first sentence."
       if (!spoken && talk.do === 'explain' && !talk.topic && !talk.said) talk.said = '';
@@ -620,6 +655,7 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     const recent = $('board-list');
     recent.replaceChildren(...mine().map((one, i) => Object.assign(document.createElement('option'), { value: one.id, textContent: one.title || `${NAMES[one.kind]} ${i + 1}`, selected: one.id === board.id })));
     recent.hidden = mine().length < 2;
+    showState();
   }
 
   /** The boxes that belong to what was brought forward: an idea with everything under it, or one side of a comparison. */
@@ -677,13 +713,14 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
 
   // ---------- By hand ----------
 
-  function editor(element, text, done, canRemove) {
+  function editor(element, text, done, canRemove, addTo) {
     const form = document.createElement('form');
     form.className = 'box-editor';
     const input = Object.assign(document.createElement('input'), { value: text, maxLength: 120, autocomplete: 'off' });
     input.setAttribute('aria-label', 'Words in this box');
     form.append(input, Object.assign(document.createElement('button'), { className: 'primary', textContent: 'Save' }));
     if (canRemove) { const button = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Remove' }); button.onclick = () => { form.remove(); canRemove(); }; form.append(button); }
+    if (addTo) { const button = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Add to this' }); button.onclick = () => { form.remove(); addTo(); }; form.append(button); }
     const at = element.getBoundingClientRect(), space = $('board-space').getBoundingClientRect();
     $('board-space').append(form);
     form.style.left = `${Math.max(8, Math.min(at.left - space.left, space.width - form.offsetWidth - 8)) + $('board-space').scrollLeft}px`;
@@ -702,7 +739,7 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
       const item = board.items[index];
       if (item.hidden) { change('showing', (now) => { delete now.items[index].hidden; }); return; }
       const { id } = item, at = () => board?.items.findIndex((one) => one.id === id) ?? -1; // the boxes may have moved meanwhile
-      editor(element, item.text, (value) => { if (at() >= 0) changeByHand('changing a box', (now) => rewrite(now.items[at()], value)); }, () => { if (at() >= 0) say(remove(at()).message); });
+      editor(element, item.text, (value) => { if (at() >= 0) changeByHand('changing a box', (now) => rewrite(now.items[at()], value)); }, () => { if (at() >= 0) say(remove(at()).message); }, board.kind === 'map' && (() => { if (at() >= 0) { say(actions.into({ what: board.items[at()].text }).message); $('board-idea').focus(); } }));
     } else if (side !== undefined) editor(element, board.sides[side], (value) => changeByHand('changing a heading', (now) => { now.sides[side] = value; }));
     else editor(element, board.title, (value) => changeByHand('changing the title', (now) => { now.title = value; now.titled = true; }));
   };
@@ -718,6 +755,8 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
   $('board-delete').onclick = act('delete');
   $('board-continue').onclick = act('continue');
   $('board-stop').onclick = act('stop');
+  $('board-go').onclick = () => act(busy ? 'stop' : 'continue')();
+  $('board-main').onclick = act('into', { what: null });
   $('board-full').onclick = () => act('size', { full: !board.full })();
   $('show-board').onclick = () => { if (board) return open(null); const last = mine().at(-1); if (last) open(last); else act('start', { kind: 'map', topic: '' })(); };
   new ResizeObserver(() => draw()).observe($('board-space'));
@@ -725,11 +764,13 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
   return {
     take,
     get busy() { return busy; },
+    /** Whether something on it waits to be shown. */
+    get hides() { return Boolean(board) && board.items.some((item) => item.hidden); },
     /** Whether these words name a drawing to go on with. */
     goesOn: (text) => !busy && Boolean(readContinue(text)),
     /** Whether these words are for the board. */
     wants(text) {
-      const talk = readBoardTalk(text, { open: Boolean(board), photos: hasPhoto(), only: Boolean(only), finished: justFinished(), busy: Boolean(busy), spoken: true, named, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 });
+      const talk = readBoardTalk(text, { open: Boolean(board), photos: hasPhoto(), only: Boolean(only), map: board?.kind === 'map' && busy !== 'explain', finished: justFinished(), busy: Boolean(busy), spoken: true, named, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 });
       return Boolean(talk) && (talk.do !== 'stop' || isStop(text)) && (talk.do !== 'continue' || Boolean(readContinue(text)) || /\bcontinue\b/i.test(text)); // "Got it" and "I'm not finished" are students' words too
     },
     get isOpen() { return Boolean(board); },

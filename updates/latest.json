@@ -1,7 +1,7 @@
 {
-  "version": "0.32.0",
+  "version": "0.33.0",
   "needs": 1,
-  "notes": "New: Review last week's words, Everybody answers, and easier or harder questions.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.32.0.update",
-  "sha256": "3b52a87817a866217a2d955e89e64d6b2d19f69360557acfd0eb98ef8b1c55da"
+  "notes": "Reads aloud in your own voice if you want it, straight underlines, branches you can add to, new drawings, “Next” and “Show another”",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.33.0.update",
+  "sha256": "73a8e5a1151cf496e30a5f6b4e57499376f85f52e43911ff20cb156000b97165"
 }

@@ -4,6 +4,8 @@ import { contentWords, wordForms } from './language.mjs';
 
 const { desktop } = window;
 const AFTER_BE = /\b(?:is|are|was|were|be|been|am|stay(?:s|ed)?|remain(?:s|ed)?|become?s?|became|seem(?:s|ed)?|feels?|felt|looks?|looked|very|too|so|quite|really)\s+$/i;
+/** Small words whose dictionary synonyms mislead: "inferior" is no help beside "less food". */
+export const SMALL_WORDS = new Map(Object.entries({ less: 'not as much', more: 'a bigger amount', fewer: 'not as many', many: 'a lot of', much: 'a lot of', most: 'nearly all', few: 'not many', several: 'some', often: 'many times', always: 'every time', usually: 'most of the time', sometimes: 'now and then', never: 'not ever', also: 'too', however: 'but', although: 'even though', because: 'the reason is', while: 'at the same time', until: 'up to the time', enough: 'as much as needed', instead: 'in place of that', rather: 'more gladly', almost: 'nearly', only: 'just', quite: 'fairly', still: 'even now', yet: 'until now', both: 'the two', either: 'one of two', every: 'each', other: 'different', such: 'of this kind', very: 'really', already: 'before now', perhaps: 'maybe', therefore: 'so', moreover: 'also', thus: 'so' }));
 let library = null;
 /** The grammar library, loaded when first needed. */
 export const grammar = () => (library ??= import('/node_modules/compromise/builds/three/compromise-three.mjs').then((module) => module.default));

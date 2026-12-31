@@ -10,15 +10,6 @@ export const INKS = { black: '#1a1a1a', blue: '#1f4fd8', red: '#d62828', green: 
 const UNDERLINE = 1.6, PEN = 1.8, NOTE_LINE = 1.35;
 const thicknessOf = ({ meaning }) => (meaning === 'main' ? 2.6 : UNDERLINE); // the main idea stands out, also from the usual red
 const SVG = 'http://www.w3.org/2000/svg';
-/** Points from a to b, not quite straight, as a hand draws a line. The same two ends always give the same line. */
-function handLine(a, b) {
-  const [x, y] = [b[0] - a[0], b[1] - a[1]], far = Math.hypot(x, y) || 1, count = Math.max(4, Math.ceil(far / 7));
-  const seed = Math.abs(Math.sin(a[0] * 12.9 + a[1] * 78.2)) * 6.28, high = Math.min(0.75, 0.25 + far / 400), slope = Math.sin(seed * 3) * high * 0.6;
-  return Array.from({ length: count + 1 }, (_, i) => {
-    const part = i / count, at = part * far, off = (Math.sin(at / 31 + seed) + 0.45 * Math.sin(at / 11 + seed * 2)) * high * 0.6 + slope * (part - 0.5);
-    return [a[0] + x * part - (y / far) * off, a[1] + y * part + (x / far) * off].map((value) => Math.round(value * 100) / 100);
-  });
-}
 const measure = document.createElement('canvas').getContext('2d');
 
 const shape = (name, attributes) => {
@@ -27,7 +18,7 @@ const shape = (name, attributes) => {
   return element;
 };
 const between = (a, b, part) => [a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part];
-const underlineOf = ([tl, tr, bl, br], strike) => handLine(...(strike ? [between(bl, tl, 0.42), between(br, tr, 0.42)] : [between(bl, tl, 0.05), between(br, tr, 0.05)]));
+const underlineOf = ([tl, tr, bl, br], strike) => (strike ? [between(bl, tl, 0.42), between(br, tr, 0.42)] : [between(bl, tl, 0.05), between(br, tr, 0.05)]);
 const FONT = '"Patrick Hand", Helvetica, Arial, sans-serif', LARGER = 1.18;
 /** This handwriting is smaller than printed letters of the same size. Korean, say, comes from another font. */
 export const noteFont = (size, text = '') => size * (/[^\u0000-\u024f\u2010-\u22ff]/.test(text) ? 1 : LARGER);
@@ -83,7 +74,7 @@ export function drawMarks(marks, page, plan) {
       }));
       move(over.at(-1), 0, { type: 'line' });
     } else {
-      const text = shape('text', { fill: mark.color, 'font-size': noteFont(mark.size, mark.lines.join('')), 'font-family': FONT, 'data-note': mark.id });
+      const text = shape('text', { fill: mark.color, 'font-size': noteFont(mark.size, mark.lines.join('')), 'font-family': FONT, 'data-note': mark.id, ...(mark.halo && { stroke: '#ffffff', 'stroke-width': 1.6, 'stroke-linejoin': 'round', 'paint-order': 'stroke' }) });
       mark.lines.forEach((line, i) => {
         const row = shape('tspan', { x: mark.x, y: mark.y + mark.size * (1 + i * NOTE_LINE) });
         row.textContent = line || ' ';
@@ -136,7 +127,7 @@ const inkRecord = (page, color, thickness, lines) => ({
 });
 
 /** The handwriting is not in every PDF reader, so a note is saved as a picture of it. */
-function pictureOf({ lines, size, color }, { width, height }) {
+function pictureOf({ lines, size, color, halo }, { width, height }) {
   const canvas = document.createElement('canvas');
   const fine = 5;
   canvas.width = Math.ceil(width * fine);
@@ -145,6 +136,7 @@ function pictureOf({ lines, size, color }, { width, height }) {
   context.scale(fine, fine);
   context.font = fontOf(size, lines.join(''));
   context.fillStyle = color;
+  if (halo) { Object.assign(context, { strokeStyle: '#ffffff', lineWidth: 1.6, lineJoin: 'round' }); lines.forEach((line, i) => context.strokeText(line, 0, size * (1 + i * NOTE_LINE))); }
   lines.forEach((line, i) => context.fillText(line, 0, size * (1 + i * NOTE_LINE)));
   return createImageBitmap(canvas);
 }

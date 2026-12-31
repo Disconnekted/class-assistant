@@ -1,4 +1,4 @@
-// Reads a part of the page aloud with a voice that is already in Windows, one sentence at a time: "Read paragraph two".
+// Reads a part of the page aloud, with the teacher's own voice (own-voice.mjs) or one that is already in Windows, one sentence at a time: "Read paragraph two".
 // While it talks, the microphone hears it too, so only a few words count then: "stop", "pause", "slower".
 
 const START = '^\\W*(?:(?:okay|ok|so|and|now|then|well|alright|right|please)[\\s,.]+)*';
@@ -59,9 +59,13 @@ export function bestVoice(voices) {
 const GAP = 700; // between sentences: long enough for the listener to hear "stop"
 const AFTER = 2500; // its last words are still being recognised for a while
 
-/** @param {{$: Function, show(sentence), done()}} parts `show` points out the sentence being read, null at the end. */
-export function createReader({ $, show, synth = () => window.speechSynthesis }) {
-  let sentences = [], at = 0, state = 'off', timer = null, ended = 0, run = 0;
+/** @param {{$: Function, show(sentence), own?: object, onTalk?(on: boolean): void}} parts `show` points out the sentence being read, null at the end. `own` is the teacher's voice. */
+export function createReader({ $, show, own, onTalk = () => {}, synth = () => window.speechSynthesis }) {
+  let sentences = [], at = 0, state = 'off', timer = null, ended = 0, run = 0, plainVoice = false; // `plainVoice`: the own voice failed or was too slow in this passage
+  const player = new Audio();
+  let playing = null; // the address of the sound
+  function quiet() { player.onended = player.onerror = null; player.pause(); if (playing) URL.revokeObjectURL(playing); playing = null; synth().cancel(); }
+  const paceOf = () => Math.min(1.5, Math.max(0.6, speed / 0.9)); // the usual speed is the teacher's own
   let speed = Number(localStorage.getItem('reading-speed')) || 0.9;
 
   async function voice() {
@@ -77,15 +81,37 @@ export function createReader({ $, show, synth = () => window.speechSynthesis }) 
   async function next() {
     const mine = ++run;
     clearTimeout(timer);
-    synth().cancel();
+    quiet();
     if (at >= sentences.length) return stop();
-    show(sentences[at]);
-    const words = new SpeechSynthesisUtterance(speakable(sentences[at].text));
+    try { show(sentences[at]); } catch (error) { console.error(error); }
+    const text = speakable(sentences[at].text);
+    const over = () => { if (mine !== run || state !== 'on') return; clearTimeout(timer); timer = setTimeout(() => { at += 1; next(); }, GAP); };
+    if (own?.isOn && !plainVoice) {
+      own.hush(text);
+      const sound = own.sound(text);
+      if (sentences[at + 1]) own.prepare(speakable(sentences[at + 1].text));
+      const bytes = await sound;
+      if (mine !== run) return undefined;
+      if (bytes) {
+        player.src = playing = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+        player.playbackRate = paceOf();
+        player.onended = over;
+        const failed = () => { if (mine !== run || state !== 'on') return; plainVoice = true; next(); }; // the same sentence again
+        player.onerror = failed;
+        player.play().catch(failed);
+        timer = setTimeout(over, 5000 + (bytes.length - 44) / new DataView(bytes.buffer, bytes.byteOffset).getUint32(28, true) / 0.6 * 1000); // if the end is never told
+        return undefined;
+      }
+      plainVoice = true;
+      own.hush();
+    }
+    if (!await voice()) { if (mine === run) stop(); return undefined; }
+    if (mine !== run) return undefined;
+    const words = new SpeechSynthesisUtterance(text);
     words.voice = await voice();
     if (mine !== run) return undefined;
     words.lang = 'en-US';
     words.rate = speed;
-    const over = () => { if (mine !== run || state !== 'on') return; clearTimeout(timer); timer = setTimeout(() => { at += 1; next(); }, GAP); };
     words.onend = over;
     words.onerror = over;
     synth().speak(words);
@@ -97,20 +123,22 @@ export function createReader({ $, show, synth = () => window.speechSynthesis }) 
     if (state === 'off') return;
     run += 1;
     clearTimeout(timer);
-    synth().cancel();
+    quiet();
+    own?.hush();
     state = 'off';
+    onTalk(false);
     ended = Date.now();
     show(null);
     draw();
   }
-  const paced = (by) => { speed = Math.min(1.4, Math.max(0.5, speed + by)); localStorage.setItem('reading-speed', speed.toFixed(2)); if (state === 'on') next(); };
+  const paced = (by) => { speed = Math.min(1.4, Math.max(0.5, speed + by)); localStorage.setItem('reading-speed', speed.toFixed(2)); if (state !== 'on') return; if (playing) player.playbackRate = paceOf(); else next(); };
   const controls = {
     stop() { stop(); return 'Stopped reading.'; },
-    pause() { if (state === 'on') { run += 1; clearTimeout(timer); synth().cancel(); state = 'paused'; ended = Date.now(); draw(); } return 'Paused. Say “go on” to hear that sentence again.'; },
-    resume() { if (state === 'paused') { state = 'on'; draw(); next(); } return 'Going on.'; },
+    pause() { if (state === 'on') { run += 1; clearTimeout(timer); quiet(); state = 'paused'; ended = Date.now(); onTalk(false); draw(); } return 'Paused. Say “go on” to hear that sentence again.'; },
+    resume() { if (state === 'paused') { state = 'on'; onTalk(true); draw(); next(); } return 'Going on.'; },
     slower() { paced(-0.12); return 'Reading more slowly.'; },
     faster() { paced(0.12); return 'Reading faster.'; },
-    back() { if (state === 'paused') state = 'on'; draw(); next(); return 'Once more.'; },
+    back() { if (state === 'paused') { state = 'on'; onTalk(true); } draw(); next(); return 'Once more.'; },
   };
   $('reading-stop').onclick = controls.stop;
   $('reading-pause').onclick = () => (state === 'paused' ? controls.resume() : controls.pause());
@@ -122,10 +150,11 @@ export function createReader({ $, show, synth = () => window.speechSynthesis }) 
     get talking() { return state === 'on' || Date.now() - ended < AFTER; },
     get paused() { return state === 'paused'; },
     /** The part read last: {start, end}, for "read it again". */
-    get last() { return sentences.length ? { start: sentences[0].start, end: sentences.at(-1).end } : null; },
+    get last() { return sentences[0]?.end ? { start: sentences[0].start, end: sentences.at(-1).end } : null; },
     async start(list) {
-      if (!await voice()) return false;
-      sentences = list; at = 0; state = 'on';
+      if (!own?.isOn && !await voice()) return false;
+      sentences = list; at = 0; state = 'on'; plainVoice = false;
+      onTalk(true);
       draw();
       next();
       return true;

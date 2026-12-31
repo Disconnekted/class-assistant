@@ -19,7 +19,8 @@ A Windows app that keeps PDFs, marks them by hand, and carries out typed or spok
 - `meaning.mjs`, `meaning-worker.mjs`, `word-pieces.mjs`: finds the sentence about a topic, on this computer.
 - `screen.mjs`: the cover ("Hide the screen") and live captions, which show only a learned voice and are never kept. While they are on, `speech-worker.js` works out the words so far about once a second.
 - `timer.mjs`: the countdown ("Give them five minutes") and the stopwatch. The spotlight is `light` in `viewer.mjs`.
-- `reader.mjs`: reads a place aloud with a Windows voice, and tells its own voice from "stop".
+- `reader.mjs`: reads a place aloud with the teacher's own voice or a Windows voice, and tells its own words from "stop".
+- `src/own-voice.js`, `own-voice-worker.js`, `src/renderer/own-voice.mjs`: the teacher's own voice. Only if the teacher switches it on: up to 18 seconds of surely the teacher's voice are kept in `own-voice/sample.f32` on the PC, and can be deleted under "What I heard".
 - `prep.mjs`: lesson prep: suggests key words, easy meanings and main ideas, and keeps what the teacher ticked.
 - `activity-talk.mjs`: hears "ask a question about paragraph 2", "word quiz", "pick a student", "make groups". `activities.mjs`: the card for them.
 - `src/renderer/review.mjs`: "review last week's words": which words come back, and when.
@@ -53,6 +54,7 @@ url and sha256 in `updates/latest.json`. If the toolkit, libraries, models or `b
 give out the full Windows build instead.
 
 Speech: Parakeet TDT 0.6B v2 by NVIDIA (CC BY 4.0), run with sherpa-onnx (Apache 2.0). Speech detection: Silero VAD (MIT).
+Reading aloud in the teacher's voice, if downloaded: Pocket TTS by Kyutai (CC BY 4.0), exported to ONNX by KevinAHM. Only for the voice of the person who uses the app.
 Voice matching: WeSpeaker ResNet34-LM trained on VoxCeleb (CC BY 4.0).
 Meaning: all-MiniLM-L6-v2 and ms-marco-MiniLM-L-6-v2 (Apache 2.0), run with ONNX Runtime Web (MIT). Scanned pages: Tesseract with its English data (Apache 2.0).
 Drawings and simple meanings, if downloaded: Gemma 4 E2B by Google, packed by Unsloth (Apache 2.0), run with node-llama-cpp and llama.cpp (MIT).
