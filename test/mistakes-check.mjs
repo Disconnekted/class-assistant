@@ -81,6 +81,44 @@ await t.page.click('#mistakes-remove');
 await t.page.waitForTimeout(400);
 assert.deepEqual(saved(), []);
 assert.equal(await t.page.isVisible('#mistakes'), false);
+
+// The list of things to test: a problem takes along what was heard, and the answers are still there after opening again.
+const tests = () => JSON.parse(readFileSync(path.join(profile, 'tests.json'), 'utf8'));
+const answer = async (id, name) => { await t.page.locator(`[data-test="${id}"] .answers button`, { hasText: name }).click(); await t.page.waitForTimeout(250); };
+await t.hear('Highlight the title.');
+await t.page.click('#show-tests');
+await answer('glide', 'Problem');
+await t.page.keyboard.type('It was too slow');
+await t.page.waitForTimeout(600);
+assert.equal(tests().glide.note, 'It was too slow');
+assert.equal(tests().glide.heard.said, 'Highlight the title.');
+await answer('glide', 'Problem');
+assert.equal(tests().glide.note, 'It was too slow', 'pressed again: nothing is lost');
+await t.say('Circle the title');
+await answer('line', 'Problem');
+assert.equal(tests().line.heard.said, 'Circle the title', 'also what was typed');
+assert.match(tests().line.heard.did, /ircled/);
+await answer('line', 'Problem');
+await answer('note', 'Works');
+await answer('map', 'Works');
+await answer('map', 'Works'); // taken back
+assert.deepEqual(Object.keys(tests()).sort(), ['glide', 'note']);
+assert.match(await t.page.textContent('#show-tests'), /2\/\d+/);
+await t.page.click('[data-test="line"] .phrase');
+assert.equal(await t.page.inputValue('#command'), 'Underline paragraph 2, line 3');
+await t.shot('to-test');
+await t.page.click('#class-view');
+await t.page.waitForTimeout(500);
+assert.equal(await t.page.isVisible('#tests'), false, 'the class does not see it');
+assert.equal(await t.page.isVisible('#show-tests'), false);
+await t.page.keyboard.press('Escape');
+await t.page.waitForTimeout(500);
+await t.page.reload(); await t.page.waitForTimeout(1200);
+assert.match(await t.page.textContent('#show-tests'), /2\/\d+/);
+await t.page.click('#show-tests');
+assert.equal(await t.page.inputValue('[data-test="glide"] input'), 'It was too slow');
+await t.shot('to-test-home');
+
 await t.app.close();
 assert.deepEqual(errors, []);
 console.log('Passed.');

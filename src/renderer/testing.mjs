@@ -1,0 +1,142 @@
+// "To test": what still has to be tried on the real computer, with the real voice. Only there while the app is being tested.
+// The answers stay on this computer (tests.json). To take the list out of the app, set TESTING to false.
+
+export const TESTING = true;
+
+/** `say` is spoken (or put in the box with a tap), `see` is what should happen. An `id` never changes: the answers hang on it. */
+export const TESTS = [
+  { title: 'Newest: 0.28 and 0.29', items: [
+    { id: 'follow', do: 'Read a paragraph of the page aloud', see: 'After your first sentence, a soft blue marker moves along the line with your voice.' },
+    { id: 'follow-first', say: 'Follow my reading', see: 'Now read: the marker follows from the first words.' },
+    { id: 'follow-stop', say: 'Stop following', see: 'The marker stays away. “Follow my reading” brings it back.' },
+    { id: 'glide', say: 'Underline the main idea of paragraph 2', see: 'The page glides closer, a pen draws an orange line, and the page goes back.' },
+    { id: 'colours', say: 'Highlight the reasons', see: 'On a page that gives reasons: only the reasons turn blue, and a small key shows what the colours mean.' },
+    { id: 'note', say: 'Make a note above paragraph 2: first reason', see: 'The note looks handwritten, stands above paragraph 2 and covers no text.' },
+    { id: 'hide-marks', say: 'Hide the marks', see: 'The page is clean. “Show the marks” brings them all back.' },
+  ] },
+  { title: 'Mind maps', items: [
+    { id: 'map', say: 'Brainstorm about frogs', see: 'Say a few ideas, such as “They live in ponds”, then “That’s it”. Each branch draws itself and looks tidy.' },
+    { id: 'map-only', do: 'Say “Show only” and the name of a branch', see: 'Only that branch stays bright. “Show everything” brings back the rest.' },
+    { id: 'map-more', say: 'Continue the mind map', see: 'After “That’s it”, this lets you add more ideas.' },
+    { id: 'explain', say: 'Let me explain', see: 'Explain something in a few steps: a drawing grows while you talk.' },
+  ] },
+  { title: 'Passages and questions', items: [
+    { id: 'transitions', say: 'Underline the transition words', see: 'All of them on this page, in purple, and no jump to another page.' },
+    { id: 'line', say: 'Underline paragraph 2, line 3', see: 'Exactly that line.' },
+    { id: 'synonym', do: 'Say “Synonym for” and a word on the page', see: 'A fitting word is written above it.' },
+    { id: 'ideas', say: 'Write the main idea next to each paragraph', see: 'A few easy words at every paragraph. Needs “Smarter drawings” from the start screen.' },
+    { id: 'circle', say: 'Question 2, circle B', see: 'On a page with choices: a circle around B of question 2.' },
+    { id: 'answers', say: 'Check the answers', see: 'The first question comes up. “Show the answer” marks its sentence on the page, and “Next question” goes on.' },
+  ] },
+  { title: 'In front of the class', items: [
+    { id: 'tv', do: 'Press Class view with the TV connected', see: 'The TV shows a clean page. Marks, notes and the colour key can be read from the back.' },
+    { id: 'captions', say: 'Turn on the captions', see: 'After “Learn my voice”: your words appear while you speak. Students’ words don’t.' },
+    { id: 'screen', say: 'Hide the screen', see: 'The page is covered. “Show the screen” brings it back.' },
+    { id: 'aloud', say: 'Read paragraph 2', see: 'The computer reads it aloud. “Stop” ends it.' },
+    { id: 'timer', say: 'Give them five minutes', see: 'A countdown appears and can be read from the back.' },
+    { id: 'pick', say: 'Pick a student', see: 'A name from the list you typed. Nobody comes twice before everyone had a turn.' },
+    { id: 'quiz', say: 'Quiz them on the words', see: 'Questions about words on this page, with the answer hidden until you ask.' },
+  ] },
+  { title: 'Your voice and microphone', items: [
+    { id: 'mine', do: 'Teach for ten minutes with your learned voice', see: 'Your instructions are not called “Someone else”.' },
+    { id: 'others', do: 'Let somebody else say “Highlight the title”', see: 'Nothing is marked.' },
+    { id: 'mic', do: 'Use Discord while the app listens', see: 'Your microphone sounds the same as always there.' },
+  ] },
+];
+const ALL = TESTS.flatMap(({ items }) => items);
+
+/** The answers as text, to paste into a message. */
+export function testsAsText(answers) {
+  const what = ({ say, do: act }) => (say ? `“${say}”` : act);
+  const lines = (state) => ALL.filter(({ id }) => answers[id]?.state === state).map((item) => {
+    const { note, heard, version } = answers[item.id];
+    return [`- ${what(item)} (${version})`, ...(note ? [`  ${note}`] : []), ...(heard ? [`  Heard: “${heard.said}” Did: ${heard.did || 'Nothing'} (page ${heard.pages.join(' and ')} of ${heard.pdf})`] : [])].join('\n');
+  });
+  const open = ALL.filter(({ id }) => !answers[id]).map((item) => `- ${what(item)}`);
+  return [['Problems', lines('problem')], ['Works', lines('works')], ['Not tried yet', open]].filter(([, list]) => list.length).map(([title, list]) => `${title}:\n${list.join('\n')}`).join('\n\n');
+}
+
+/**
+ * @param {{desktop: object, $: Function, use(phrase: string): boolean, open(): void, close(): void, lastHeard(): object | null}} app
+ *   `lastHeard` is the line that was heard last, if that was just now: it goes with a problem.
+ */
+export function createTesting({ desktop, $, use, open, close, lastHeard }) {
+  if (!TESTING) return;
+  const make = (tag, props, ...children) => { const element = Object.assign(document.createElement(tag), props); element.append(...children); return element; };
+  let answers = {}, version = '';
+  const ready = Promise.all([
+    desktop.tests.read().then((saved) => { answers = saved; }),
+    desktop.version().then((number) => { version = number; }),
+  ]).catch((error) => console.error(error)).then(count);
+
+  function count() {
+    const tried = ALL.filter(({ id }) => answers[id]).length;
+    $('tests-label').textContent = `To test ${tried}/${ALL.length}`;
+    $('tests-count').textContent = tried === ALL.length ? 'You tried everything. Thank you!' : `${tried} of ${ALL.length} tried.`;
+    $('tests-copy').hidden = !tried;
+  }
+  async function keep(id, answer) {
+    const old = answers[id];
+    answers = { ...answers, [id]: answer };
+    if (!answer) delete answers[id];
+    count();
+    try { await desktop.tests.write(answers); } catch {
+      if (answers[id] !== answer && (answers[id] || answer)) return; // it was changed again since
+      answers = { ...answers, [id]: old };
+      if (!old) delete answers[id];
+      count();
+      tell("I couldn't save that answer.");
+    }
+  }
+
+  // Told here: on the start screen there is no line for messages.
+  const tell = (text) => { $('tests-count').textContent = text; };
+
+  function row(item) {
+    const { id, see } = item, answer = answers[id];
+    const what = item.say ? make('button', { className: 'phrase', textContent: `“${item.say}”`, title: 'Put this in the box below' }) : make('strong', { textContent: item.do });
+    if (item.say) what.onclick = () => { if (!use(item.say)) tell('Open a PDF first.'); };
+    const element = make('li', {}, what, make('p', { className: 'setting', textContent: see }));
+    element.dataset.test = id;
+    if (answer) element.dataset.state = answer.state;
+    const choice = (state, text) => {
+      const button = make('button', { textContent: text });
+      const on = answer?.state === state;
+      button.setAttribute('aria-pressed', on);
+      button.onclick = async () => {
+        const line = state === 'problem' && lastHeard(), now = answers[id];
+        if (on && now?.note) return element.querySelector('input')?.focus(); // what was written is not thrown away by a second press
+        const heard = line ? { said: line.said, did: line.did, pages: line.pages, pdf: line.pdf } : now?.heard;
+        await keep(id, on ? null : { state, version, time: Date.now(), ...(now?.note ? { note: now.note } : {}), ...(heard ? { heard } : {}) });
+        line?.finished?.then(() => { if (answers[id]?.heard && answers[id].heard.said === line.said && answers[id].heard.did !== line.did) keep(id, { ...answers[id], heard: { ...answers[id].heard, did: line.did } }); });
+        const fresh = row(item);
+        element.replaceWith(fresh);
+        (fresh.querySelector('input') ?? [...fresh.querySelectorAll('.answers button')].find((other) => other.textContent === text)).focus();
+      };
+      return button;
+    };
+    element.append(make('div', { className: 'answers' }, choice('works', 'Works'), choice('problem', 'Problem')));
+    if (answer?.state === 'problem') {
+      const box = make('input', { className: 'wanted', value: answer.note ?? '', placeholder: 'What went wrong? (optional)' });
+      box.setAttribute('aria-label', 'What went wrong?');
+      const note = () => { if (answers[id] && box.value.trim() !== (answers[id].note ?? '')) keep(id, { ...answers[id], note: box.value.trim() }); };
+      let timer;
+      box.oninput = () => { clearTimeout(timer); timer = setTimeout(note, 300); };
+      box.onchange = () => { clearTimeout(timer); note(); };
+      box.onkeydown = (event) => { if (event.key === 'Enter') box.blur(); };
+      element.append(box);
+      if (version && answer.version !== version) element.append(make('p', { className: 'setting', textContent: `You saw this in ${answer.version}. Please try again: now it is ${version}.` }));
+    }
+    return element;
+  }
+
+  $('show-tests').hidden = false;
+  $('show-tests').onclick = async () => {
+    if ($('tests').checkVisibility()) return close(); // it can be open in a panel that is put away
+    await ready;
+    $('tests-list').replaceChildren(...TESTS.map(({ title, items }) => make('section', {}, make('h3', { textContent: title }), make('ul', {}, ...items.map(row)))));
+    open();
+  };
+  $('tests-close').onclick = close;
+  $('tests-copy').onclick = async () => { await desktop.copy(testsAsText(answers)); tell('Copied. You can paste it into a message.'); };
+}

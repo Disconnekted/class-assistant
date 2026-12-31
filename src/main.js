@@ -109,7 +109,7 @@ ipcMain.handle('export-pdf', async (_event, { suggestedName, bytes }) => {
 // ---------- Classes ----------
 
 const lists = {}; // the last write of each saved list
-const NAMES_OF_LISTS = { vocabulary: 'word lists', boards: 'drawings', teachers: 'saved voices', mistakes: 'saved mistakes', prep: 'lesson preparations', students: 'names of students' };
+const NAMES_OF_LISTS = { vocabulary: 'word lists', boards: 'drawings', teachers: 'saved voices', mistakes: 'saved mistakes', prep: 'lesson preparations', students: 'names of students', tests: 'test results' };
 // Classes: [{id, name, files: [{id, name}], links: [{id, name, url}]}]
 keepList('classes', []);
 
@@ -221,6 +221,9 @@ keepList('students', {});
 
 // Lines the app got wrong, marked by the teacher: [{id, time, said, did, pages, pdf, made, before, wanted, version}]
 keepList('mistakes', []);
+
+// What the teacher tried from the list "To test": {[test]: {state, version, time, note?, heard?}}
+keepList('tests', {});
 ipcMain.handle('app-version', () => JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version);
 
 function keepList(name, empty) {

@@ -11,6 +11,7 @@ import { drawIcons } from './icons.mjs';
 import { createHelp, example, wantsHelp } from './help.mjs';
 import { createPrep, readPrepWish } from './prep.mjs';
 import { createMistakes } from './mistakes.mjs';
+import { createTesting } from './testing.mjs';
 import { createClasses } from './classes.mjs';
 import { keyOf as colourKey, meaningOfPart, MEANINGS } from './colour-key.mjs';
 import { isHidden, readHideMarks } from './hide-marks.mjs';
@@ -104,7 +105,7 @@ function showPdfControls(open) {
   for (const element of document.querySelectorAll('[data-needs-pdf]')) element.hidden = !open;
   $('home').hidden = !open;
   $('welcome').hidden = open;
-  if (!open) { $('heard').hidden = $('lookup').hidden = true; $('word').hidden = $('marks').hidden = $('prep').hidden = $('help').hidden = $('activities').hidden = true; $('panel').hidden = $('tasks').hidden; $('file-name').textContent = ''; }
+  if (!open) { $('heard').hidden = $('lookup').hidden = true; $('word').hidden = $('marks').hidden = $('prep').hidden = $('help').hidden = $('activities').hidden = true; $('panel').hidden = $('tasks').hidden && $('tests').hidden; $('file-name').textContent = ''; }
 }
 
 const classes = createClasses({
@@ -174,7 +175,7 @@ async function openPdf({ id, name, bytes, classId, marks: saved = [], page = 1 }
   activities.close();
   learnt.clear();
   if (listener.state === 'off') { $('heard').hidden = true; $('heard-list').replaceChildren(); }
-  $('panel').hidden = $('tasks').hidden && $('heard').hidden;
+  $('panel').hidden = $('tasks').hidden && $('tests').hidden && $('heard').hidden;
   $('file-name').textContent = name;
   document.title = `${name} - Class Assistant`;
   chooseTool('move');
@@ -1389,7 +1390,7 @@ const board = createBoard({
   onResize: () => { if (current && viewer.pages.length) {
     // A word's meaning or a lookup makes way for the board.
     if (!$('board').hidden) { clearTimeout(leavingAside); delete document.body.dataset.aside; }
-    if (!$('board').hidden) { $('word').hidden = $('lookup').hidden = $('marks').hidden = $('prep').hidden = $('help').hidden = $('activities').hidden = true; $('panel').hidden = $('tasks').hidden && $('heard').hidden; }
+    if (!$('board').hidden) { $('word').hidden = $('lookup').hidden = $('marks').hidden = $('prep').hidden = $('help').hidden = $('activities').hidden = true; $('panel').hidden = $('tasks').hidden && $('tests').hidden && $('heard').hidden; }
     makeRoom();
   } },
   findPicture: (topic) => desktop.photo(topic).catch(() => null),
@@ -2231,6 +2232,7 @@ const activities = createActivities({
 });
 draggable($('timer'));
 
+let lastLine = null; // what was heard last, for the list of things to test
 const mistakes = createMistakes({ desktop, $, say });
 async function respond({ id, text, teacher }) {
   if (!current) return;
@@ -2247,6 +2249,7 @@ async function respond({ id, text, teacher }) {
   mistakes.add(item, line);
   /** Carries it out, and remembers for the "Mistake" button what came of it. */
   const act = () => {
+    lastLine = line;
     const had = new Set(marks.map(({ id: mark }) => mark));
     return (line.finished = follow(text, item, outcome, before).catch((error) => { console.error(error); }).then(() => {
       line.did = outcome.textContent;
@@ -2486,7 +2489,7 @@ $('all').onclick = useAll;
 $('listen').onclick = toggleListening;
 $('microphone').onchange = () => { listener.stop(); listener.start($('microphone').value); };
 for (const button of $('tools').children) button.onclick = () => chooseTool(button.dataset.tool);
-const closePanel = (section) => () => { if (document.body.dataset.aside === section) { delete document.body.dataset.aside; makeRoom(); } $(section).hidden = true; $('panel').hidden = $('heard').hidden && $('lookup').hidden && $('tasks').hidden && $('word').hidden && $('marks').hidden && $('prep').hidden && $('help').hidden && $('activities').hidden; };
+const closePanel = (section) => () => { if (document.body.dataset.aside === section) { delete document.body.dataset.aside; makeRoom(); } $(section).hidden = true; $('panel').hidden = $('heard').hidden && $('lookup').hidden && $('tasks').hidden && $('tests').hidden && $('word').hidden && $('marks').hidden && $('prep').hidden && $('help').hidden && $('activities').hidden; };
 $('lookup-close').onclick = closePanel('lookup');
 $('heard-close').onclick = closePanel('heard');
 $('tasks-close').onclick = closePanel('tasks');
@@ -2499,10 +2502,16 @@ $('show-activities').onclick = () => ($('activities').hidden ? activities.panel(
 for (const [id, wish] of Object.entries({ check: { do: 'check' }, ask: { do: 'ask', what: null }, quiz: { do: 'quiz' }, pick: { do: 'pick' }, pairs: { do: 'groups', size: 2 }, threes: { do: 'groups', size: 3 } })) {
   $(`start-${id}`).onclick = async () => { const { done, message } = await activities.run(wish); if (message) (done ? say : warn)(message); };
 }
+const putInBox = (phrase) => { $('command').value = phrase; $('command').focus(); $('command').select(); };
 const help = createHelp({
   $, onBoard: () => !$('board').hidden,
   open() { $('panel').hidden = $('help').hidden = false; $('help').scrollIntoView({ block: 'start' }); viewer.fit(); },
-  use(phrase) { $('command').value = phrase; $('command').focus(); $('command').select(); },
+  use: putInBox,
+});
+createTesting({
+  desktop, $, use: (phrase) => { if (current) putInBox(phrase); return Boolean(current); }, close: closePanel('tests'),
+  open() { $('panel').hidden = $('tests').hidden = false; $('tests').scrollIntoView({ block: 'start' }); viewer.fit(); },
+  lastHeard: () => (lastLine && Date.now() - lastLine.time < 120000 ? lastLine : null),
 });
 $('show-help').onclick = () => ($('help').hidden ? help.show() : closePanel('help')());
 /** The arrows beside the page number. */
@@ -2560,7 +2569,9 @@ $('command-form').onsubmit = async (event) => {
   const text = $('command').value.trim();
   if (!text || !current) return;
   $('command').select();
-  show(await carryOut(text));
+  const line = { time: Date.now(), said: text, did: '', pages: viewer.pagesShown(), pdf: current.name };
+  lastLine = line;
+  await (line.finished = carryOut(text).then((result) => { show(result); line.did = $('message').textContent; }));
 };
 let pageTimer, preparedAt = 0;
 viewer.scroller.onscroll = () => {

@@ -28,6 +28,7 @@ A Windows app that keeps PDFs, marks them by hand, and carries out typed or spok
 - `src/voice-gate.js`: silences chatter and raises a quiet voice, on the copy of the sound only. The app must never move the microphone level in Windows.
 - `src/renderer/colour-key.mjs`: the colours that always mean the same. `src/renderer/hide-marks.mjs`: "Hide the marks".
 - `src/renderer/follow.mjs`: the soft marker that follows what the teacher reads aloud.
+- `src/renderer/testing.mjs`: the "To test" list. `TESTING = false` takes it out of the app.
 - `src/renderer/hand.mjs`: new marks are drawn stroke by stroke, as with a pen. The marks themselves are kept at once.
 - `src/renderer/drawings.mjs`: the small pictures on the board, made by `tools/drawings.mjs` from Fluent Emoji.
 - `src/photo-check.js`: which photos a class of children may see; in doubt none. `tools/photo-words.mjs` builds its word list from WordNet.

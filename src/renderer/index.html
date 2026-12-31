@@ -22,6 +22,7 @@
     <button id="side-by-side" class="quiet" data-icon="pages" aria-pressed="false" title="Show this page beside the next one">Side by side</button>
     <button id="save" class="quiet" data-icon="save">Save a copy</button>
   </span>
+  <button id="show-tests" class="quiet" data-icon="tests" title="What still has to be tried, while the app is being tested" hidden><span id="tests-label">To test</span></button>
   <button id="show-tasks" class="quiet" data-icon="tasks"><span id="tasks-label">Tasks</span></button>
   <button id="class-view" class="primary" data-icon="screen" data-needs-pdf hidden title="Fill the screen with the page, for the class to see (F11)">Class view</button>
 </header>
@@ -136,6 +137,11 @@
     <section id="marks" hidden>
       <div class="panel-title"><h2>My marks</h2><button id="marks-hide" aria-pressed="false">Hide</button><button id="marks-copy">Copy all</button><button id="marks-close">Close</button></div>
       <ul id="marks-list"></ul>
+    </section>
+    <section id="tests" hidden>
+      <div class="panel-title"><h2>To test</h2><button id="tests-copy" hidden>Copy</button><button id="tests-close">Close</button></div>
+      <p class="setting">Try one, then press “Works” or “Problem”. The class can’t see this list in Class view. <span id="tests-count"></span></p>
+      <div id="tests-list"></div>
     </section>
     <section id="tasks" hidden>
       <div class="panel-title"><h2>Homework and tasks</h2><button id="tasks-close">Close</button></div>
