@@ -18,14 +18,32 @@ For timeline, each box has a date or an age, and what happened then.
 For compare, first name thing A and thing B in one or two words, then for each box say if it is about A, B or both.`;
 const MEANING = `You are a picture dictionary for children who are learning English. Write what the word means in the sentence, in 2 to 8 very easy words, like a dictionary does. The meaning must be the same kind of word: a describing word for a describing word, a thing for a thing, an action for an action. Do not use the word itself, and do not repeat the sentence.
 Examples: brave = not afraid. heavy = hard to lift. leaped = jumped far. whisper = to speak very quietly. orchard = a place where fruit trees grow.`;
+const ANSWERS = `question: one short and easy question of at most 14 words that is clear without other words around it.
+answer: a short answer of at most 12 words, with words from the passage.`;
 const QUESTIONS = `You are a kind reading teacher. You write questions about a passage for children who are learning English. The answer to every question must be written in the passage. Never ask about anything that the passage does not say.
 Write 4 questions:
 1. a question about a detail, with who, what, where, when or how many
 2. another question about a different detail
 3. a question that starts with Why or How, about a reason, a result or a way that the passage gives
 4. a question about what the passage is mostly about
-question: one short and easy question of at most 14 words that is clear without other words around it.
-answer: a short answer of at most 12 words, with words from the passage.`;
+${ANSWERS}`;
+const EASY = `You are a kind reading teacher. You write very easy questions about a passage for beginners who are learning English. One sentence of the passage gives the whole answer, with the same words as the question. Never ask why or how. Never ask about anything that the passage does not say.
+Write 4 questions, each about a different sentence, with who, what, where, when or how many.
+question: at most 10 easy words, clear without other words around it.
+answer: 1 to 5 words, copied from the passage.`;
+const HARD = `You are a kind reading teacher. You write harder questions about a passage for children who are learning English. A good question makes them put two or more sentences of the passage together. Never ask about anything that the passage does not say.
+Write 4 questions:
+1. a question that starts with Why, about a reason that the passage gives
+2. a question that starts with How, about how something changes, helps or is different
+3. a question about what two parts of the passage say about the same thing
+4. a question about what the writer mostly wants to say
+${ANSWERS}`;
+const CHOICES = `You are a kind reading teacher. You write questions with choices about a passage for children who are learning English. The right answer must be written in the passage. Never ask about anything that the passage does not say.
+Write 3 questions, each about a different part of the passage.
+question: one short and easy question of at most 14 words, with who, what, where, when, why or how.
+answer: the right answer, 1 to 7 words, with words from the passage.
+wrong: three wrong answers, as long as the right answer and of the same kind. Each is about something that the passage does NOT mention, so that it is surely wrong. Never use something true from the passage. Never two that mean the same.
+Example: for "The fox sleeps under the sand to stay cool", the question is "Where does the fox sleep?", the answer "under the sand", and wrong are "in a tall tree", "next to a river" and "inside a house".`;
 const FIND = `You help a reading teacher. You get a passage with numbered sentences, and what the teacher wants to mark in it.
 best: the number of the one sentence that shows it best. For a question, the sentence that gives the answer itself.
 more: the numbers of other sentences that show it just as clearly. Mostly there are none.
@@ -48,7 +66,7 @@ async function load(root, processor) {
   // The graphics card if there is one. If that fails, the window asks again for the processor alone.
   const made = await start(processor ? false : 'auto');
   const { llama, sequences, grammars } = made;
-  for (const system of [QUESTIONS, FIND, GIST]) sequences.set(system, sequences.get(EXPLAIN)); // they share a place, because nobody explains and asks at once
+  for (const system of [QUESTIONS, EASY, HARD, CHOICES, FIND, GIST]) sequences.set(system, sequences.get(EXPLAIN)); // they share a place, because nobody explains and asks at once
   const grammarOf = async (schema) => {
     const key = JSON.stringify(schema);
     if (!grammars.has(key)) grammars.set(key, await llama.createGrammarForJsonSchema(schema));
@@ -89,7 +107,19 @@ const gistSchema = object({ idea: text(70) });
 
 const questionsSchema = object({ questions: { type: 'array', minItems: 1, maxItems: 4, items: object({ question: text(110), answer: text(90) }) } });
 
+const choicesSchema = object({ questions: { type: 'array', minItems: 1, maxItems: 3, items: object({ question: text(110), answer: text(60), wrong: { type: 'array', minItems: 3, maxItems: 3, items: text(60) } }) } });
+
 const findSchema = (count) => { const number = { enum: Array.from({ length: count }, (_, i) => i + 1) }; return object({ best: number, more: { type: 'array', minItems: 0, maxItems: 3, items: number } }); };
+
+function writeQuestions(system, schema, passage, signal, some) {
+  let written = '', finished = 0;
+  const onText = (chunk) => {
+    written += chunk;
+    const made = [...written.matchAll(/\{\s*"question"\s*:(?:[^"{}]|"(?:[^"\\]|\\.)*")*\}/g)];
+    if (made.length > finished) { finished = made.length; some(made.map(([one]) => JSON.parse(one))); }
+  };
+  return ai.then(({ chat }) => chat(system, `Passage: ${passage.slice(0, 3600)}`, schema, { maxTokens: 420, signal, onText })).then(({ questions }) => questions);
+}
 
 const jobs = {
   /** Which sentences show something, by number, starting at 1. */
@@ -100,15 +130,9 @@ const jobs = {
     return ai.then(({ chat }) => chat(EXPLAIN, `${topic ? `Topic: ${topic}\n` : ''}The teacher said: ${said.join(' ').slice(-3500)}`, drawingSchema(kind), { maxTokens: 700, signal })).then(asLines);
   },
   /** `some` gets the questions that are finished, so that the class can begin with the first one. */
-  questions({ passage }, signal, some) {
-    let written = '', finished = 0;
-    const onText = (chunk) => {
-      written += chunk;
-      const made = [...written.matchAll(/\{\s*"question"\s*:\s*"(?:[^"\\]|\\.)*"\s*,\s*"answer"\s*:\s*"(?:[^"\\]|\\.)*"\s*\}/g)];
-      if (made.length > finished) { finished = made.length; some(made.map(([one]) => JSON.parse(one))); }
-    };
-    return ai.then(({ chat }) => chat(QUESTIONS, `Passage: ${passage.slice(0, 3600)}`, questionsSchema, { maxTokens: 420, signal, onText })).then(({ questions }) => questions);
-  },
+  questions: ({ passage, level }, signal, some) => writeQuestions({ 1: EASY, 3: HARD }[level] ?? QUESTIONS, questionsSchema, passage, signal, some),
+  /** Questions with one right answer and three wrong ones. */
+  choices: ({ passage }, signal, some) => writeQuestions(CHOICES, choicesSchema, passage, signal, some),
   /** The main idea of a paragraph, in a few easy words. `before` is the paragraph above it, which tells who "she" is. */
   gist({ paragraph, before }, signal) {
     return ai.then(({ chat }) => chat(GIST, `${before ? `The paragraph before it, only to know who and what is meant: ${before.slice(-400)}\n\n` : ''}Paragraph: ${paragraph.slice(0, 1800)}`, gistSchema, { maxTokens: 40, signal }));

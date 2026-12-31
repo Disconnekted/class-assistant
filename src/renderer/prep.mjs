@@ -144,6 +144,8 @@ export function createPrep({ $, desktop, say, warn, suggest, meaningOf, showIdea
     },
     /** Every ticked word of this PDF that has a meaning, the ones on `page` first. */
     learned: (page) => Object.entries(mine()).sort(([a], [b]) => (Number(b) === page) - (Number(a) === page)).flatMap(([, plan]) => plan.words).filter(({ ok, meaning }) => ok && meaning),
+    /** The ticked words of one page, with their meanings. */
+    taught: (page) => (mine()[page]?.words ?? []).filter(({ ok, meaning }) => ok && meaning).map(({ word, meaning }) => ({ word, meaning })),
     words: (page) => (mine()[page]?.words ?? []).filter(({ ok }) => ok).map(({ word }) => word),
     ideas: (page) => (mine()[page]?.ideas ?? []).filter(({ ok }) => ok).map(({ text }) => text),
   };

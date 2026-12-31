@@ -37,3 +37,29 @@ export function checkQuestions(made, sentences) {
   }
   return kept;
 }
+
+/**
+ * Questions with choices. A wrong choice that the passage may say too is left out, and with fewer than two the question is.
+ * @param {{question: string, answer: string, wrong: string[]}[]} made @returns {{question, answer, wrong: string[], sentence: number}[]}
+ */
+export function checkChoices(made, sentences) {
+  const list = Array.isArray(made) ? made : [];
+  return checkQuestions(list, sentences).flatMap((kept) => {
+    const { wrong } = list.find((one) => String(one?.question ?? '').replace(/\s+/g, ' ').trim() === kept.question) ?? {};
+    const right = wordsOf(kept.answer), asked = wordsOf(kept.question), text = sentences[kept.sentence].toLowerCase(), used = [right], all = wordsOf(sentences.join(' '));
+    const good = (Array.isArray(wrong) ? wrong : []).map((one) => String(one).replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '')).filter((one) => {
+      const words = wordsOf(one);
+      if (!words.length || one.split(' ').length > 12 || /[_{}<>[\]]|\b(?:all|none|both|neither)\s+(?:of\b|(?:the\s+)?above)/i.test(one) || text.includes(one.toLowerCase())) return false;
+      // Something else that the passage says may be a good answer too: "decide where to sleep".
+      const own = words.filter((word) => !about([word], asked));
+      if (!own.length || about(own, all) === own.length) return false;
+      if (used.some((other) => about(words, other) === words.length || about(other, words) === other.length)) return false; // says the same, or part of it
+      used.push(words);
+      return true;
+    }).slice(0, 3);
+    return good.length < 2 ? [] : [{ ...kept, wrong: good.map((one) => one[0].toUpperCase() + one.slice(1)) }];
+  });
+}
+
+/** Questions that ask for the students' own ideas. They fit every passage, so nothing can be wrong in them. */
+export const OWN_IDEAS = ['What is the most important idea here? Say it in your own words.', 'Do you agree with the writer? Why, or why not?', 'What else would you like to ask the writer? Why?', 'What does this make you think of in your own life?'];

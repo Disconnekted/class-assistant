@@ -90,7 +90,9 @@ function ask(job, question, patience, some) {
 
 export const askDrawing = ({ said, topic, kind }) => ask('explain', { said, topic, kind }, 40000);
 /** Questions about a passage, or null. `some` gets the ones that are finished, while the rest is being written. */
-export const askQuestions = (passage, some) => ask('questions', { passage }, 45000, some);
+export const askQuestions = (passage, some, level) => ask('questions', { passage, level }, 45000, some);
+/** Questions with a right and three wrong answers, or null. */
+export const askChoices = (passage, some) => ask('choices', { passage }, 45000, some);
 /** The main idea of a paragraph in a few easy words, or null. */
 export async function askGist(paragraph, before) {
   const idea = (await ask('gist', { paragraph, before }, 12000))?.idea?.replace(/\s+/g, ' ').replace(/[\s.]+$/, '').trim();

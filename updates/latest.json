@@ -1,7 +1,7 @@
 {
-  "version": "0.31.0",
+  "version": "0.32.0",
   "needs": 1,
-  "notes": "Better drawings: every colour has a meaning, pictures fit the words, numbers stand out, and causes lead to effects from left to right.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.31.0.update",
-  "sha256": "f9634953ee0d5a4c6d91888c5280aad6b521968fa51b5b765fbe5ca609d9ea66"
+  "notes": "New: Review last week's words, Everybody answers, and easier or harder questions.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.32.0.update",
+  "sha256": "3b52a87817a866217a2d955e89e64d6b2d19f69360557acfd0eb98ef8b1c55da"
 }

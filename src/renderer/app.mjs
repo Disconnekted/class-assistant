@@ -1,12 +1,12 @@
 import { answerNotes, choiceIn, drawn, FINE, findQuestion, questionsIn } from './answers.mjs';
-import { aiIsOn, askGist, askMeaning, askQuestions, askSentences, onAi, restAi, warmAi } from './ai.mjs';
+import { aiIsOn, askGist, askMeaning, askChoices, askQuestions, askSentences, onAi, restAi, warmAi } from './ai.mjs';
 import { createBoard } from './board.mjs';
 import { createReader, readAloudWish } from './reader.mjs';
 import { createScreen } from './screen.mjs';
 import { createTimer } from './timer.mjs';
 import { createActivities, draggable } from './activities.mjs';
 import { mix, splitActivities } from './activity-talk.mjs';
-import { checkQuestions } from './questions.mjs';
+import { checkChoices, checkQuestions } from './questions.mjs';
 import { drawIcons } from './icons.mjs';
 import { createHelp, example, wantsHelp } from './help.mjs';
 import { createPrep, readPrepWish } from './prep.mjs';
@@ -1666,7 +1666,7 @@ async function showWord(word, wantsOpposite, writeIt, within) {
     $('word-senses').prepend(block);
   };
   const taught = simple ?? known?.meaning ?? (listed?.english || senses[0]?.meaning.split(/;|\s\(/)[0].trim());
-  if (taught) learnt.set(word.toLowerCase(), taught);
+  if (taught) { learnt.set(word.toLowerCase(), taught); activities.meet([{ word: word.toLowerCase(), meaning: taught }]); }
   if (simple) showSimple(simple);
   else { const [shown] = $('word-senses').children; asked.then((words) => { if (words && shown && shown.parentElement === $('word-senses')) showSimple(words); }); }
   const against = senses.flatMap((sense) => sense.opposite)[0];
@@ -1881,6 +1881,13 @@ let unfinished = null; // an instruction that may carry on after a pause: {text,
 let turn = Promise.resolve();
 
 let shownLevel = 0;
+let taughtPage = null, teaching = null;
+/** The prepared words of a page that is taught, not only passed by, come back in later lessons. */
+function noteTaught() {
+  const here = current && `${current.name}:${viewer.pageInView()}`;
+  if (here && here === taughtPage) activities.meet(prep.taught(viewer.pageInView()));
+  taughtPage = here;
+}
 const listener = new Listener({
   onState(state) {
     listenedAt = state === 'off' ? Date.now() : 0;
@@ -1889,7 +1896,8 @@ const listener = new Listener({
     $('class-dot').classList.toggle('on', state === 'on');
     $('listen-label').textContent = { off: 'Listen', starting: 'Starting…', on: 'Listening' }[state];
     if (state === 'starting') desktop.speech.teacher(chosenTeacher() ?? null); // before any sound arrives
-    if (state === 'off') follower.rest();
+    if (state === 'off') { follower.rest(); clearInterval(teaching); teaching = null; }
+    if (state === 'on') teaching ??= setInterval(noteTaught, 30000);
     if (state === 'on') { hearSoFar(); unfinished = null; showMicrophones(); say('Listening. I act when I hear an instruction.'); }
   },
   onLevel(level) {
@@ -2175,12 +2183,19 @@ const activities = createActivities({
     const whole = (places ?? []).map((place) => (unitsOf(read.text, place, 'sentence').length > 1 ? place : neighbour(read, place, 0, 'paragraph') ?? place));
     const sentences = sentencesIn(read, whole).map((one) => ({ ...one, text: one.text.replace(/-\n(?=\p{Ll})/gu, '').replace(/\s+/g, ' ').trim() }));
     const nth = whole.length === 1 ? countedParagraphs(read.text, read.pages[pageOf(read, whole[0]) - 1]).findIndex(({ start }) => start === whole[0].start) + 1 : 0;
-    return { sentences, message: message ?? '', name: nth ? `paragraph ${nth}` : 'the passage' };
+    return { sentences, message: message ?? '', name: nth ? `paragraph ${nth}` : 'the passage', still: () => doc === current && doc.read === read && viewer.pageInView() === page };
   },
-  async write(sentences, some) {
+  async write(sentences, some, level) {
     warmAi();
-    return aiIsOn() ? checkQuestions(await askQuestions(sentences.join(' '), (made) => some(checkQuestions(made, sentences))), sentences) : [];
+    // An easy answer is short, and stands in one sentence just like that.
+    const good = (made) => checkQuestions(made, sentences).filter(({ answer, sentence }) => level !== 1 || (answer.split(' ').length <= 6 && sentences[sentence].toLowerCase().includes(answer.toLowerCase())));
+    return aiIsOn() ? good(await askQuestions(sentences.join(' '), (made) => some(good(made)), level)) : [];
   },
+  async choices(sentences, some) {
+    warmAi();
+    return aiIsOn() ? checkChoices(await askChoices(sentences.join(' '), (made) => some(checkChoices(made, sentences))), sentences) : [];
+  },
+  prepared: () => prep.learned(viewer.pageInView()),
   /** Without the AI model: a sentence of the passage with a word left out. */
   async gaps(sentences) {
     const { read } = current, range = { start: sentences[0].start, end: sentences.at(-1).end };
@@ -2190,7 +2205,7 @@ const activities = createActivities({
       if (at < 0 || used.has(at) || /\s/.test(word) || sentences[at].text.split(' ').length > 32) return [];
       used.add(at);
       const question = sentences[at].text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'gu'), '______');
-      return question.includes('______') ? [{ question, answer: word, sentence: at, gap: true }] : [];
+      return question.includes('______') ? [{ question, answer: word, sentence: at, gap: true, others: [...new Set(key.map((one) => read.text.slice(one.start, one.end).toLowerCase()))].filter((one) => !/\s/.test(one)) }] : [];
     });
   },
   /** The questions printed on this page. What the teacher wrote as the answer comes before what the passage says. */
@@ -2499,7 +2514,7 @@ $('prep-close').onclick = closePanel('prep');
 $('help-close').onclick = closePanel('help');
 $('activities-close').onclick = closePanel('activities');
 $('show-activities').onclick = () => ($('activities').hidden ? activities.panel() : closePanel('activities')());
-for (const [id, wish] of Object.entries({ check: { do: 'check' }, ask: { do: 'ask', what: null }, quiz: { do: 'quiz' }, pick: { do: 'pick' }, pairs: { do: 'groups', size: 2 }, threes: { do: 'groups', size: 3 } })) {
+for (const [id, wish] of Object.entries({ check: { do: 'check' }, together: { do: 'together', what: null }, review: { do: 'review', when: 'old' }, ask: { do: 'ask', what: null }, quiz: { do: 'quiz' }, pick: { do: 'pick' }, pairs: { do: 'groups', size: 2 }, threes: { do: 'groups', size: 3 } })) {
   $(`start-${id}`).onclick = async () => { const { done, message } = await activities.run(wish); if (message) (done ? say : warn)(message); };
 }
 const putInBox = (phrase) => { $('command').value = phrase; $('command').focus(); $('command').select(); };

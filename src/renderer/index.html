@@ -113,7 +113,9 @@
         <button id="toggle-captions" aria-pressed="false">Live captions</button>
         <button id="start-watch">Stopwatch</button>
         <button id="start-ask">Ask about this passage</button>
+        <button id="start-together">Everybody answers</button>
         <button id="start-quiz">Word quiz</button>
+        <button id="start-review">Review old words</button>
         <button id="start-pick">Pick a student</button>
         <button id="start-pairs">Make pairs</button>
         <button id="start-threes">Groups of three</button>
@@ -229,9 +231,10 @@
   <div id="card-options"></div>
   <ol id="card-groups"></ol>
   <div id="card-starter"></div>
+  <div id="card-count" role="timer" hidden></div>
   <div id="card-answer" role="status"></div>
   <div id="card-think" title="Time to think"><span></span></div>
-  <div id="card-buttons"><button id="card-show" class="primary">Show the answer</button><button id="card-next">Next</button><button id="card-pick">Pick a student</button></div>
+  <div id="card-buttons"><button id="card-show" class="primary">Show the answer</button><button id="card-next">Next</button><button id="card-together">Everybody answers</button><button id="card-missed" aria-pressed="false" title="Ask this word once more, and again in the next lesson">Practice again</button><button id="card-pick">Pick a student</button><button id="card-easier">Easier</button><button id="card-harder">Harder</button></div>
 </section>
 <div id="reading" role="group" aria-label="Reading aloud" hidden><span>Reading aloud</span><button id="reading-pause">Pause</button><button id="reading-slower">Slower</button><button id="reading-stop" class="primary">Stop</button></div>
 <div id="class-bar" hidden>

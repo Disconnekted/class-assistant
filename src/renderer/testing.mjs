@@ -37,6 +37,9 @@ export const TESTS = [
     { id: 'aloud', say: 'Read paragraph 2', see: 'The computer reads it aloud. “Stop” ends it.' },
     { id: 'timer', say: 'Give them five minutes', see: 'A countdown appears and can be read from the back.' },
     { id: 'pick', say: 'Pick a student', see: 'A name from the list you typed. Nobody comes twice before everyone had a turn.' },
+    { id: 'together', say: 'Everybody answers', see: 'A question with choices, time to think, then “Show your answer!”. “Show the answer” ends it.' },
+    { id: 'easier', say: 'Ask an easier question', see: 'A simpler question about the same part. “Ask a harder question” does the opposite.' },
+    { id: 'review', say: 'Review last week\'s words', see: 'In a later lesson: a quiz with words from before. A word they miss comes back sooner.' },
     { id: 'quiz', say: 'Quiz them on the words', see: 'Questions about words on this page, with the answer hidden until you ask.' },
   ] },
   { title: 'Your voice and microphone', items: [

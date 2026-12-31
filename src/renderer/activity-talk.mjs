@@ -1,6 +1,7 @@
 // Hears wishes for class activities: questions about the passage, a word quiz, picking a student, making groups.
 
 import { NUMBER, toNumber } from './numbers.mjs';
+import { readReview } from './review.mjs';
 
 // Not "everyone" or "class": those begin what students should do. "Write a question" is for them too.
 const START = '^\\W*(?:(?:okay|ok|so|and|now|then|well|alright|right|good|great|please|um+|uh+|let[\'’]?s|(?:can|could)\\s+you|(?:i\\s+want|i[\'’]?d\\s+like|time)\\s+to|i[\'’]?(?:ll|m\\s+going\\s+to)|i\\s+will|we[\'’]?ll)[\\s,.]+)*';
@@ -14,6 +15,16 @@ const NAMED = `(?:(?:(?:the|this|that)\\s+)?(?:whole\\s+)?(?:page|passage|text|s
 
 // "Ask me a question" is said to a student, so "me" is only heard with "give" and "show".
 const ASK = only(`(?:(?:ask|make|create)\\s+(?:${THEM}\\s+)?(?:up\\s+)?|give\\s+(?:(?:${THEM}|me|us)\\s+)?)${SOME}\\s+${KIND}questions?(?:\\s+(?:about|on|for|from)\\s+(?<a>${PLACE}))?|(?:comprehension\\s+)?questions?\\s+(?:about|on)\\s+(?<b>${NAMED})|(?:quiz|test)\\s+${THEM}\\s+(?:about|on)\\s+(?<c>${PLACE})`);
+// "An easier question", "something harder": one level down or up from the question on the card.
+const LEVELS = '(?:(?<easier>easier|simpler)|(?<harder>harder|more\\s+(?:difficult|challenging)|tougher))';
+const LEVEL = only(`(?:(?:ask|make|give|show|have)\\s+(?:(?:${THEM}|me|us)\\s+)?)(?:(?:an?|some|another)\\s+)?(?:(?:much|a\\s+(?:bit|little)|even)\\s+)?${LEVELS}\\s+questions?(?:\\s+(?:about|on|for|from)\\s+(?<place>${PLACE}))?|(?:ask|give)\\s+${THEM}\\s+something\\s+(?<easier2>easier|simpler)|(?:ask|give)\\s+${THEM}\\s+something\\s+(?<harder2>harder|more\\s+difficult)`);
+// While a question is on the card, less is enough: "Try a harder one" can be about the book otherwise.
+const LEVEL_ONE = only(`(?:(?:ask|make|give|try|show|have)\\s+(?:(?:${THEM}|me|us)\\s+)?)?(?:(?:an?|some|another|the)\\s+)?(?:(?:much|a\\s+(?:bit|little)|even)\\s+)?${LEVELS}\\s+(?:questions?|ones?)`);
+const LEVEL_OPEN = only('(?:make\\s+(?:it|this|that|the\\s+questions?)|something)\\s+(?:(?:much|a\\s+(?:bit|little))\\s+)?(?:(?<easier>easier|simpler)|(?<harder>harder|more\\s+difficult))');
+// With the "s" it is the name of the activity. "Everyone, answer the questions" is for the students.
+const ALL = `(?:everyone|everybody|(?:the\\s+)?whole\\s+class)`;
+const TOGETHER = only(`${ALL}\\s+answers(?:\\s+(?:together|at\\s+once|at\\s+the\\s+same\\s+time))?(?:\\s+(?:(?:a|some|the|this|that)\\s+questions?|(?:this|that)\\s+one))?(?:\\s+(?:about|on)\\s+(?<place>${PLACE}))?|${ALL}\\s+answer\\s+(?:together|at\\s+once|at\\s+the\\s+same\\s+time)|(?:we\\s+)?all\\s+answer\\s+(?:together|at\\s+once)|(?:have|let)\\s+${ALL}\\s+answer(?:\\s+(?:it|(?:this|that)(?:\\s+(?:one|question))?|together|at\\s+once))?`);
+const TOGETHER_ONE = only(`${ALL}\\W+answer(?:\\s+(?:it|(?:this|that)(?:\\s+(?:one|question))?))`);
 const WORDS = '(?:key\\s+|new\\s+)?(?:words?|vocabulary|vocab)';
 const QUIZ = only(`(?:(?:start|do|play|have|give\\s+${THEM}|make|open)\\s+)?(?:a|the|another|our)?\\s*(?:quick\\s+)?${WORDS}\\s+(?:quiz|game)|(?:quiz|test)\\s+${THEM}(?:\\s+on\\s+(?:the|these|those|today[\'’]?s|our)?\\s*${WORDS})?|(?:start|do|play|have|give\\s+${THEM})\\s+(?:a|the|another)\\s+(?:quick\\s+)?quiz`);
 // Not "check your answers" or "go over the questions", which are for the students. "Let's go over the questions" is for all.
@@ -41,11 +52,17 @@ export function splitActivities(text) {
   return talk ? [...parts, talk] : parts;
 }
 
-/** @returns {{do: 'ask', what: string | null} | {do: 'quiz' | 'check' | 'pick'} | {do: 'groups', size?: number, many?: number} | null} */
+/** @returns {{do: 'ask', what: string | null, level?: -1 | 1} | {do: 'together', what: string | null} | {do: 'review', when: string} | {do: 'quiz' | 'check' | 'pick'} | {do: 'groups', size?: number, many?: number} | null} */
 export function readActivity(text) {
   if (sentencesOf(text).length > 1) return null; // `splitActivities` comes first
   if (QUIZ.test(text)) return { do: 'quiz' };
   if (CHECK.test(text) && (/\banswers\b/i.test(text) || /\b(?:let[’']?s|we[’']?ll|we\s+will|time\s+to|(?:can|could)\s+you|start|begin|i[’']?(?:ll|m)|i\s+want|i[’']?d)\b/i.test(text))) return { do: 'check' };
+  const level = text.match(LEVEL)?.groups;
+  if (level) return { do: 'ask', what: level.place ?? null, level: level.easier || level.easier2 ? -1 : 1 };
+  const together = text.match(TOGETHER);
+  if (together) return { do: 'together', what: together.groups?.place ?? null };
+  const review = readReview(text);
+  if (review) return { do: 'review', when: review };
   const ask = text.match(ASK);
   if (ask) return { do: 'ask', what: Object.values(ask.groups ?? {}).find(Boolean) ?? null };
   if (PICK.test(text)) return { do: 'pick' };
@@ -63,11 +80,21 @@ const CLOSE = only('(?:close|stop|end|finish|hide|remove)\\s+(?:the\\s+|this\\s+
 // "It's a..." is how many answers begin, so A is only heard as "letter A" or "answer A".
 const LETTER = only('(?:(?:the\\s+)?(?:right\\s+|correct\\s+)?answer\\s+is|(?:i\\s+think\\s+)?it[\'’]?s|it\\s+is)\\s+(?:(?:letter|answer)\\s+(?<any>[a-d])|(?<letter>[b-d]))|(?:letter|answer)\\s+(?<bare>[a-d])');
 
-/** What is said while a card is open. @returns {{do: 'answer' | 'next' | 'close'} | {do: 'letter', index: number} | null} */
+// "They missed that one", "Practice that word again": it comes back sooner.
+const MISSED = only('(?:nobody|no\\s+one)\\s+(?:knew|got|remembered)\\s+(?:it|this|that)(?:\\s+(?:one|word))?|(?:they|we|many|most|some)(?:\\s+of\\s+(?:them|you|us))?\\s+(?:(?:missed|forgot|didn[\'’]?t\\s+(?:know|get))\\s+(?:it|this|that)(?:\\s+(?:one|word))?|got\\s+(?:it|this|that)(?:\\s+(?:one|word))?\\s+wrong)|(?:practi[cs]e|review)\\s+(?:(?:this|that)\\s+(?:one|word))\\s+(?:again|later)(?:\\s+(?:later|next\\s+time))?');
+// The end of the time to think
+const NOW = only('(?:three\\W+two\\W+one|3\\W+2\\W+1)(?:\\W+(?:go|show(?:\\s+(?:me|us))?(?:\\s+your\\s+answers?)?))?|(?:(?:everyone|everybody)\\W+)?show\\s+(?:(?:me|us)\\s+)?your\\s+answers?|time(?:[\'’]?s|\\s+is)\\s+up|hands\\s+up');
+
+/** What is said while a card is open. @returns {{do: 'answer' | 'next' | 'close' | 'missed' | 'now' | 'together'} | {do: 'level', level: number} | {do: 'letter', index: number} | null} */
 export function readCardTalk(text, { choices = false } = {}) {
   if (ANSWER.test(text)) return { do: 'answer' };
   if (NEXT.test(text)) return { do: 'next' };
   if (CLOSE.test(text)) return { do: 'close' };
+  if (MISSED.test(text)) return { do: 'missed' };
+  if (NOW.test(text)) return { do: 'now' };
+  if (TOGETHER_ONE.test(text)) return { do: 'together' };
+  const level = (text.match(LEVEL_ONE) ?? text.match(LEVEL_OPEN))?.groups;
+  if (level) return { do: 'level', level: level.easier ? -1 : 1 };
   const letter = choices && Object.values(text.match(LETTER)?.groups ?? {}).find(Boolean);
   return letter ? { do: 'letter', index: 'abcd'.indexOf(letter.toLowerCase()) } : null;
 }
@@ -76,6 +103,9 @@ export function readCardTalk(text, { choices = false } = {}) {
 export function starterFor(question) {
   const [first] = question.toLowerCase().match(/\b(?:why|how\s+(?:many|much|long|often|old|far)|how|mostly\s+about|main\s+idea|who|where|when|what)\b/g) ?? [];
   if (/mostly about|main idea|mainly about/i.test(question)) return 'It is mostly about …';
+  if (/^do you (?:agree|think)\b/i.test(question)) return 'I think … because …';
+  if (/\byour own (?:words|life)\b/i.test(question)) return /life/i.test(question) ? 'It makes me think of …' : 'The most important idea is …';
+  if (/ask the writer/i.test(question)) return 'I would like to know …';
   if (first === 'why') return 'I think it is because …';
   if (first === 'who') return 'It was …';
   if (first === 'where' || first === 'when') return 'The passage says it was …';

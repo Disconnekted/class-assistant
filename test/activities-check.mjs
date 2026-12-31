@@ -130,6 +130,63 @@ await t.hear('Some students believe that walking is the better choice.');
 assert.equal(await open(), false);
 check('questions from the AI model');
 
+// Easier and harder questions about the same part.
+await t.hear('Ask a question about paragraph two.');
+await page.waitForFunction(() => !document.querySelector('#card-show').hidden, null, { timeout: 20000 });
+await t.hear('Ask a harder question.');
+await page.waitForFunction(() => /of 3/.test(document.querySelector('#card-label').textContent), null, { timeout: 20000 });
+assert.match(await text('card-label'), /^Harder question about paragraph 2/);
+await t.hear('Next question.'); await t.hear('Next question.');
+assert.match(await text('card-title'), /writer|own/, "the last one asks for the students' ideas");
+await t.hear('Make it easier.');
+await page.waitForFunction(() => /^Question about paragraph 2/.test(document.querySelector('#card-label').textContent), null, { timeout: 20000 });
+await t.hear('Close the question.');
+check('easier and harder');
+
+// Everybody thinks, and then all answer at once.
+await t.hear('Everybody answers.');
+await page.waitForFunction(() => !document.querySelector('#card-count').hidden, null, { timeout: 20000 });
+assert.match(await text('card-count'), /^Think… \d+$/);
+assert.equal(await t.count('#card-options button'), 4);
+assert.match(await text('card-starter'), /A = 1, B = 2/);
+await t.shot('activity-together');
+await t.hear('Three, two, one.');
+assert.equal(await text('card-count'), 'Show your answer!');
+assert.equal(await t.count('#card-options .right'), 0);
+await t.hear('Show the answer.');
+assert.equal(await text('card-options').then(() => page.textContent('#card-options .right')), await page.evaluate(() => document.querySelector('#card-options .right').textContent));
+assert.equal(await page.isVisible('#card-count'), false);
+await t.hear('Close the question.');
+check('everybody answers');
+
+// Words come back in a later lesson, and a missed one comes twice.
+const file = path.join(profile, 'reviews.json'), day = (back) => { const date = new Date(); date.setDate(date.getDate() - back); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`; };
+const saved = () => JSON.parse(readFileSync(file, 'utf8'));
+assert.ok(Object.keys(saved()['']).length >= 3 && saved()[''].advantages.days[0] === day(0), 'the words of this lesson are kept');
+await t.hear("Review last week's words.");
+await page.waitForTimeout(700);
+assert.match(await page.textContent('#message'), /no words from earlier lessons/i);
+const word = (name, meaning, more) => ({ word: name, meaning, days: [day(7)], step: 0, due: day(6), ...more });
+await page.evaluate((list) => window.desktop.reviews.write({ '': list }), { village: word('village', 'A small town'), harvest: word('harvest', 'Time to pick the crops', { missed: true }), brave: word('brave', 'Not afraid') });
+await page.reload();
+await page.waitForSelector('#welcome');
+await page.locator('#library .entry').first().click();
+await t.ready();
+await t.hear("Review last week's words.");
+await page.waitForFunction(() => /1 of 3/.test(document.querySelector('#card-label').textContent), null, { timeout: 8000 });
+assert.match(await text('card-label'), /^Words from last week/);
+assert.equal(await text('card-title'), 'Time to pick the crops', 'the missed one is first');
+await t.hear('Show the answer.');
+await t.hear('They missed that one.');
+assert.match(await text('card-label'), /1 of 4/, 'it comes once more');
+await t.shot('activity-review');
+await page.waitForTimeout(700);
+assert.equal(saved()[''].harvest.due, day(-1));
+await t.hear('Next word.');
+await page.locator('#card-options button', { hasText: /village|brave/ }).first().click();
+await t.hear('Close the quiz.');
+check('words of earlier lessons');
+
 // The main idea beside each paragraph: one undo takes all of them away.
 const before = (await t.marks()).length;
 await t.hear('Write the main idea next to each paragraph.');

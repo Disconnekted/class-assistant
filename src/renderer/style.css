@@ -280,6 +280,7 @@ body.class-view #board-bar { display: none; }
 body.class-view #captions { bottom: 72px; }
 #timer { position: fixed; right: 24px; bottom: 128px; cursor: move; z-index: 6; padding: 10px 20px 12px; text-align: center; border: 1px solid var(--line); border-radius: 12px; background: var(--bar); box-shadow: 0 3px 16px rgb(0 0 0 / 25%); }
 body.class-view #timer:not([style]) { top: 20px; bottom: auto; }
+body.class-view:has(#card.docked:not([hidden])) #timer:not([style]) { top: auto; bottom: 24px; } /* not over the question */
 #timer-time { display: block; font-size: 72px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 #timer:is(.last, .over) #timer-time { color: var(--live); }
 #timer.over #timer-time { font-size: 48px; }
@@ -360,5 +361,11 @@ body.with-captions #card.docked { max-height: none; }
 #card-think { height: 6px; margin-bottom: 14px; border-radius: 3px; background: var(--soft); overflow: hidden; }
 #card-think span { display: block; height: 100%; border-radius: 3px; background: var(--accent); animation: think 6s linear both; transform-origin: 0 0; }
 @keyframes think { from { transform: scaleX(0); } }
+#card-count { margin-bottom: 14px; padding: 8px 18px; border-radius: 14px; background: var(--soft); font-size: 26px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+#card-count[data-count="soon"] { font-size: 64px; line-height: 1.1; background: #fdeccb; color: #7a4200; }
+#card-count[data-count="show"] { font-size: 34px; background: #2f8551; color: #ffffff; }
+#card-missed[aria-pressed="true"] { background: var(--chosen); font-weight: 650; }
+/* How hard a question is, is the teacher's business. */
+body.class-view :is(#card-easier, #card-harder) { display: none; }
 #card-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
 @media (prefers-reduced-motion: reduce) { #card { animation: none; } }

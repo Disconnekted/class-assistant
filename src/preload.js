@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('desktop', {
   prep: { read: call('prep-read'), write: call('prep-write') },
   students: { read: call('students-read'), write: call('students-write') },
   mistakes: { read: call('mistakes-read'), write: call('mistakes-write') },
+  reviews: { read: call('reviews-read'), write: call('reviews-write') },
   tests: { read: call('tests-read'), write: call('tests-write') },
   version: call('app-version'),
   tasks: { read: call('tasks-read'), write: call('tasks-write') },
