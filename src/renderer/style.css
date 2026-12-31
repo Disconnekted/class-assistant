@@ -205,7 +205,7 @@ body.class-view #ask { position: fixed; left: 50%; bottom: 74px; z-index: 8; mar
 #board-bar select { background: var(--bar); max-width: 170px; }
 #board-add { display: flex; flex: 1; gap: 6px; min-width: 170px; }
 #board-idea, .box-editor input { flex: 1; min-width: 0; font: inherit; color: inherit; background: transparent; padding: 6px 9px; border: 1px solid var(--line); border-radius: 6px; }
-#board-space { position: relative; flex: 1; min-height: 0; overflow: auto; background: radial-gradient(circle, #dfe5ee 1.1px, transparent 1.3px) 0 0 / 26px 26px; }
+#board-space { position: relative; flex: 1; min-height: 0; overflow: auto; }
 #board-sheet { position: absolute; transform-origin: 0 0; }
 #board-sheet svg { position: absolute; inset: 0; overflow: visible; }
 :where(#board-sheet .line) { --edge: #9aa7b8; }
@@ -215,7 +215,6 @@ body.class-view #ask { position: fixed; left: 50%; bottom: 74px; z-index: 8; mar
 .box, .topic { position: absolute; display: flex; align-items: center; gap: 12px; width: max-content; max-width: 262px; min-height: 0; padding: 12px 18px; border: 0; border-radius: 14px; background: #ffffff; color: #1c2740; font-size: 19px; font-weight: 550; line-height: 1.28; text-align: left; white-space: normal; overflow-wrap: anywhere; box-shadow: 0 0 0 1px rgb(28 39 64 / 9%), 0 2px 4px rgb(28 39 64 / 6%), 0 8px 22px rgb(28 39 64 / 9%); }
 .words { text-wrap: balance; }
 .topic { gap: 14px; max-width: 420px; padding: 16px 26px; border-radius: 20px; background: linear-gradient(160deg, #2b3d63, #17233f); color: #ffffff; font-size: 28px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; text-wrap: balance; box-shadow: 0 10px 28px rgb(23 35 63 / 28%); }
-#board-sheet:not([data-kind="map"]) .box { border-top: 5px solid var(--edge); }
 /* The branches of a mind map: full colour near the topic, and a tint of the same colour further out. */
 .box[data-depth="1"] { min-width: 120px; background: var(--edge); color: #ffffff; font-size: 20px; font-weight: 650; box-shadow: 0 6px 16px color-mix(in srgb, var(--edge) 28%, transparent); }
 .box:is([data-depth="2"], [data-depth="3"]) { gap: 10px; padding: 8px 14px; border-radius: 11px; background: var(--fill); font-size: 18px; box-shadow: none; }
@@ -241,7 +240,27 @@ body.class-view #ask { position: fixed; left: 50%; bottom: 74px; z-index: 8; mar
 .topic .photo { width: 250px; height: 156px; border-radius: 14px; }
 .with-photo .words, .topic.with-photo > span { max-width: 230px; }
 .box.covered { justify-content: center; min-width: 120px; min-height: 60px; border: 2px dashed var(--edge) !important; font-size: 28px; font-weight: 700; color: var(--edge); background: #ffffff; box-shadow: none; }
-#board-sheet :is(.box, .topic, .line) { transition: opacity 0.4s; }
+/* Steps, dates, causes: a card with its picture on top, so that the eye finds the picture first and the words right under it. */
+.box b { color: var(--edge); font-size: 1.22em; font-weight: 800; line-height: 1; white-space: nowrap; }
+.box[data-depth="1"] b { color: inherit; }
+#board-sheet:is([data-kind="steps"], [data-kind="timeline"], [data-kind="cause"]) .box:not(.covered) { flex-direction: column; justify-content: center; gap: 8px; max-width: 236px; text-align: center; }
+#board-sheet:is([data-kind="steps"], [data-kind="timeline"], [data-kind="cause"]) .box > .symbol { width: 68px; height: 68px; font-size: 54px; }
+#board-sheet[data-kind="cycle"] .box > .symbol { width: 52px; height: 52px; font-size: 42px; }
+#board-sheet[data-kind="steps"] .box:not(.covered) { min-width: 150px; padding-top: 22px; }
+#board-sheet:is([data-kind="steps"], [data-kind="cycle"]) .box > .number { position: absolute; top: -13px; left: -13px; margin: 0; box-shadow: 0 0 0 4px #f7f9fc; }
+#board-sheet[data-kind="timeline"] .words > strong { font-size: 25px; line-height: 1.1; }
+#board-sheet[data-kind="cause"] .box:not(.covered) { box-shadow: 0 0 0 2px var(--edge), 0 8px 22px rgb(28 39 64 / 9%); }
+#board-sheet[data-kind="cause"] .box[data-part] { padding-top: 22px; }
+.box[data-part]::before { content: attr(data-part); position: absolute; top: -13px; left: 12px; padding: 3px 12px; border-radius: 20px; white-space: nowrap; background: var(--edge); color: #ffffff; font-size: 14px; font-weight: 700; line-height: 1.3; }
+/* The sides of a comparison: what stands on one ground belongs together. */
+.ground { position: absolute; box-sizing: border-box; padding-top: 11px; border-radius: 22px; background: var(--fill); color: var(--edge); font-size: 18px; font-weight: 750; text-align: center; }
+#board-sheet.short .box small { display: none; }
+#board-sheet.narrow:is([data-kind="steps"], [data-kind="timeline"], [data-kind="cause"]) .box:not(.covered) { max-width: 190px; }
+#board-sheet.beside:is([data-kind="steps"], [data-kind="timeline"], [data-kind="cause"]) .box:not(.covered, .with-photo) { flex-direction: row; gap: 12px; max-width: 262px; text-align: left; }
+#board-sheet.beside:is([data-kind="steps"], [data-kind="timeline"], [data-kind="cause"]) .box > .symbol { width: 52px; height: 52px; font-size: 42px; }
+#board-sheet.beside[data-kind="steps"] .box:not(.covered) { justify-content: flex-start; padding-top: 14px; }
+#board-sheet.beside.narrow .box:not(.covered) { max-width: 222px !important; }
+#board-sheet :is(.box, .topic, .line, .ground) { transition: opacity 0.4s; }
 #board-sheet .away { opacity: 0.13; }
 #board-space.still { overflow: hidden; }
 .box-editor { position: absolute; z-index: 2; display: flex; gap: 6px; width: min(420px, 94%); padding: 8px; background: var(--bar); color: var(--text); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 2px 10px rgb(0 0 0 / 25%); }

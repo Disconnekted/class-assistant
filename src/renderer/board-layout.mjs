@@ -6,18 +6,18 @@ const GAP = 34;
  * @param {{kind: string, items: object[], like?: boolean}} board
  * @param {{title: {w, h}, items: {w, h}[], sides?: {w, h}[]}} sizes
  * @param {number} aspect How wide the space is compared with its height.
- * @returns {{places: {x, y}[], title: {x, y}, sides?: {x, y}[], lines: {path: string, arrow?: boolean, item?: number, to?: number, solid?: boolean}[], width, height}} Places are the middles of the boxes.
+ * @returns {{places: {x, y}[], title: {x, y}, sides?: {x, y}[], panels?: {x, y, w, h, side}[], lines: {path: string, arrow?: boolean, item?: number, to?: number, solid?: boolean}[], width, height}} Places are the middles of the boxes. A panel holds one side of a comparison together.
  *   A line has the colour of its `item`, and leads `to` one. A `solid` one is a shape to fill, not a stroke.
  */
 export function layOut({ kind, items, like }, sizes, aspect) {
   const made = { map: web, steps: rows, cycle: ring, timeline: dates, compare: columns, cause: layers }[kind](items, sizes, aspect, like);
   // Move everything so that the drawing starts at 0, 0.
-  const boxes = [...made.places.map((place, i) => [place, sizes.items[i]]), [made.title, sizes.title], ...(made.sides ?? []).map((place, i) => [place, sizes.sides[i]])];
+  const boxes = [...made.places.map((place, i) => [place, sizes.items[i]]), [made.title, sizes.title], ...(made.sides ?? []).map((place, i) => [place, sizes.sides[i]]), ...(made.panels ?? []).map(({ x, y, w, h }) => [{ x: x + w / 2, y: y + h / 2 }, { w, h }])];
   const left = Math.min(...boxes.map(([{ x }, { w }]) => x - w / 2)), top = Math.min(...boxes.map(([{ y }, { h }]) => y - h / 2));
   const right = Math.max(...boxes.map(([{ x }, { w }]) => x + w / 2)), bottom = Math.max(...boxes.map(([{ y }, { h }]) => y + h / 2));
   const move = ({ x, y }) => ({ x: x - left, y: y - top });
   return {
-    places: made.places.map(move), title: move(made.title), ...(made.sides && { sides: made.sides.map(move) }),
+    places: made.places.map(move), title: move(made.title), ...(made.sides && { sides: made.sides.map(move) }), ...(made.panels && { panels: made.panels.map((panel) => ({ ...panel, ...move(panel) })) }),
     lines: made.lines.map(({ points, arrow, curve, item, to = item, wide }) => ({ arrow, item, to, solid: Boolean(wide), path: path(points.map(move), curve, wide) })), width: right - left, height: bottom - top,
   };
 }
@@ -144,7 +144,9 @@ function ring(items, sizes, aspect) {
 function dates(items, { title, items: sizes }, aspect) {
   const w = Math.max(...sizes.map((size) => size.w)), h = Math.max(...sizes.map((size) => size.h));
   if (aspect > 1.25 && items.length <= 7) {
-    const step = Math.max(w * 0.56, w / 2 + 24);
+    // Close together if the room is narrow, and spread out if it is wide.
+    const high = 2 * (h + 34) + title.h + GAP * 0.8;
+    const step = Math.max(w * 0.56, w / 2 + 24, Math.min(w + 40, items.length > 1 ? (aspect * high - w - 20) / (items.length - 1) : 0));
     const places = items.map((_, i) => ({ x: i * step + w / 2, y: (i % 2 ? 1 : -1) * (sizes[i].h / 2 + 34) }));
     const end = places.at(-1).x + w / 2;
     return { places, title: above(title, end, -h - 34), lines: [{ arrow: true, points: [{ x: 0, y: 0 }, { x: end + 20, y: 0 }] }, ...places.map(({ x, y }, i) => ({ to: i, points: [{ x, y: 0 }, { x, y: y - Math.sign(y) * sizes[i].h / 2 }] }))] };
@@ -154,30 +156,63 @@ function dates(items, { title, items: sizes }, aspect) {
   return { places, title: { x: title.w / 2, y: -title.h / 2 - GAP * 0.8 }, lines: [{ arrow: true, points: [{ x: 0, y: 0 }, { x: 0, y: y + 6 }] }, ...places.map((place, i) => ({ to: i, points: [{ x: 0, y: place.y }, { x: 40, y: place.y }] }))] };
 }
 
-function columns(items, { title, items: sizes, sides }, aspect, like) {
-  const w = Math.max(...sizes.map((size) => size.w), ...sides.map((size) => size.w));
-  const middles = [w / 2, w * 1.5 + (like ? 90 : 60)];
-  const top = Math.max(...sides.map((size) => size.h)) + 20;
-  const places = [], lines = [];
-  const down = [top, top];
-  if (like) {
-    lines.push({ points: [{ x: middles[0] + sides[0].w / 2 + 8, y: sides[0].h / 2 }, { x: middles[1] - sides[1].w / 2 - 8, y: sides[0].h / 2 }] });
-    for (let i = 0; i < items.length; i += 2) {
-      const height = Math.max(sizes[i].h, sizes[i + 1]?.h ?? 0);
-      for (const j of [i, i + 1]) if (items[j]) places[j] = { x: middles[j - i], y: down[0] + height / 2 };
-      if (items[i + 1]) lines.push({ to: i + 1, points: [{ x: middles[0] + sizes[i].w / 2 + 8, y: down[0] + height / 2 }, { x: middles[1] - sizes[i + 1].w / 2 - 8, y: down[0] + height / 2 }] });
-      down[0] += height + 16;
-    }
-  } else {
-    items.forEach(({ side }, i) => { if (side === 2) return; places[i] = { x: middles[side ?? 0], y: down[side ?? 0] + sizes[i].h / 2 }; down[side ?? 0] += sizes[i].h + 14; });
-    let both = Math.max(...down) + 16;
-    items.forEach(({ side }, i) => { if (side !== 2) return; places[i] = { x: (middles[0] + middles[1]) / 2, y: both + sizes[i].h / 2 }; both += sizes[i].h + 14; });
+/** Two sides next to each other. What both share stands between them, or below, whichever can be shown larger. */
+function columns(items, sizes, aspect, like) {
+  if (like) return pairs(items, sizes);
+  const [below, between] = [false, true].map((inside) => grounds(items, sizes, inside));
+  const shown = ({ panels, title }) => Math.min(aspect / (Math.max(...panels.map(({ x, w }) => x + w)) - Math.min(...panels.map(({ x }) => x))), 1 / (Math.max(...panels.map(({ y, h }) => y + h)) - title.y + sizes.title.h / 2));
+  return items.some(({ side }) => side === 2) && shown(between) > shown(below) ? between : below;
+}
+
+function grounds(items, { title, items: sizes, sides }, between) {
+  const w = Math.max(...sizes.map((size) => size.w), ...sides.map((size) => size.w)), EDGE = 20, SPACE = 26, LABEL = 40, LINE = 14;
+  const next = w + 2 * EDGE + SPACE, middles = [w / 2, w / 2 + next * (between ? 2 : 1)], top = Math.max(...sides.map((size) => size.h)) + 20;
+  const places = [], panels = [];
+  /** Puts the boxes of one side under each other. @returns where they end */
+  const stack = (side, x, y) => { items.forEach((item, i) => { if ((item.side ?? 0) !== side) return; places[i] = { x, y: y + sizes[i].h / 2 }; y += sizes[i].h + LINE; }); return y - LINE + EDGE; };
+  const shared = items.some(({ side }) => side === 2), center = (middles[0] + middles[1]) / 2;
+  let bottom = Math.max(stack(0, middles[0], top), stack(1, middles[1], top), top);
+  if (shared && between) {
+    // In the middle of the height, so that it is seen to belong to both.
+    const high = stack(2, center, 0) - EDGE;
+    bottom = Math.max(bottom, high + LABEL + EDGE);
+    stack(2, center, Math.max(LABEL - EDGE, (bottom - EDGE - high) / 2));
+    panels.push({ side: 2, x: center - w / 2 - EDGE, y: -EDGE, w: w + 2 * EDGE, h: bottom + EDGE });
+  } else if (shared) panels.push({ side: 2, x: center - w / 2 - EDGE, y: bottom + SPACE, w: w + 2 * EDGE, h: stack(2, center, bottom + SPACE + LABEL) - bottom - SPACE });
+  middles.forEach((x, side) => panels.unshift({ side, x: x - w / 2 - EDGE, y: -EDGE, w: w + 2 * EDGE, h: bottom + EDGE }));
+  return { places, lines: [], panels, sides: sides.map((size, i) => ({ x: middles[i], y: size.h / 2 })), title: above(title, middles[1] + w / 2, -EDGE) };
+}
+
+/** "A heart is like a pump": what belongs together stands in one row. */
+function pairs(items, { title, items: sizes, sides }) {
+  const w = Math.max(...sizes.map((size) => size.w), ...sides.map((size) => size.w)), middles = [w / 2, w * 1.5 + 90];
+  const places = [], lines = [{ points: [{ x: middles[0] + sides[0].w / 2 + 8, y: sides[0].h / 2 }, { x: middles[1] - sides[1].w / 2 - 8, y: sides[0].h / 2 }] }];
+  let y = Math.max(...sides.map((size) => size.h)) + 20;
+  for (let i = 0; i < items.length; i += 2) {
+    const height = Math.max(sizes[i].h, sizes[i + 1]?.h ?? 0);
+    for (const j of [i, i + 1]) if (items[j]) places[j] = { x: middles[j - i], y: y + height / 2 };
+    if (items[i + 1]) lines.push({ to: i + 1, points: [{ x: middles[0] + sizes[i].w / 2 + 8, y: y + height / 2 }, { x: middles[1] - sizes[i + 1].w / 2 - 8, y: y + height / 2 }] });
+    y += height + 16;
   }
   return { places, lines, sides: sides.map((size, i) => ({ x: middles[i], y: size.h / 2 })), title: above(title, middles[1] + w / 2) };
 }
 
-/** Causes above, their effects below. */
-function layers(items, { title, items: sizes }) {
+/** Causes above and their effects below, or from left to right: whichever can be shown larger. */
+function layers(items, { title, items: sizes }, aspect) {
+  const turn = ({ x, y }) => ({ x: y, y: x });
+  const down = tree(items, sizes);
+  const along = tree(items, sizes.map(({ w, h }) => ({ w: h, h: w })));
+  Object.assign(along, { places: along.places.map(turn), lines: along.lines.map((line) => ({ ...line, points: line.points.map(turn) })) });
+  const [best] = [along, down].map((made) => {
+    const span = (axis, side) => { const edges = made.places.flatMap((place, i) => [place[axis] - sizes[i][side] / 2, place[axis] + sizes[i][side] / 2]); return [Math.min(...edges), Math.max(...edges)]; };
+    const [left, right] = span('x', 'w'), [top, bottom] = span('y', 'h');
+    return { ...made, left, right, top, shown: Math.min(aspect / Math.max(right - left, title.w), 1 / (bottom - top + title.h + GAP * 0.8)) };
+  }).sort((a, b) => b.shown - a.shown);
+  const { places, lines, left, right, top } = best, { y } = above(title, 0, top);
+  return { places, lines, title: { x: (left + right) / 2, y } };
+}
+
+function tree(items, sizes) {
   const depth = (i, seen = 0) => (items[i].after == null || seen > 30 ? 0 : depth(items[i].after, seen + 1) + 1);
   const depths = items.map((_, i) => depth(i));
   const places = [], lines = [];
@@ -200,5 +235,5 @@ function layers(items, { title, items: sizes }) {
   };
   let x = 0;
   items.forEach((item, i) => { if (item.after == null) { put(i, x); x += wide(i) + 40; } });
-  return { places, lines, title: above(title, x - 40) };
+  return { places, lines };
 }

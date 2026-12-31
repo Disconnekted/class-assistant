@@ -6,10 +6,12 @@ import { checkDrawing, looksLikeComparison } from './ai-check.mjs';
 import { layOut } from './board-layout.mjs';
 import { isStop, readBoardTalk, readContinue, readIdea, readQuestion, sentenceIdeas } from './board-talk.mjs';
 import { isManaging } from './talk.mjs';
-import { pictureFor } from './picture-for.mjs';
+import { amountsIn } from './amounts.mjs';
+import { pictureFor, picturesFor } from './picture-for.mjs';
 
 const $ = (id) => document.getElementById(id);
 const NAMES = { map: 'Mind map', steps: 'Steps', cycle: 'Cycle', timeline: 'Timeline', compare: 'Comparison', cause: 'Causes and effects' };
+const CARDS = ['steps', 'timeline', 'cause']; // with the picture above the words, if there is room
 const QUIET = 120000; // after this long without a word, an explanation is over
 const newId = () => crypto.randomUUID();
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -452,24 +454,50 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
   }
   const depthOf = (index) => { let depth = 1; for (let at = index; depth < 30 && board.items[at]?.under != null; at = board.items[at].under) depth += 1; return depth; };
 
-  function box(item, index) {
+  /** The words of a box, with the amounts in them larger: "Wait for *3 minutes*". */
+  function withAmounts(text) {
+    const span = document.createElement('span');
+    let from = 0;
+    for (const { start: at, end } of amountsIn(text)) { span.append(text.slice(from, at), Object.assign(document.createElement('b'), { textContent: text.slice(at, end) })); from = end; }
+    span.append(text.slice(from));
+    return span;
+  }
+
+  /**
+   * A colour always tells something: which branch, which side, or cause and effect (blue for a reason, as on the page).
+   * Steps and dates belong together, so they share one. Their numbers tell the order.
+   */
+  function colorOf(item, index) {
+    if (board.kind === 'map') return branchOf(index) % 6;
+    if (board.kind === 'compare') return SIDES[item.side ?? 0];
+    return partOf(index) === 'Effect' ? 2 : 0;
+  }
+  const SIDES = [0, 2, 3]; // the colours of one side, the other, and what both share
+  /** In causes and effects, what a box is. In the middle of a chain it is both, and says nothing. */
+  function partOf(index) {
+    if (board.kind !== 'cause') return null;
+    const leads = board.items.some(({ after }) => after === index), comes = board.items[index].after != null;
+    return leads === comes ? null : leads ? 'Cause' : 'Effect';
+  }
+
+  function box(item, index, symbol) {
     const element = document.createElement('button');
     element.className = 'box';
     element.dataset.index = index;
     if (board.kind === 'map') element.dataset.depth = Math.min(3, depthOf(index));
-    const branch = board.kind === 'map' ? branchOf(index) : board.kind === 'compare' ? item.side ?? 0 : board.kind === 'cause' ? 0 : index;
-    element.dataset.color = branch % 6;
+    element.dataset.color = colorOf(item, index);
+    const part = partOf(index);
+    if (part) element.dataset.part = part;
     if (item.hidden) { element.classList.add('covered'); element.textContent = '?'; element.setAttribute('aria-label', 'Hidden. Press to show it.'); }
     else {
       const picture = item.photo ? Object.assign(document.createElement('img'), { className: 'photo', src: item.photo, alt: '' }) : null;
       element.classList.toggle('with-photo', Boolean(picture));
       if (board.kind === 'steps' || board.kind === 'cycle') element.append(Object.assign(document.createElement('strong'), { className: 'number', textContent: `${index + 1}` }));
-      const symbol = !picture && item.text.split(/\s+/).length <= 5 && pictureFor(item.text, board.title); // one picture can't show a whole sentence
       if (picture) element.append(picture); else if (symbol) element.append(drawing(symbol));
       const words = document.createElement('span');
       words.className = 'words';
       if (item.when) words.append(Object.assign(document.createElement('strong'), { textContent: item.when }));
-      words.append(Object.assign(document.createElement('span'), { textContent: item.text }));
+      words.append(withAmounts(item.text));
       if (item.more) words.append(Object.assign(document.createElement('small'), { textContent: item.more }));
       element.append(words);
       element.title = 'Press to change or remove';
@@ -494,11 +522,12 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     if (board.photo) title.append(Object.assign(document.createElement('img'), { className: 'photo', src: board.photo, alt: '' }));
     else if (symbol) title.append(drawing(symbol));
     title.append(Object.assign(document.createElement('span'), { textContent: board.title || (kind === 'map' ? 'Topic?' : NAMES[kind]) }));
-    const heads = kind === 'compare' ? board.sides.map((side, i) => { const head = Object.assign(document.createElement('button'), { className: 'topic side', title: 'Press to change' }); head.dataset.side = i; head.dataset.color = i; const small = pictureFor(side); if (small) head.append(drawing(small)); head.append(Object.assign(document.createElement('span'), { className: 'words', textContent: side || '?' })); return head; }) : [];
-    const boxes = items.map(box);
+    const heads = kind === 'compare' ? board.sides.map((side, i) => { const head = Object.assign(document.createElement('button'), { className: 'topic side', title: 'Press to change' }); head.dataset.side = i; head.dataset.color = SIDES[i]; const small = pictureFor(side); if (small) head.append(drawing(small)); head.append(Object.assign(document.createElement('span'), { className: 'words', textContent: side || '?' })); return head; }) : [];
+    const pictures = picturesFor(items.map((item) => (item.photo ? null : item.text)), [board.photo ? '' : board.title, ...(kind === 'compare' ? board.sides : [])]);
+    const boxes = items.map((item, i) => box(item, i, pictures[i]));
     const lines = document.createElementNS(SVG, 'svg');
     sheet.style.transform = 'none';
-    sheet.classList.remove('narrow');
+    sheet.classList.remove('narrow', 'short', 'beside');
     sheet.dataset.kind = kind;
     sheet.replaceChildren(lines, title, ...heads, ...boxes);
     /** A box is as wide as its longest line, and the boxes of steps or a comparison are all equally wide. */
@@ -526,13 +555,31 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     const arrange = () => layOut(board, { title: size(title), items: boxes.map(size), sides: heads.map(size) }, room.w / room.h);
     const largest = ({ width, height }) => Math.min(room.w / width, room.h / height);
     let made = items.length || heads.length ? arrange() : { places: [], title: { x: title.offsetWidth / 2, y: title.offsetHeight / 2 }, lines: [], ...size(title), width: title.offsetWidth, height: title.offsetHeight };
-    if (made.places.length && largest(made) < 1.2) {
-      // Little room: narrower boxes with more lines may let the words be larger.
-      sheet.classList.add('narrow');
+    if (made.places.length && largest(made) < 1.6) {
+      // Little room: narrower boxes with more lines, or pictures beside the words, may let the words be larger.
+      const beside = CARDS.includes(kind) && sheet.querySelector('.box > .symbol') ? [['beside', 1.15], ['beside narrow', 1.2]] : [];
+      let best = { made, size: largest(made), how: '' };
+      for (const [how, worth] of [...(largest(made) < 1.2 ? [['narrow', 1.05]] : []), ...beside]) {
+        sheet.classList.remove('narrow', 'beside');
+        sheet.classList.add(...how.split(' '));
+        tidy();
+        const other = arrange(), size = largest(other) / worth;
+        if (size > best.size) best = { made: other, size, how };
+      }
+      sheet.classList.remove('narrow', 'beside');
+      if (best.how) sheet.classList.add(...best.how.split(' '));
       tidy();
-      const slim = arrange();
-      if (largest(slim) > largest(made) * 1.05) made = slim; else { sheet.classList.remove('narrow'); tidy(); }
+      ({ made } = best);
     }
+    // Seen from the back of the room, few words that can be read are worth more than all of them: small print goes first.
+    if (made.places.length && !only && largest(made) * 16 < 13 && sheet.querySelector('.box small')) { sheet.classList.add('short'); tidy(); made = arrange(); }
+    const panels = (made.panels ?? []).map(({ x, y, w, h, side }) => {
+      const panel = Object.assign(document.createElement('div'), { className: 'ground', textContent: side === 2 ? 'Both' : '' });
+      Object.assign(panel.dataset, { side, color: SIDES[side] });
+      Object.assign(panel.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+      return panel;
+    });
+    lines.before(...panels);
     const put = (element, { x, y }) => { element.style.left = `${x - element.offsetWidth / 2}px`; element.style.top = `${y - element.offsetHeight / 2}px`; };
     put(title, made.title);
     heads.forEach((head, i) => put(head, made.sides[i]));
@@ -548,6 +595,7 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     const away = (element, yes) => element.classList.toggle('away', Boolean(only) && yes);
     away(title, true);
     heads.forEach((head, i) => away(head, only?.side !== i));
+    for (const panel of panels) away(panel, Number(panel.dataset.side) !== only?.side);
     boxes.forEach((element, i) => away(element, !chosen.has(i)));
     [...lines.querySelectorAll('path.line')].forEach((line, i) => { const { item } = made.lines[i]; away(line, item === undefined || !chosen.has(item) || items[item].id === only?.id); });
     const part = { left: 0, top: 0, right: made.width, bottom: made.height };
@@ -568,7 +616,7 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     if (only || fits) space.scrollTo(0, 0);
     sheet.style.left = `${left}px`;
     sheet.style.top = `${top}px`;
-    animate({ sheet, title, heads, boxes, made, lines: [...lines.querySelectorAll('path.line')], now: { left, top, scale }, room });
+    animate({ sheet, title, heads, boxes, panels, made, lines: [...lines.querySelectorAll('path.line')], now: { left, top, scale }, room });
     const recent = $('board-list');
     recent.replaceChildren(...mine().map((one, i) => Object.assign(document.createElement('option'), { value: one.id, textContent: one.title || `${NAMES[one.kind]} ${i + 1}`, selected: one.id === board.id })));
     recent.hidden = mine().length < 2;
@@ -584,7 +632,8 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
 
   const GLIDE = 450, LINE = 380, POP = 320; // milliseconds
   /** Lets new branches grow, and everything else glide from where it was. Only the picture moves: the places are set already. */
-  function animate({ sheet, title, heads, boxes, made, lines, now, room }) {
+  const ground = ({ style: { left, top, width, height } }) => ({ left, top, width, height });
+  function animate({ sheet, title, heads, boxes, panels, made, lines, now, room }) {
     const { items, id, kind } = board, time = performance.now();
     const same = last?.id === id && last.kind === kind;
     const news = items.filter((item) => !(same && last.places.has(item.id)));
@@ -598,6 +647,7 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
       const how = ({ left, top, scale }) => ({ left: `${left}px`, top: `${top}px`, transform: `scale(${scale})` });
       sheet.animate([how(last.now), how(now)], settle);
     }
+    panels.forEach((panel) => { const was = moved && last.panels.get(panel.dataset.side); if (was) panel.animate([was, ground(panel)], settle); });
     glide(title, last?.title);
     heads.forEach((head, i) => glide(head, last?.heads[i]));
     const late = (item) => (born.get(item?.id) ?? 0) - time; // when it begins, seen from now
@@ -622,7 +672,7 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
       const was = moved && last.paths.get(key), shape = (d) => d.replace(/-?[\d.]+/g, '#');
       if (was && was !== path && shape(was) === shape(path)) line.animate({ d: [`path("${was}")`, `path("${path}")`] }, settle);
     });
-    last = { id, kind, room, now, title: place(title), heads: heads.map(place), places: new Map(items.map((item, i) => [item.id, place(boxes[i])])), hidden: new Set(items.filter((item) => item.hidden).map((item) => item.id)), paths };
+    last = { id, kind, room, now, panels: new Map(panels.map((panel) => [panel.dataset.side, ground(panel)])), title: place(title), heads: heads.map(place), places: new Map(items.map((item, i) => [item.id, place(boxes[i])])), hidden: new Set(items.filter((item) => item.hidden).map((item) => item.id)), paths };
   }
 
   // ---------- By hand ----------

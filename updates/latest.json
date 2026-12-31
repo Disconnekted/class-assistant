@@ -1,7 +1,7 @@
 {
-  "version": "0.30.0",
+  "version": "0.31.0",
   "needs": 1,
-  "notes": "New button: To test. A list of things to try, with Works and Problem. It is not shown in Class view, and will go away when testing is over.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.30.0.update",
-  "sha256": "323a73626a635450f61e3d63a703d5ec58e00a4ef348cad4407d8aacc6868fac"
+  "notes": "Better drawings: every colour has a meaning, pictures fit the words, numbers stand out, and causes lead to effects from left to right.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.31.0.update",
+  "sha256": "f9634953ee0d5a4c6d91888c5280aad6b521968fa51b5b765fbe5ca609d9ea66"
 }

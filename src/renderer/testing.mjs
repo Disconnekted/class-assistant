@@ -18,7 +18,9 @@ export const TESTS = [
     { id: 'map', say: 'Brainstorm about frogs', see: 'Say a few ideas, such as “They live in ponds”, then “That’s it”. Each branch draws itself and looks tidy.' },
     { id: 'map-only', do: 'Say “Show only” and the name of a branch', see: 'Only that branch stays bright. “Show everything” brings back the rest.' },
     { id: 'map-more', say: 'Continue the mind map', see: 'After “That’s it”, this lets you add more ideas.' },
-    { id: 'explain', say: 'Let me explain', see: 'Explain something in a few steps: a drawing grows while you talk.' },
+    { id: 'explain', say: 'Let me explain', see: 'Explain something in a few steps, such as how to make tea. The drawing grows while you talk, and its pictures fit your words.' },
+    { id: 'causes', do: 'Say “Let me explain why rivers flood”, then a few reasons', see: 'The cause stands on the left, the effect on the right, with arrows between them.' },
+    { id: 'compare', do: 'Say “Let me explain the difference between cats and dogs”, then some facts', see: 'Each side has its own colour. What is true for both stands in “Both”.' },
   ] },
   { title: 'Passages and questions', items: [
     { id: 'transitions', say: 'Underline the transition words', see: 'All of them on this page, in purple, and no jump to another page.' },
