@@ -92,7 +92,10 @@ function warn(text) { say(text); $('result').classList.add('warn'); }
 
 // ---------- My PDFs ----------
 
+let usualHint = 'Say it, or type it here'; // in the empty box, until something is heard
 async function showHome() {
+  keepCover();
+  if (viewer.pages[viewer.pageInView() - 1]?.canvas?.width) store(); // the page where the lesson stopped
   listener.stop();
   current = null;
   board.leave();
@@ -114,11 +117,15 @@ function showPdfControls(open) {
   for (const element of document.querySelectorAll('[data-needs-pdf]')) element.hidden = !open;
   $('home').hidden = !open;
   $('welcome').hidden = open;
+  // Undo also brings back a class or a task, when no PDF is open.
+  (open ? $('talk') : $('header-end').firstElementChild).after($('undo'), $('redo'));
+  $('more').hidePopover();
   if (!open) { $('heard').hidden = $('lookup').hidden = true; $('word').hidden = $('marks').hidden = $('prep').hidden = $('help').hidden = $('activities').hidden = true; $('panel').hidden = $('tasks').hidden && $('tests').hidden; $('file-name').textContent = ''; }
 }
 
 const classes = createClasses({
   openPdf: (id) => openSaved(id),
+  async warmUp(id) { await openSaved(id); if (current?.id === id) $('start-warmup').click(); },
   remember: (change) => history.add(change),
 });
 
@@ -179,7 +186,9 @@ async function openPdf({ id, name, bytes, classId, marks: saved = [], page = 1 }
   $('lookup').hidden = $('word').hidden = $('marks').hidden = $('prep').hidden = $('help').hidden = $('activities').hidden = true;
   const turn = Number(localStorage.getItem('example') ?? 0);
   localStorage.setItem('example', String(turn + 1));
-  $('command').placeholder = `Say it, or type it here. For example: ${example(turn)}`;
+  $('command').value = '';
+  $('command').classList.remove('heard');
+  $('command').placeholder = usualHint = `Say it, or type it here: ${example(turn)}`;
   prep.leave();
   activities.close();
   warmup.leave();
@@ -215,13 +224,14 @@ async function prepare(doc) {
   try {
     if (doc.unread.size) await readScans(doc);
     if (current !== doc) return;
-    if (/^Reading /.test($('message').textContent)) doc.read.normalized.codes.length ? say('Ready. Type an instruction, or press Listen.') : warn(SCAN);
+    if (/^Reading /.test($('message').textContent)) doc.read.normalized.codes.length ? say('Ready. Type an instruction, or press the microphone.') : warn(SCAN);
     keepVocabulary(doc);
     if (!resting) { warmUp(); warmAi(); }
     const saved = doc.id && { read: () => desktop.meanings.read(doc.id), write: (kept) => desktop.meanings.write({ id: doc.id, ...kept }) };
     preparedAt = viewer.pageInView();
     await meanings.prepare(doc.read, () => (current === doc ? viewer.pageInView() : 1), saved);
     doc.prepared = true;
+    if (current === doc) keepCover();
   } catch (error) {
     console.error(error);
     if (current === doc) warn("I can show this PDF, but I couldn't read its text.");
@@ -316,6 +326,23 @@ function showPageNumber() {
   const name = current?.read ? nameOfPage(current.read, page) : String(page);
   showKey();
   $('page-number').textContent = name === String(page) ? `Page ${page} of ${count}` : `Page ${name} (${page} of ${count})`;
+}
+
+/** The last instruction stays in the box, as a hint, until the next one. What is being typed is left alone. */
+function showSaid(text) {
+  $('command').classList.add('heard');
+  $('command').placeholder = `“${text}”`;
+}
+
+/** A small picture of the page where the lesson stopped, for the start screen. It stays on this computer. */
+function keepCover() {
+  const page = viewer.pageInView(), canvas = viewer.pages[page - 1]?.canvas;
+  if (!current?.id || !canvas?.width) return;
+  const small = Object.assign(document.createElement('canvas'), { width: 400, height: Math.round(400 * canvas.height / canvas.width) }), ink = small.getContext('2d');
+  ink.fillStyle = '#ffffff';
+  ink.fillRect(0, 0, small.width, small.height);
+  ink.drawImage(canvas, 0, 0, small.width, small.height);
+  try { localStorage.setItem(`cover ${current.id}`, JSON.stringify({ page, of: viewer.pages.length, image: small.toDataURL('image/jpeg', 0.75) })); } catch { /* full: the card has a plain page instead */ }
 }
 
 // ---------- Changing marks ----------
@@ -1481,7 +1508,7 @@ async function carryOut(input, options) {
   if (warming) { choice = null; return { done: warming.done ? 1 : 0, heard: 1, messages: [warming.message].filter(Boolean) }; }
   const broken = !(options?.spoken && isReading(input)) && await breaker.take(input);
   if (broken) { choice = null; return { done: broken.done ? 1 : 0, heard: 1, messages: [broken.message].filter(Boolean) }; }
-  const activity = (activities.isOpen || board.busy !== 'explain') && !(options?.spoken && isReading(input)) && await activities.take(input, options);
+  const activity = !(screen.isHidden && screen.wants(input)) && (activities.isOpen || board.busy !== 'explain') && !(options?.spoken && isReading(input)) && await activities.take(input, options);
   if (activity) choice = null;
   if (activity?.done && warmup.isOpen && activities.shows === 'ask') warmup.close(); // its answers are on the page
   if (activity) return { done: activity.done ? 1 : 0, heard: 1, messages: [activity.message].filter(Boolean) };
@@ -1503,10 +1530,11 @@ async function carryOut(input, options) {
     if (idea) return { done: idea.done ? 1 : 0, drawn: idea.done, heard: options?.spoken && idea.done ? 0 : 1, messages: [idea.message || 'Added the idea.'] };
     // Something to do on the page, or on the board: then the class has to see it.
     // "Look at the title" and "Read the first question" are about what the warm-up shows.
-    const onPage = commands.some(({ action, attend }) => !attend && !['ignore', 'task', 'lookup', 'define', 'undo', 'redo', 'another'].includes(action)) || board.wants(input) || (readAloudWish(input) && !/\b(?:titles?|questions?|words?|meanings?)\b/i.test(input));
+    const onPage = changesPage(commands) || board.wants(input) || (readAloudWish(input) && !/\b(?:titles?|questions?|words?|meanings?)\b/i.test(input));
     if (onPage) warmup.close();
     else if (readAloudWish(input) || commands.some(({ action, attend }) => attend || action === 'another')) return { done: 0, heard: 0, messages: [] };
   }
+  if (activities.isOpen && !board.wants(input) && (readAloudWish(input) || changesPage(parseInstruction(input, options).commands))) activities.showPage(); // the class has to see it
   rememberPage();
   if (options?.spoken) talked = [...talked.slice(-30), input];
   const forBoard = await board.take(input, { spoken: options?.spoken, isReading, isInstruction: (words) => parseInstruction(words, options).commands.some(({ action }) => action !== 'ignore') });
@@ -1785,7 +1813,7 @@ function closeFind() {
   found = null;
   refresh();
 }
-function openFind() { if (current) { $('find').hidden = false; $('find-text').select(); search(); } }
+function openFind() { if (current) { activities.showPage(); $('find').hidden = false; $('find-text').select(); search(); } }
 function search() {
   const text = $('find-text').value.trim();
   const words = text.split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
@@ -1814,6 +1842,7 @@ $('show-find').onclick = openFind;
 async function enterClassView() {
   if (!current || document.body.classList.contains('class-view')) return;
   document.body.classList.add('class-view');
+  if ($('more').matches(':popover-open')) $('more').hidePopover();
   delete document.body.dataset.aside; // looked up before class
   $('class-bar').hidden = false;
   await desktop.fullScreen(true);
@@ -1931,6 +1960,7 @@ const listener = new Listener({
     listenedAt = state === 'off' ? Date.now() : 0;
     $('listen').setAttribute('aria-pressed', state === 'on');
     $('listen').disabled = state === 'starting';
+    if (state !== 'on') { $('command').classList.remove('heard'); $('command').placeholder = usualHint; }
     $('class-dot').classList.toggle('on', state === 'on');
     $('listen-label').textContent = { off: 'Listen', starting: 'Starting…', on: 'Listening' }[state];
     if (state === 'starting') { desktop.speech.teacher(chosenTeacher() ?? null); ownVoice.listening(); } // before any sound arrives
@@ -2219,8 +2249,25 @@ async function withWords(pairs) {
     return [word, { same, opposite: all(found[i], ['opposite']) }];
   })) };
 }
+/** A small drawing of what a question is about, or null. It is chosen from the question alone, so it can't show the answer. */
+let drawings = null;
+function drawingFor(question) {
+  if (!drawings) { drawings = {}; import('./drawings.mjs').then(({ DRAWINGS }) => { drawings = DRAWINGS; }).catch(console.error); }
+  const art = question && drawings[pictureFor(question)];
+  return art ? Object.assign(new Image(), { alt: '', src: `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">${art}</svg>`)}` }) : null;
+}
+// An activity lies over the pages alone, so that what stands beside them can still be used. Without pages, as beside a full board, it takes the whole place.
+new ResizeObserver(() => {
+  const { offsetLeft, offsetWidth } = $('viewer'), there = offsetWidth > 80;
+  $('middle').style.setProperty('--pages-left', there ? `${offsetLeft}px` : '0px');
+  $('middle').style.setProperty('--pages-width', there ? `${offsetWidth}px` : '100%');
+}).observe($('viewer'));
 const activities = createActivities({
-  $, desktop, say, warn, onDock: () => makeRoom(), point(sentence) {
+  $, desktop, say, warn, onDock() {
+    // Each new size draws the pages again, so under a full card they stay as they are until it closes.
+    if (viewer.usual && !$('card').hidden) return $('card').matches('.docked') ? viewer.fit() : undefined;
+    makeRoom();
+  }, picture: drawingFor, point(sentence) {
     if (!current) return;
     const card = $('card').getBoundingClientRect(), pages = $('viewer').getBoundingClientRect();
     showSentence(sentence, !$('card').matches('.docked') && card.top > pages.top + 160 ? Math.max(0, pages.bottom - card.top) : 0);
@@ -2327,6 +2374,7 @@ async function respond({ id, text, teacher }) {
   /** Carries it out, and remembers for the "Mistake" button what came of it. */
   const act = () => {
     lastLine = line;
+    showSaid(text);
     const had = new Set(marks.map(({ id: mark }) => mark));
     return (line.finished = follow(text, item, outcome, before).catch((error) => { console.error(error); }).then(() => {
       line.did = outcome.textContent;
@@ -2352,6 +2400,10 @@ async function respond({ id, text, teacher }) {
     act();
   };
   outcome.append(fix);
+  if ($('heard').hidden && await isMeant(text)) { // the list is closed, so it would look as if nothing was heard
+    $('show-heard').classList.add('unsure');
+    $('message').textContent = 'That sounded like someone else. If it was you, press “Heard”.';
+  }
 }
 
 /** Whether some words, from a voice that may be the teacher's, are something to do. */
@@ -2360,6 +2412,8 @@ async function isMeant(text) {
   if (asks.length) return YES_DELETE.test(text.trim()) || KEEP.test(text.trim()); // a student's "yes" deletes nothing
   return Boolean(readPiece(text)?.cue || readFollowWish(text) || soon(unfinished) || soon(waitingNote) || (board.busy && text.split(/\s+/).length > 4) || timer.wants(text) || screen.wants(text) || wantsHelp(text) || activities.wants(text) || warmup.wants(text) || breaker.wants(text) || readAloudWish(text) || board.wants(text) || isInstruction(text));
 }
+/** Whether instructions are about the page itself: marks on it, or a place in it. */
+const changesPage = (commands) => commands.some(({ action, attend }) => !attend && !['ignore', 'task', 'lookup', 'define', 'undo', 'redo', 'another'].includes(action));
 const isInstruction = (text) => parseInstruction(text, { spoken: true }).commands.some(({ action }) => action !== 'ignore');
 
 /** "Um, I think it's the back legs?" is written down as "the back legs". */
@@ -2499,8 +2553,6 @@ async function toggleListening() {
 }
 
 async function showMicrophones() {
-  $('panel').hidden = $('heard').hidden = false;
-  viewer.fit();
   const chosen = $('microphone').value;
   $('microphone').replaceChildren(...(await Listener.microphones()).map(({ deviceId, label }) => new Option(label || 'Microphone', deviceId)));
   if (chosen) $('microphone').value = chosen;
@@ -2569,6 +2621,8 @@ for (const button of $('tools').children) button.onclick = () => chooseTool(butt
 const closePanel = (section) => () => { if (document.body.dataset.aside === section) { delete document.body.dataset.aside; makeRoom(); } $(section).hidden = true; $('panel').hidden = $('heard').hidden && $('lookup').hidden && $('tasks').hidden && $('tests').hidden && $('word').hidden && $('marks').hidden && $('prep').hidden && $('help').hidden && $('activities').hidden; };
 $('lookup-close').onclick = closePanel('lookup');
 $('heard-close').onclick = closePanel('heard');
+$('show-heard').onclick = () => { $('show-heard').classList.remove('unsure'); if (!$('heard').hidden) return closePanel('heard')(); $('panel').hidden = $('heard').hidden = false; $('heard').scrollIntoView({ block: 'start' }); viewer.fit(); };
+for (const button of $('more').children) button.addEventListener('click', () => $('more').hidePopover());
 $('tasks-close').onclick = closePanel('tasks');
 $('word-close').onclick = closePanel('word');
 $('marks-close').onclick = closePanel('marks');
@@ -2736,7 +2790,11 @@ $('command-form').onsubmit = async (event) => {
   $('command').select();
   const line = { time: Date.now(), said: text, did: '', pages: viewer.pagesShown(), pdf: current.name };
   lastLine = line;
-  await (line.finished = carryOut(text).then((result) => { show(result); line.did = $('message').textContent; }));
+  await (line.finished = carryOut(text).then((result) => {
+    show(result);
+    line.did = $('message').textContent;
+    if (result.done && $('command').value.trim() === text) { $('command').value = ''; showSaid(text); } // one that failed stays, to be changed
+  }));
 };
 let pageTimer, preparedAt = 0;
 viewer.scroller.onscroll = () => {
@@ -2746,6 +2804,7 @@ viewer.scroller.onscroll = () => {
   pageTimer = setTimeout(() => {
     if (!current) return;
     store(); // so that the PDF opens at the same page next time
+    keepCover();
     // The pages around this one are read ahead, but not while the app rests.
     const doc = current, page = viewer.pageInView();
     if (doc.prepared && page !== preparedAt && !resting) { preparedAt = page; meanings.prepare(doc.read, () => (current === doc ? viewer.pageInView() : 1)).catch((error) => console.error(error)); }
@@ -2754,7 +2813,7 @@ viewer.scroller.onscroll = () => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key === 'F11') { event.preventDefault(); return document.body.classList.contains('class-view') ? leaveClassView() : enterClassView(); }
-  if (event.key === 'Escape') { if (screen.isHidden) return screen.show(); if (reader.on) return reader.stop(); if (activities.isOpen) return activities.close(); if (warmup.isOpen) return warmup.close(); closeFind(); if (viewer.light(null)) return; return leaveClassView(); }
+  if (event.key === 'Escape') { if ($('more').matches(':popover-open')) return; if (screen.isHidden) return screen.show(); if (reader.on) return reader.stop(); if (activities.isOpen) return activities.close(); if (warmup.isOpen) return warmup.close(); closeFind(); if (viewer.light(null)) return; return leaveClassView(); }
   if (!event.ctrlKey && !event.metaKey) return;
   const key = event.key.toLowerCase();
   const typing = event.target.matches('textarea, .wanted') || (event.target === $('command') && $('command').value);

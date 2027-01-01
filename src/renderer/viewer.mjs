@@ -107,7 +107,7 @@ export class Viewer {
     }
     this.pages = pages;
     const widest = Math.max(...pages.map((page) => page.viewport.width));
-    this.scale = Math.min(1.6, Math.max(0.5, (this.scroller.clientWidth - 50) / widest));
+    this.scale = Math.min(1.8, Math.max(0.5, (this.scroller.clientWidth - 50) / widest));
     this.#layOut();
     this.holder.replaceChildren(...pages.map((page) => page.element));
     for (const page of pages) this.observer.observe(page.element);

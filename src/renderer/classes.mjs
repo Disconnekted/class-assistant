@@ -6,7 +6,7 @@ const make = (name, properties = {}, ...children) => { const element = Object.as
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 /**
- * @param app {openPdf(id), remember(change)}
+ * @param app {openPdf(id), warmUp(id), remember(change)}
  * A class is {id, name, files: [{id, name}], links: [{id, name, url}]}.
  */
 export async function createClasses(app) {
@@ -41,11 +41,12 @@ export async function createClasses(app) {
     const here = find(shown);
     $('class-name').textContent = here?.name ?? 'All PDFs';
     $('class-buttons').hidden = $('material').hidden = !here;
+    for (const key of Object.keys(localStorage)) if (key.startsWith('cover ') && !pdfs.some(({ id }) => key === `cover ${id}`)) localStorage.removeItem(key);
     const listed = here ? pdfs.filter((pdf) => pdf.classId === here.id) : pdfs;
     $('no-pdfs').hidden = listed.length > 0;
     $('no-pdfs').textContent = here ? 'No PDFs in this class yet. Open one, or drop files here.' : 'Open a PDF, or drop files here.';
     $('sample').hidden = pdfs.length > 0;
-    $('library').replaceChildren(...listed.map((pdf) => pdfRow(pdf, here, known(pdf.classId))));
+    $('library').replaceChildren(...listed.map((pdf, i) => pdfCard(pdf, here, known(pdf.classId), i === 0)));
     if (here) {
       $('files').replaceChildren(...here.files.map((file) => row(file.name, () => desktop.files.open(file), () => keep(update(here.id, { files: here.files.filter((f) => f.id !== file.id) }), `removing ${file.name}`))),
         ...here.links.map((link) => row(link.name, () => desktop.openLink(link.url), () => keep(update(here.id, { links: here.links.filter((l) => l.id !== link.id) }), `removing ${link.name}`), link.url)));
@@ -60,16 +61,29 @@ export async function createClasses(app) {
     return make('li', {}, entry, button);
   }
 
-  function pdfRow({ id, name, opened, marks, classId }, here, itsClass) {
+  /** The page where a PDF was left, as app.mjs kept it. */
+  function coverOf(id) { try { return JSON.parse(localStorage.getItem(`cover ${id}`)) ?? {}; } catch { return {}; } }
+
+  /** A PDF as a card. The one that was open last is large, because a lesson mostly goes on where the last one stopped. */
+  function pdfCard({ id, name, opened, marks, classId }, here, itsClass, newest) {
+    const { page, of, image } = coverOf(id);
     const date = new Date(opened).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
-    const detail = [`Opened ${date}`, marks ? plural(marks, 'mark') : '', !here && itsClass ? find(itsClass).name : ''].filter(Boolean).join(' · ');
-    const item = row(name, () => app.openPdf(id), async () => { if (await desktop.library.remove({ id, name })) draw(); }, detail);
+    const where = page ? `${newest ? 'Where you stopped: page' : 'Page'} ${page} of ${of}` : `Opened ${date}`;
+    const detail = [where, marks ? plural(marks, 'mark') : '', !here && itsClass ? find(itsClass).name : ''].filter(Boolean).join(' · ');
+    const entry = make('button', { className: 'entry', type: 'button', title: name, onclick: () => app.openPdf(id) },
+      make('span', { className: 'cover' }, ...(image ? [make('img', { src: image, alt: '' })] : [])), name.replace(/\.pdf$/i, ''), make('span', { className: 'detail', textContent: detail }));
+    const remove = make('button', { type: 'button', textContent: 'Remove', onclick: async () => { if (await desktop.library.remove({ id, name })) draw(); } });
+    remove.setAttribute('aria-label', `Remove ${name}`);
+    const manage = make('div', { className: 'manage' }, remove);
     if (classes.length) {
       const move = make('select', { onchange: () => movePdf(id, itsClass, move.value) }, new Option('No class', ''), ...classes.map((c) => new Option(c.name, c.id)));
       move.value = itsClass;
       move.setAttribute('aria-label', `Class for ${name}`);
-      item.lastChild.before(move);
+      remove.before(move);
     }
+    const item = make('li', { className: newest ? 'newest' : '' }, entry);
+    if (newest) item.append(make('div', { className: 'go' }, make('button', { type: 'button', textContent: 'Carry on', onclick: () => app.openPdf(id) }), make('button', { type: 'button', textContent: 'Warm up first', onclick: () => app.warmUp(id) })));
+    item.append(manage);
     return item;
   }
   function movePdf(id, from, to) {

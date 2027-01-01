@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { errors, launch, out, printFile, root } from './app-check.mjs';
+import { pressMore, errors, launch, out, printFile, root } from './app-check.mjs';
 
 const profile = path.join(out, 'prep');
 rmSync(profile, { recursive: true, force: true });
@@ -13,7 +13,7 @@ await t.openFile(book);
 const saved = () => Object.values(JSON.parse(readFileSync(path.join(profile, 'prep.json'), 'utf8')))[0];
 const last = async () => (await t.marks()).at(-1);
 
-await t.page.click('#show-prep');
+await pressMore(t.page, '#show-prep');
 await t.page.fill('#prep-numbers', '1');
 await t.page.click('#prep-form button');
 await t.page.waitForSelector('.prep-page', { timeout: 40000 });

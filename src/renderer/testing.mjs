@@ -5,6 +5,12 @@ export const TESTING = true;
 
 /** `say` is spoken (or put in the box with a tap), `see` is what should happen. An `id` never changes: the answers hang on it. */
 export const TESTS = [
+  { title: 'The new look', items: [
+    { id: 'look-bar', do: 'Open a PDF and say “Underline the transition words”', see: 'The bar at the bottom shows your words and what was done. “Undo” stands beside it. “Heard” opens the list with “Mistake” and “That was me”.' },
+    { id: 'look-question', say: 'Everybody answers', see: 'The question fills the screen in bright colours. Say “Show the page” to have the passage beside it, and “Hide the page” to fill the screen again. The answer shows its sentence on the page.' },
+    { id: 'look-tv', do: 'Press Class view with the TV connected, and ask a question', see: 'The question and the answers can be read from the back.' },
+    { id: 'look-start', do: 'Press “My PDFs”', see: 'The lesson you had open is the large one. “Carry on” opens it at the page where you stopped.' },
+  ] },
   { title: 'Changed after your last answers', items: [
     { id: 'type-topic', do: 'Say “Let me explain the life cycle of a frog”, then “The frog lays eggs”, “The eggs become tadpoles” and so on', see: 'A cycle from the first words, with no need to name the type. It also works when you pause after “Let me explain”. “The history of …” gives a timeline.' },
     { id: 'type-change', do: 'While a drawing is open, say “I want a timeline” or “It’s a cycle”', see: 'The same ideas in the other kind of drawing.' },

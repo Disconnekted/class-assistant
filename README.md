@@ -33,6 +33,7 @@ A Windows app that keeps PDFs, marks them by hand, and carries out typed or spok
 - `help.mjs`: "What can I say?"; a test checks that the app understands every phrase on the list. `icons.mjs`: the pictures on the buttons, drawn for this app.
 - `src/listen-ahead.js`: works out the words during a pause, so that they are ready when it counts as the end. Short whole instructions don't wait for that.
 - `src/voice-gate.js`: silences chatter and raises a quiet voice, on the copy of the sound only. The app must never move the microphone level in Windows.
+- The look (0.36.0): the page is as large as possible and one bar at the bottom (`#dock` in `index.html`) holds the microphone, what was said, Undo and the tools. Activities fill the page area in bright colours, or stand beside the page (`.docked`). Always light: pages are white, and the class reads dark text on white best. Fonts: Figtree for the app, Lexend for activities (both OFL).
 - `src/renderer/colour-key.mjs`: the colours that always mean the same. `src/renderer/hide-marks.mjs`: "Hide the marks".
 - `src/renderer/follow.mjs`: the soft marker that follows what the teacher reads aloud.
 - `src/renderer/amounts.mjs`: the numbers that stand out in a drawing. `src/renderer/picture-for.mjs`: a picture that shows what the words say, or none.

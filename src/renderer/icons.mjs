@@ -1,6 +1,11 @@
 // The small pictures on the buttons. Drawn for this app, as lines on a 24 by 24 sheet.
 
 const LINES = {
+  mic: 'M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7',
+  plus: 'M12 5v14M5 12h14',
+  minus: 'M5 12h14',
+  more: 'M4.5 12a1.2 1.2 0 1 0 2.4 0a1.2 1.2 0 1 0-2.4 0M10.8 12a1.2 1.2 0 1 0 2.4 0a1.2 1.2 0 1 0-2.4 0M17.1 12a1.2 1.2 0 1 0 2.4 0a1.2 1.2 0 1 0-2.4 0',
+  marker: 'M5 4h14v16l-7-4-7 4z',
   home: 'M4 11l8-7 8 7M6 9.5V20h12V9.5M10 20v-6h4v6',
   open: 'M3 7V5.5A1.5 1.5 0 0 1 4.5 4H9l2 3h8.5A1.5 1.5 0 0 1 21 8.5V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   undo: 'M8 5L4 9l4 4M4 9h10a6 5.5 0 0 1 0 11H9',

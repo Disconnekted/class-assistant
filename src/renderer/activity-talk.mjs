@@ -86,7 +86,10 @@ const MISSED = only('(?:nobody|no\\s+one)\\s+(?:knew|got|remembered)\\s+(?:it|th
 const NOW = only('(?:three\\W+two\\W+one|3\\W+2\\W+1)(?:\\W+(?:go|show(?:\\s+(?:me|us))?(?:\\s+your\\s+answers?)?))?|(?:(?:everyone|everybody)\\W+)?show\\s+(?:(?:me|us)\\s+)?your\\s+answers?|time(?:[\'’]?s|\\s+is)\\s+up|hands\\s+up');
 
 /** What is said while a card is open. @returns {{do: 'next', who?: boolean} | {do: 'answer' | 'close' | 'missed' | 'now' | 'together'} | {do: 'level', level: number} | {do: 'letter', index: number} | null} */
+const PAGE_TOO = /^\W*(?:(?:okay|ok|now|please|can\s+you|you\s+can|let[’']?s)[\s,]+)*(?:(?<beside>(?:show|open|bring\s+back)(?:\s+(?:me|us|them))?\s+the\s+(?:page|passage|text)(?:\s+(?:again|too|as\s+well))?)|hide\s+the\s+(?:page|passage|text)|fill\s+the\s+screen)(?:[\s,]+(?:please|now))*\W*$/i;
 export function readCardTalk(text, { choices = false } = {}) {
+  const page = text.match(PAGE_TOO);
+  if (page) return { do: 'page', beside: Boolean(page.groups.beside) };
   if (ANSWER.test(text)) return { do: 'answer' };
   if (NEXT.test(text)) return { do: 'next', ...(/\b(?:student|person|name)\b/i.test(text) && { who: true }) };
   if (CLOSE.test(text)) return { do: 'close' };

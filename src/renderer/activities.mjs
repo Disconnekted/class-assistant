@@ -34,7 +34,7 @@ export function draggable(box) {
  *   prepared(): {word, meaning}[], gaps(sentences): Promise<{question, answer, sentence}[]>,
  *   words(): AsyncGenerator<{word, meaning} | {others: string[]}>, printed(): AsyncGenerator<{question, choices?: string[], answer: string, place}>, point(sentence | null): void}} app
  */
-export function createActivities({ $, desktop, say, warn, open, classId, passage, write, choices, yesNo, prepared, gaps, words, printed, point, onDock = () => {} }) {
+export function createActivities({ $, desktop, say, warn, open, classId, passage, write, choices, yesNo, prepared, gaps, words, printed, point, picture = () => null, onDock = () => {} }) {
   const card = $('card');
   let deck = null; // {kind: 'ask' | 'quiz' | 'pick' | 'groups', items, index, shown}
   let run = 0, docked = false;
@@ -62,8 +62,16 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
   const here = () => { const { names, away } = mine(); return names.filter((name) => !away.includes(name)); };
   const keep = (change, id = classId()) => { all = { ...all, [id]: { ...mine(id), ...change, day: today() } }; desktop.students.write(all).catch(() => warn("I couldn't save the names.")); };
 
-  /** A card about the passage stands beside the page, because the class has to read both. */
+  /** A card fills the screen, in bright colours. When the class needs the page too, it stands beside it: for the answer, and when the teacher asks for the page. */
   function dock(yes) { if (card.classList.toggle('docked', yes) !== docked) { docked = yes; onDock(); } }
+  const PAGED = ['ask', 'quiz']; // they are about the page
+  const besides = () => deck.beside ?? (deck.printed || Boolean(deck.shown && deck.items?.[deck.index]?.place));
+  function place() {
+    dock(PAGED.includes(deck.kind) && besides());
+    $('card-page').hidden = !PAGED.includes(deck.kind);
+    $('card-page').lastChild.textContent = docked ? 'Fill the screen' : 'Show the page';
+  }
+  function turn(beside) { deck.beside = beside; draw(); }
 
   function close() {
     run += 1;
@@ -74,7 +82,7 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
     gone?.();
     card.hidden = true;
     card.removeAttribute('style');
-    dock(false);
+    if (docked) dock(false); else onDock();
   }
 
   function show(next) {
@@ -84,8 +92,7 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
     deck = next;
     if (gone && gone !== next.gone) gone();
     card.hidden = false;
-    card.dataset.kind = next.kind;
-    dock(['ask', 'quiz', 'check'].includes(next.kind));
+    card.dataset.kind = next.printed ? 'check' : next.kind;
     draw();
   }
 
@@ -97,7 +104,11 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
     $('card-count').textContent = count === 0 ? 'Show your answer!' : count <= 3 ? count : `Think… ${count}`;
   }
   function draw() {
+    place();
     const { kind, items = [], index = 0, shown, label, busy } = deck, item = items[index];
+    const drawn = kind === 'ask' && !docked && item && !(item.options ?? item.choices) ? picture(item.question) : null; // beside the page, or above choices, there is no room for it
+    $('card-picture').hidden = !drawn;
+    $('card-picture').replaceChildren(...(drawn ? [drawn] : []));
     $('card-label').textContent = busy ? '' : items.length > 1 ? `${label} · ${index + 1} of ${items.length}` : label;
     $('card-own').replaceChildren(...(deck.own ?? []));
     $('card-again').hidden = !deck.again;
@@ -143,7 +154,7 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
 
   function reveal(chosen) {
     if (!deck?.items?.[deck.index] || deck.shown) return;
-    Object.assign(deck, { shown: true, chosen, waiting: false });
+    Object.assign(deck, { shown: true, chosen, waiting: false, beside: deck.beside || undefined }); // the answer shows its place, also after "hide the page"
     clearInterval(clock);
     const item = deck.items[deck.index];
     if (deck.saves) {
@@ -198,14 +209,15 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
   function later(kind, label, busy, work) {
     const my = ++run;
     point(null);
-    show({ kind, label, busy });
+    if (kind === 'ask') picture(''); // so that the drawings are there in time
+    show({ kind, label, busy, beside: deck?.beside });
     // More of a scan may have been read meanwhile, and then the places are looked up again.
     /** Shows a card before all of it is there. */
     let begun = false;
     const begin = (made, message) => {
       if (my !== run) return;
       begun = true;
-      show({ ...made, who: deck?.who, more: Boolean(made.items) });
+      show({ ...made, who: deck?.who, beside: deck?.beside, more: Boolean(made.items) });
       say(message);
     };
     const attempt = (left) => work(my, begin).catch((error) => { if (!left || begun || my !== run) throw error; return new Promise((resolve) => setTimeout(resolve, 600)).then(() => attempt(left - 1)); });
@@ -319,7 +331,7 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
       for await (const { question, choices, answer, place } of printed()) {
         if (my !== run) return null;
         items.push({ question, choices, answer, place, starter: choices ? null : starterFor(question) });
-        if (items.length === 1) begin({ kind: 'ask', label: 'Check the answers', items, index: 0 }, 'Say “show the answer” or “next question”.'); else joined();
+        if (items.length === 1) begin({ kind: 'ask', printed: true, label: 'Check the answers', items, index: 0 }, 'Say “show the answer” or “next question”.'); else joined();
       }
       return items.length ? null : { message: "I couldn't find questions with a passage near this page." };
     }),
@@ -393,13 +405,13 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
   $('card-again').onclick = () => deck?.again?.();
   $('card-show').onclick = () => reveal();
   $('card-next').onclick = next;
+  $('card-page').onclick = () => turn(!docked);
   $('card-pick').onclick = () => actions.pick();
   $('card-missed').onclick = () => { missed(); draw(); };
   $('card-together').onclick = () => actions.together({});
   const change = (level) => { const { done, message } = actions.ask({ what: null, level }); (done ? say : warn)(message); };
   $('card-easier').onclick = () => change(-1);
   $('card-harder').onclick = () => change(1);
-  draggable(card);
 
   return {
     panel,
@@ -414,12 +426,15 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
     ask(label, items) { run += 1; point(null); show({ kind: 'ask', label, items, index: 0 }); },
     /** Something made elsewhere, with a button to do it again. `gone` hears when it is closed. */
     own(label, own, { again, gone }) { run += 1; point(null); show({ kind: 'word', label, own, again, gone }); },
+    /** Something happens on the page: it stands beside the card, or the card makes way. */
+    showPage() { if (!deck || docked) return; if (PAGED.includes(deck.kind)) turn(true); else close(); },
     get shows() { return deck?.kind ?? null; },
     run: (wish, options) => actions[wish.do](wish, options),
     /** Tries some words as something for an activity. Null if they are not. */
     async take(text, options) {
       const talk = deck && readCardTalk(text, { choices: Boolean(deck.items?.[deck.index]?.options) });
       if (talk?.do === 'close') { close(); return { done: true, message: 'Closed the card.' }; }
+      if (talk?.do === 'page' && PAGED.includes(deck.kind)) { turn(talk.beside); return { done: true, message: talk.beside ? 'Here is the page.' : 'Here is the question.' }; }
       if (talk?.do === 'next' && (talk.who || deck.kind === 'pick')) return actions.pick();
       if (talk?.do === 'next' && (deck.items?.length > 1 || deck.more)) { next(); return { done: true, message: deck.waiting ? 'The next one is coming.' : 'Here is the next one.' }; }
       if (talk && ['answer', 'letter'].includes(talk.do) && deck.items) { reveal(talk.index); return { done: true, message: 'Here is the answer.' }; }

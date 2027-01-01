@@ -1,7 +1,7 @@
 {
-  "version": "0.35.0",
+  "version": "0.36.0",
   "needs": 1,
-  "notes": "Say what you explain, such as the life cycle of a frog, and the right kind of drawing appears at once. Change it with words like I want a timeline. The warm-up uses your book's own questions and key words, with photos and colour. Every idea you repeat is written down. Breaking up a word is silent.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.35.0.update",
-  "sha256": "f92cb6d1f629e79e2e5076ddbe08d151777dd576b976fcb2ef2bbbe33111dfb0"
+  "notes": "A new look. The page is larger, and one bar at the bottom has the microphone, your words, Undo and the tools. Questions, quizzes and warm-ups fill the screen in bright colours; say Show the page to see the passage beside them. The start screen opens your last lesson where you stopped.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.36.0.update",
+  "sha256": "de08a583d6fd0fd9ea4af799d05015905b60b38e842a984efeab1af70d0192fc"
 }

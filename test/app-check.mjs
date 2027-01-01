@@ -9,6 +9,12 @@ export const root = path.join(import.meta.dirname, '..');
 export const out = path.join(tmpdir(), 'class-assistant-check');
 export const errors = [];
 
+/** Presses a button that stands in the "More" menu. */
+export async function pressMore(page, selector) {
+  if (!await page.locator(selector).isVisible()) await page.click('#show-more');
+  await page.click(selector);
+}
+
 export async function launch({ profile, extra = [], executablePath } = {}) {
   const args = [...(process.platform === 'linux' && process.getuid() === 0 ? ['--no-sandbox', '--disable-gpu'] : []), `--user-data-dir=${profile}`, ...extra];
   const app = await _electron.launch(executablePath ? { executablePath, args } : { args: [...args, root] });
@@ -35,14 +41,14 @@ export async function launch({ profile, extra = [], executablePath } = {}) {
     async ready() { await page.waitForFunction(() => /^(Ready|This PDF is made)/.test(document.querySelector('#message').textContent), null, { timeout: 30000 }); },
     async openFile(file) {
       await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }); }, file);
-      await page.click('#open');
+      if (await page.locator('#welcome-open').isVisible()) await page.click('#welcome-open'); else await pressMore(page, '#open');
       await page.waitForFunction((name) => document.querySelector('#file-name').textContent === name, path.basename(file), { timeout: 15000 });
       await this.ready();
       await page.waitForTimeout(500);
     },
     async saveAs(file) {
       await app.evaluate(({ dialog }, f) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: f }); }, file);
-      await page.click('#save');
+      await pressMore(page, '#save');
       await page.waitForFunction(() => document.querySelector('#message').textContent.startsWith('Saved as'), null, { timeout: 15000 });
     },
     /** The marks saved for the PDF opened last. */
@@ -207,7 +213,7 @@ if (process.argv[1] === import.meta.filename) {
   assert.match(await page.textContent('#find-count'), /1 of \d+/);
   await page.keyboard.press('Escape');
   assert.equal(await t.count('.found'), 0);
-  await page.click('#show-marks');
+  await pressMore(page, '#show-marks');
   assert.ok(await t.count('#marks-list li') > 5);
   await page.click('#marks-close');
   await page.click('#class-view');
@@ -321,6 +327,8 @@ if (process.argv[1] === import.meta.filename) {
     await t.shot(`6-${path.basename(file, '.pdf')}`);
   }
   await t.say('Synonym for dancer', /I don't know an everyday synonym for “dancer”/);
+  await t.say('go to page 2'); // both pages may be on the screen beside the panel
+  await t.page.waitForTimeout(700);
   await t.say('Underline danger', /It is on page 1/);
   await t.say('go to page 1');
   await t.page.waitForTimeout(700);
