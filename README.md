@@ -27,6 +27,7 @@ A Windows app that keeps PDFs, marks them by hand, and carries out typed or spok
   `questions.mjs`: keeps only questions of the AI model that the passage answers. Without the model, a sentence with a gap. Names stay in `students.json` on the PC.
 - `src/renderer/warmup.mjs`: "Warm up": a few minutes before a passage is read. `warmup-talk.mjs`: what is said to it, and which questions and guesses of the AI model are good enough.
   `page-warmup.mjs`: the questions and key words that the book prints before the passage. `page-pictures.mjs`: the pictures on a page.
+  `photo-talk.mjs`: "Change the picture". `src/lookup.js` takes only real photos (`isRealPhoto`, `otherFits`, `looksReal` in `src/photo-check.js`), and remembers refused ones in photos.json. For common class words it first uses `src/photo-picks.json`: photos that were looked at one by one. To add a word, look at the photo first.
   `text-type.mjs`: the kinds of text, how each is built, and the words that show it. Jobs `warmup` and `guess` in `src/ai-worker.js`.
 - `src/renderer/word-break.mjs`: "Break up photosynthesis". `word-parts.mjs`: the parts that mean something, only where it is sure.
   `src/syllables.js` reads `src/syllables.json.gz`, which `tools/syllables.mjs` makes from the CMU dictionary and the hyphenation patterns of TeX.

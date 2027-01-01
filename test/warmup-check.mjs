@@ -193,6 +193,20 @@ await page.waitForFunction(() => document.querySelectorAll('.warm-tiles figure')
 assert.match(await text('warm-body'), /from page 1.*Do you have a pet at home/);
 for (const said of ['Comic book.', 'He said toys.', 'Okay, sit down.']) await t.hear(said);
 assert.deepEqual(await chips(), ['Comic book', 'Toys']);
+// A wrong photo: another one by voice, a drawing when there is no other, and a press does the same.
+await t.app.evaluate(({ ipcMain }) => { ipcMain.removeHandler('photo'); ipcMain.handle('photo', (_event, topic, no) => (no === 'b.jpg' ? { unfit: true } : { picture: `data:image/png;topic=${topic};file=${no ? 'b' : 'a'}.jpg;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==`, title: topic })); });
+await t.hear('Stop the warm-up.');
+await t.hear('Warm up.');
+await page.waitForFunction(() => document.querySelectorAll('.warm-tiles img[src*="file=a"]').length >= 1, null, { timeout: 15000 });
+const dogs = () => page.locator('.warm-tiles figure', { hasText: /dogs/i }).evaluate((one) => one.querySelector('img')?.src.match(/file=(\w)/)?.[1] ?? 'drawing');
+if (await dogs() === 'a') {
+  await t.hear('Change the dogs picture.');
+  await page.waitForTimeout(400);
+  assert.equal(await dogs(), 'b');
+  await page.locator('.warm-tiles figure', { hasText: /dogs/i }).click();
+  await page.waitForTimeout(400);
+  assert.equal(await dogs(), 'drawing');
+} else assert.fail('no photo of dogs');
 await t.hear('Next.');
 assert.deepEqual(await page.locator('.warm-words b').allTextContents(), ['loyal', 'train', 'exercise', 'independent']);
 await t.hear('Show the meaning.');

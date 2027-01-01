@@ -2,6 +2,7 @@
 // "let me explain how volcanoes erupt", "hide the answers", "show the next one", "make it a timeline".
 
 import { CLASSWORK, readDrawing, readKind, readTopic } from './drawing-kind.mjs';
+import { readSwap } from './photo-talk.mjs';
 import { isManaging, isPlan } from './talk.mjs';
 
 const POLITE = '(?:(?:okay|ok|now|and|so|then|good|great|right|well|alright|please|yes|yeah|exactly|perfect|excellent|correct|very\\s+good|that[\'’]?s\\s+(?:right|correct|good|it)|everyone|everybody|class|can\\s+(?:you|we)|could\\s+(?:you|we)|let\\s+(?:me|us)|let[\'’]?s|i\\s+want\\s+(?:you\\s+)?to|we\\s+(?:can|will|need\\s+to)|i[\'’]?(?:ll|m\\s+going\\s+to))[\\s,.]+)*';
@@ -61,7 +62,7 @@ const UNPICTURE = [
   new RegExp(`${SOFT}(?:${TAKE}|take)\\s+(?:the\\s+|that\\s+|this\\s+)(?<what>[^.!?,]+?)(?:['’]s)?\\s+${PHOTO}s?${AWAY}`, 'i'),
 ];
 /** "Remove the picture", "take the dragon picture away", "remove all the pictures" */
-const readUnpicture = (text) => { const match = UNPICTURE.map((pattern) => text.match(pattern)).find(Boolean); return match && { do: 'unpicture', ...((match.groups.all || match.groups.many) && { all: true }), ...(match.groups.what && { of: clean(match.groups.what) }) }; };
+export const readUnpicture = (text) => { const match = UNPICTURE.map((pattern) => text.match(pattern)).find(Boolean); return match && { do: 'unpicture', ...((match.groups.all || match.groups.many) && { all: true }), ...(match.groups.what && { of: clean(match.groups.what) }) }; };
 const PICTURE = all('(?:add|put|show|find|get|draw)\\s+(?:me\\s+|us\\s+)?(?:a|an|the|some)?\\s*(?:picture|photo|image)s?\\s+(?:of\\s+)(?<what>.+?)(?:\\s+(?:on|to|in|next\\s+to|beside|under|by)\\s+(?:the\\s+)?(?<where>.+?))?');
 const ADD = all('(?:add|write|put|include|we\\s+have|another\\s+(?:one|idea)\\s+is)\\s+(?:another\\s+(?:branch|idea|word|box|step|one)[\\s,:]*|an?\\s+(?:branch|idea|box|step)\\s+(?:called|for|about|saying)\\s+|(?:the\\s+)?(?:words?|ideas?|branch(?:es)?|steps?)\\s+)?(?<what>.+?)(?:\\s+(?:under|below|beneath|to|onto|on|in|next\\s+to|for|beside|as\\s+part\\s+of|inside)\\s+(?:the\\s+)?(?<where>[^,]+?))?');
 const ADD_TO = all('(?:under|for|to|next\\s+to|in|on\\s+the\\s+side\\s+of)\\s+(?:the\\s+)?(?<where>[^,]+?)[\\s,]+(?:add|write|put|we\\s+have)\\s+(?<what>.+?)');
@@ -139,6 +140,7 @@ export function readBoardTalk(text, { open = false, only = false, photos = false
     return { do: 'explain', ...readTopic((topic ?? topic2 ?? '').replace(/^\s*(?:about\s+)?/i, '').replace(/^(?:with\s+)?(?:an?|this|another|one\s+more)\s+example$/i, '').replace(/^(?:to\s+you\s+)?(?:something|(?:an)?other\s+(?:one|thing|idea)|one\s+(?:more\s+)?thing|a\s+new\s+(?:one|thing|idea))(?:\s+(?:else|new|different|now))*$/i, '')), said: body ? `${/imagine/i.test(body) ? 'Imagine ' : ''}${rest}`.trim() : rest.trim() };
   }
   if (SHOW.test(text)) return { do: 'show' };
+  if (open && photos && (match = readSwap(text))) return match;
   const picture = text.match(PICTURE);
   if (picture && (open || /^\W*(?:\w+[\s,]+){0,3}?(?:add|put|draw)\b/i.test(text)) && !PDF_WORDS.test(text) && !(spoken && SCHOOL.test(text))) return { do: 'picture', of: clean(picture.groups.what), ...(picture.groups.where && !PLACE.test(picture.groups.where) && { on: clean(picture.groups.where) }) };
   if (!open) return null;

@@ -1,5 +1,6 @@
 // The board: mind maps, and pictures of what the teacher explains, beside the PDF or over the whole window.
 
+import { placeIn, sourceOf } from './photo-talk.mjs';
 import { readKind, readSubject } from './drawing-kind.mjs';
 import { explain, shorten, titleFrom } from './explain.mjs';
 import { aiIsOn, aiIsSlow, askDrawing, onAi, warmAi } from './ai.mjs';
@@ -454,6 +455,25 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
       });
       if (found.unfit) return { done: true, message: `I can't be sure that a photo of ${of} suits children, so I added ${pictureFor(name) ? 'a small drawing' : 'only the words'}.` };
       return { done: true, message: `Added a picture of ${of}, from Wikipedia (${found.title}).` };
+    },
+    /** "Change the picture": another photo of the same thing. The one that was turned down never comes back. */
+    swap({ of }) {
+      const has = [...board.items.keys()].filter((i) => board.items[i].photo);
+      const nth = of ? placeIn(of, has.length) : -1, at = nth >= 0 ? has[nth] : of ? find(of) : has.length ? (has.find((i) => board.items[i].id === lastPhoto) ?? has.at(-1)) : -1;
+      const onTitle = of ? nth < 0 && isTitle(of) : board.photo && (lastPhoto === 'title' || !has.length);
+      const old = onTitle ? board.photo : board.items[at]?.photo;
+      if (!old && of) return this.picture({ of }); // "Another picture of a lion", and there is none yet
+      if (!old) return { done: false, message: 'There is no photo on the board.' };
+      lastPhoto = onTitle ? 'title' : board.items[at].id;
+      const from = sourceOf(old), topic = from?.topic ?? (onTitle ? board.title : board.items[at].text), id = onTitle ? null : board.items[at].id, { id: on_ } = board;
+      findPicture(topic, from?.file ?? '?').then((found) => {
+        const to = board?.id === on_ && (onTitle ? board : board.items.find((item) => item.id === id));
+        if (!to || to.photo !== old) return;
+        if (!found) { warn('I couldn\'t get another picture. Check the internet connection.'); return; }
+        changeByHand('changing a photo', (now) => { const one = onTitle ? now : now.items.find((item) => item.id === id); if (found.picture) one.photo = found.picture; else delete one.photo; });
+        say(found.picture ? `Here is another photo of ${topic}.` : `I have no other good photo of ${topic}, so I took it away.`);
+      });
+      return { done: true, message: `Looking for another photo of ${topic}…` };
     },
     /** "Remove the picture": the one named, or the newest. At once, because the class is looking at it. */
     unpicture({ of, all }) {

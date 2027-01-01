@@ -58,3 +58,41 @@ test('a photo is taken away by voice', () => {
 test('the small pictures suit children', () => {
   for (const picture of '🏩 🥂 💀 🤰 🧟 🧛 🤤 😏 👄 ⚔️ 🪓 ☣️ 👊 🍺 🍷 🔫 🔪 🚬 💣 ⚰️ 💋'.split(' ')) assert.ok(!Object.values(PICTURES).some((one) => one.startsWith(picture)), picture);
 });
+
+test('only real photos: no diagrams, maps, drawings or black and white', async () => {
+  for (const file of ['H2O 2D labelled.svg', 'Water molecule.jpg', 'Phase diagram of water.jpg', 'Map of Korea.jpg', 'Apple logo.png', 'Köhlers Medizinal-Pflanzen.jpg', 'AppleStructure.jpg', 'Old painting of a cow.jpg']) assert.equal(checks.isRealPhoto(file), false, file);
+  for (const file of ['Red eyed tree frog edit2.jpg', 'Drinking water.jpg', 'Chicken February 2009-1.jpg', 'Glass of Water.JPG']) assert.equal(checks.isRealPhoto(file), true, file);
+  const other = (more) => checks.otherFits('water', { file: 'Glass of water.jpg', width: 1200, height: 900, ...more });
+  assert.equal(other({}), true);
+  for (const more of [{ file: 'Dead fish in water.jpg' }, { file: 'Sunset.jpg' }, { file: 'Woman with water.jpg' }, { categories: 'Maps of water' }, { file: 'Children in water.jpg' }, { file: 'Water pollution.jpg' }, { width: 200 }]) assert.equal(other(more), false, JSON.stringify(more));
+  assert.equal(other({ categories: 'Pages with maps, Files with coordinates missing SDC location of creation, Drinking water', description: 'Photographed on location in Kenya' }), true);
+  for (const file of ['Dog bite.jpg', 'Dog meat.jpg', 'Dog giving birth.jpg', 'Cat mummy.jpg']) assert.equal(checks.otherFits(file.split(' ')[0].toLowerCase(), { file, width: 1200, height: 900 }), false, file);
+  const flat = (...colours) => Uint8Array.from({ length: 4000 }, (_, i) => colours[Math.floor(i / 4) % colours.length][i % 4]);
+  assert.equal(checks.looksReal(flat([255, 255, 255, 255], [0, 0, 0, 255], [255, 0, 0, 255])), false);
+  assert.equal(checks.looksReal(Uint8Array.from({ length: 40000 }, (_, i) => (i % 4 === 3 ? 255 : (Math.floor(i / 4) * 7) % 256))), false, 'black and white');
+  assert.equal(checks.looksReal(Uint8Array.from({ length: 40000 }, (_, i) => (i % 4 === 3 ? 255 : (i * 31 + (i >> 5)) % 256))), true);
+});
+
+test('a drawing makes way for a photo in the same article, and a refused one never comes back', async () => {
+  const asked = [];
+  const { createLookup } = lookupModule;
+  const image = (file) => ({ title: `File:${file}`, imageinfo: [{ thumburl: `https://upload.wikimedia.org/${encodeURIComponent(file)}`, width: 1200, height: 900, extmetadata: {} }] });
+  const fetch = async (url) => {
+    asked.push(url);
+    const json = (query) => ({ ok: true, json: async () => ({ query }), headers: new Map() });
+    if (/generator=images/.test(url)) return json({ pages: ['Water cycle.jpg', 'Glass of water.jpg', 'Clear running water.jpg', 'Sunset.jpg', 'Water phase diagram.svg'].map(image) });
+    if (/api\.php/.test(url)) return json({ pages: [{ title: 'Water', extract: 'Water is clear.', fullurl: '', description: 'Chemical compound', categories: [], pageimage: 'H2O_2D_labelled.svg', thumbnail: { source: 'https://upload.wikimedia.org/h2o.png' } }] });
+    return { ok: true, headers: new Map([['content-type', 'image/jpeg']]), arrayBuffer: async () => new ArrayBuffer(8) };
+  };
+  const { photo } = createLookup(fetch, { chosen: () => [] });
+  assert.equal((await photo('water')).file, 'Glass of water.jpg');
+  assert.equal((await photo('water', ['Glass of water.jpg'])).file, 'Clear running water.jpg');
+  assert.deepEqual(await photo('water', ['Glass of water.jpg', 'Clear running water.jpg', 'Water cycle.jpg']), { unfit: true });
+  assert.deepEqual(await createLookup(async (url) => (/upload/.test(url) ? { ok: false, status: 429 } : fetch(url)), { chosen: () => [] }).photo('water').catch(({ message }) => message), 'Lookup failed: 429');
+  assert.ok(!asked.some((url) => /h2o\.png/.test(url)), 'the molecule is not even fetched');
+});
+
+test('a wrong photo is swapped by voice', () => {
+  for (const [said, of] of [['Change the picture.'], ['Another picture of water, please.', 'water'], ["That's the wrong picture."], ['Change the water picture.', 'water'], ["That isn't a picture of water.", 'water']]) assert.deepEqual(readBoardTalk(said, { open: true, photos: true }), { do: 'swap', ...(of && { of }) }, said);
+  for (const said of ['Look at another picture in your book.', 'Draw a picture of water.', 'Look at the picture.', 'The next picture.', "It's a strange picture.", 'That is not a picture.', 'The picture looks weird.']) assert.notEqual(readBoardTalk(said, { open: true, photos: true })?.do, 'swap', said);
+});

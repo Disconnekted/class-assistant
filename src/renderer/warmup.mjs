@@ -3,6 +3,8 @@
 
 import { mix } from './activity-talk.mjs';
 import { thingsIn, wordInPassage } from './page-warmup.mjs';
+import { readUnpicture } from './board-talk.mjs';
+import { placeIn, readSwap, sourceOf } from './photo-talk.mjs';
 import { cluesIn, settleType, typeChoices, TYPES } from './text-type.mjs';
 import { checkOpeners, checkPairs, guessesFrom, openerStarter, readWarmTalk, readWarmUp } from './warmup-talk.mjs';
 
@@ -58,7 +60,7 @@ export function createWarmUp({ $, desktop, say, warn, passage, begin, pairs, wor
   const draws = {
     know() {
       const ask = now.asks[now.ask % Math.max(1, now.asks.length)];
-      const side = now.tiles.length ? make('div', { className: 'warm-tiles' }, ...now.tiles.map(({ src, name, symbol: mark }) => make('figure', { className: src ? '' : 'drawn' }, src ? make('img', { src, alt: name }) : symbol(mark), name ? make('figcaption', { textContent: name }) : null))) : null;
+      const side = now.tiles.length ? make('div', { className: 'warm-tiles' }, ...now.tiles.map((tile) => ({ tile, ...tile })).map(({ tile, src, name, symbol: mark }) => make('figure', { className: src ? '' : 'drawn', title: src ? name ? 'Press for another photo' : 'Press to take this away' : '', onclick: () => { if (src) showPhoto(change(now, tile)); } }, src ? make('img', { src, alt: name }) : symbol(mark), name ? make('figcaption', { textContent: name }) : null))) : null;
       return [make('div', { className: side ? 'warm-know' : 'warm-know alone' }, side, make('div', {},
         now.title ? make('p', { className: 'warm-title', textContent: now.printed.asks.includes(ask) && !now.again ? `${now.title} · from page ${now.printed.page}` : now.title }) : null,
         make('h2', { textContent: now.again ? 'What did we think before? What is new to you now?' : ask ?? (now.title ? 'Look at the title. What do you think of?' : 'What do you think this passage is about?') }),
@@ -151,22 +153,57 @@ export function createWarmUp({ $, desktop, say, warn, passage, begin, pairs, wor
       const refresh = () => { if (now === warm && !warm.again) draw(); };
       if (!warm.pictured) { warm.tiles = (await warm.pictures().catch(() => [])).slice(0, TILES).map((src) => ({ src, name: '' })); if (!still()) return; warm.pictured = true; refresh(); }
       for (const topic of topics) {
-        if (!still() || warm.tiles.length >= TILES) return;
-        if (warm.tiles.some(({ name }) => name && last(name) === last(topic))) continue;
-        const tile = { name: topic, symbol: picture(topic) };
-        if (tile.symbol) { warm.tiles.push(tile); refresh(); }
+        if (!still()) return;
+        // A drawing that stands there already may still get its photo, unless it was turned down.
+        const there = warm.tiles.find(({ name }) => name && last(name) === last(topic));
+        if (there ? there.src || there.refused : warm.tiles.length >= TILES) continue;
+        const tile = there ?? { name: topic, symbol: picture(topic) };
+        if (tile.symbol && !there) { warm.tiles.push(tile); refresh(); }
         const photo = await desktop.photo(SEEN_AS.find(([pattern]) => pattern.test(topic))?.[1] ?? topic).catch(() => null);
         if (!photo?.picture) continue;
         tile.src = photo.picture;
-        if (!tile.symbol) warm.tiles.push(tile);
+        if (!warm.tiles.includes(tile)) warm.tiles.push(tile);
         refresh();
       }
     }).catch(console.warn);
     return warm.looking;
   }
+  /** It does not come back with the next "warm up" either. */
+  const drop = (warm, tile) => { if (!warm.tiles.includes(tile)) return; warm.tiles.splice(warm.tiles.indexOf(tile), 1); warm.topics = (warm.topics ?? []).filter((topic) => topic.toLowerCase() !== tile.name.toLowerCase()); };
+  const photoOfOne = (one) => one.src ?? one.photo;
+  /** Another photo in the place of a wrong one, which never comes back. Without another one, the small drawing stays. */
+  async function change(warm, one) {
+    const old = photoOfOne(one), from = sourceOf(old), named = one.name ?? one.word;
+    const refresh = () => { if (now === warm) draw(); };
+    const put = (picture) => { if ('word' in one) one.photo = picture; else one.src = picture; };
+    if (!from) { put(undefined); if (!one.symbol && !('word' in one)) drop(warm, one); refresh(); return { done: true, message: 'Took the picture away.' }; }
+    const found = await desktop.photo(from.topic, from.file).catch(() => null);
+    if (photoOfOne(one) !== old || !('word' in one || warm.tiles.includes(one))) return { done: true, message: '' };
+    if (!found) return { done: false, message: 'I couldn\'t get another picture. Check the internet connection.' };
+    put(found.picture);
+    if (!found.picture) { one.refused = true; one.symbol ??= picture(named); if (!one.symbol && !('word' in one)) drop(warm, one); }
+    refresh();
+    return { done: true, message: found.picture ? `Here is another photo of ${named}.` : `I have no other good photo of ${named}, so I took it away.` };
+  }
+  const showPhoto = async (changing) => { const { done, message } = await changing; if (message) (done ? say : warn)(message); };
+  /** "Change the water picture", "Remove the picture": the one named, or the only one. */
+  function onPhoto(talk) {
+    const list = (step() === 'know' ? now.tiles : step() === 'words' ? now.words : []).filter(photoOfOne), warm = now;
+    const key = (text) => text.toLowerCase().replace(/^(?:the|an?)\s+/, '').replace(/(?:es|s)$/, '');
+    const nth = placeIn(talk.of, list.length), one = nth >= 0 ? list[nth] : talk.of ? list.find((each) => key(each.name ?? each.word) === key(talk.of)) : list.length === 1 ? list[0] : null;
+    if (!list.length) return null;
+    if (talk.do === 'unpicture' && (talk.all || one)) {
+      for (const each of talk.all ? list : [one]) { if ('word' in each) each.photo = undefined; else drop(warm, each); }
+      draw();
+      return { done: true, message: talk.all ? 'Removed the photos.' : 'Removed the photo.' };
+    }
+    if (!one) return { done: false, message: talk.of ? `There is no photo of ${talk.of} here.` : `Which one? Say “change the ${list.map((each) => each.name ?? each.word).find(Boolean)?.toLowerCase() ?? 'first'} picture”.` };
+    showPhoto(change(warm, one)); // not waited for: what is said next counts at once
+    return { done: true, message: 'Looking for another photo…' };
+  }
   /** One of the words. Only a thing gets a picture: to train a dog has nothing to do with a railway. */
   function add(warm, { word, meaning, noun }, still) {
-    const thing = noun ?? new RegExp(`\\b(?:an?|the|this|these|those|some|many|its|their|his|her)\\s+${word}`, 'i').test(warm.text);
+    const thing = noun ?? new RegExp(`\\b(?:an?|the|this|these|those|some|many|its|their|his|her)\\s+${word}s?\\b`, 'i').test(warm.text);
     const one = { word, meaning, symbol: noun === false ? null : picture(word), place: wordInPassage(word, warm.sentences.map(({ text }) => text)), shown: false };
     warm.words.push(one);
     if (thing) desktop.photoTopic(word).then((fits) => (fits === 'fine' && still() ? desktop.photo(word) : null)).then((photo) => { if (photo?.picture) { one.photo = photo.picture; if (now === warm && !warm.again) draw(); } }).catch(() => {});
@@ -325,9 +362,11 @@ export function createWarmUp({ $, desktop, say, warn, passage, begin, pairs, wor
     close,
     /** Another PDF, or the home page. */
     leave() { run += 1; close(); },
-    wants: (text) => Boolean(wishOf(text) || (now && readWarmTalk(text))),
+    wants: (text) => Boolean(wishOf(text) || (now && (readWarmTalk(text) || readSwap(text) || readUnpicture(text)))),
     /** Tries some words as something for the warm-up. Null if they are not. */
     async take(text) {
+      const photo = now && !now.again && (readSwap(text) ?? readUnpicture(text)), changed = photo && await onPhoto(photo);
+      if (changed) return changed;
       const talk = now && readWarmTalk(text);
       if (talk?.do === 'asks') return { done: true, message: '' };
       if (talk?.do === 'all') { if (step() === 'words') { for (const one of now.words) one.shown = true; now.latest = null; draw(); return { done: true, message: 'Here are all the meanings.' }; } } else if (talk?.do === 'show') { if (hidesMore()) return actions.next(); } else if (talk?.do === 'take') {

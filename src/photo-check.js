@@ -46,17 +46,61 @@ const NOT_THESE = new Set(['RedDot_Burger.jpg', 'Pizza-3007395.jpg']);
 /** Whether the text of an article may be shown. */
 const textFits = ({ title, description = '', text = '' }) => !NEVER.test(`${title} ${description} ${text}`.replace(HARMLESS, 'x').replace(SCIENCE, ' '));
 
+/** Whether the article itself is about something to show, whatever its first picture is. */
+async function aboutFits({ title, description = '', text = '', categories = [] }) {
+  if (!textFits({ title, description, text }) || /\((?!animal|bird|fish|fruit|plant|food|planet|city|country|building|instrument)[^)]*\)/i.test(title)) return false;
+  return ![title, description, ...categories].some((words) => NEVER.test(plain(words)) || NOT_NAMED.test(plain(words))) && await topicFits(title) !== 'unfit';
+}
+
 /**
  * Whether the picture of an article may be shown.
  * @param {{title, description, text, categories: string[], file}} article
  */
 async function photoFits(article) {
   const { title, description = '', categories = [], file = '' } = article;
-  if (!file || NOT_THESE.has(file.replace(/ /g, '_')) || !textFits(article) || /\((?!animal|bird|fish|fruit|plant|food|planet|city|country|building|instrument)[^)]*\)/i.test(title)) return false;
+  if (!file || !isRealPhoto(file) || NOT_THESE.has(file.replace(/ /g, '_')) || !textFits(article) || /\((?!animal|bird|fish|fruit|plant|food|planet|city|country|building|instrument)[^)]*\)/i.test(title)) return false;
   if ([title, description, ...categories, file].some((words) => NEVER.test(plain(words)) || NOT_NAMED.test(plain(words)))) return false;
   if ([title, description, file].some((words) => NOT_IN_NAME.test(plain(words)))) return false;
   const fits = await topicFits(title);
   return fits === 'fine' || (fits === 'unknown' && FINE_KINDS.test(plain(description)));
 }
 
-module.exports = { topicFits, textFits, photoFits, sameThing };
+// A drawing, a map or a page of a book instead of the thing itself. "Water" has a molecule as its first picture.
+const DRAWN = /\b(?:diagrams?|cycles?|charts?|graphs?|maps?|mapa|karte|plots?|schem\w*|structures?|formulas?|formulae|molecules?|molecular|atoms?|labell?ed|phases?|spectr\w+|icons?|logos?|logotypes?|flags?|seals? of|emblems?|coats? of arms|signature|anatomy|illustrations?|illustrated|drawings?|drawn|engravings?|lithographs?|woodcuts?|etchings?|paintings?|watercolou?rs?|sketch\w*|cartoons?|clip\s?art|vector|svg|render(?:ed|ing|ings)?|cgi|3d|animation|animated|infographics?|timelines?|posters?|stamps?|banknotes?|coins?|scans?|manuscripts?|title\s?pages?|encyclop\w*|brockhaus|bilderbuch|haeckel|k[oö]hler\w*|pap\d+|plates?\s+\d+|screenshots?|sheet\s+music|histology|micrographs?|x\s?rays?|radiographs?|black\s+and\s+white|grayscale|monochrome|nasa\s+earth|models?\s+of|tables?\s+of|montages?|collages?|evolution|locator|statistics|gdp|by\s+country|topograph\w*|bathymetr\w*|blueprints?|floor\s?plans?|site\s?plans?)\b/i;
+/** Whether a picture is a photo of a real thing, from the name of its file and what is written about it. Drawings are mostly svg or gif files. */
+const isRealPhoto = (file, words = '') => /\.(?:jpe?g|webp|png|tiff?)$/i.test(file) && !DRAWN.test(splitName(file)) && !DRAWN.test(plain(words));
+const splitName = (file) => plain(file.replace(/\.\w+$/, '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/(\d)(\p{L})/gu, '$1 $2'));
+// What an article about an animal or a place shows further down, and a class should not see.
+const NOT_BESIDE = /\b(?:bit(?:e|es|ing|ten)|meats?|raw|mumm\w*|sacrific\w*|skinned|gutted|cut|heads?|eating|eats|prey|feeding|feeds|hunt\w*|trap\w*|caught|catch|\w*fight\w*|intercourse|sperm|semen|milking|birth|calving|urin\w*|euthan\w*|mange|sick|ill|strand\w*|beached|whaling|sunbath\w*|bath(?:ing|ers?)|bab(?:y|ies)|child(?:ren)?|kids?|famil(?:y|ies)|man|men|woman|women|girls?|boys?|people|persons?|portraits?|selfie|models?|trib(?:e|al)|soldiers?|player|farmer|teacher|students?|drown\w*|destroy\w*|damage\w*|ruins?|pollut\w*|dirty|waste|carcasses|bones?|stuffed|museum|specimens?|preserved|larvae?|genital\w*|anus|cloaca|testic\w*|udders?)\b/i;
+// Notes of the library itself: "Pages with maps" is about a photo that says where it was taken.
+const HOUSEKEEPING = /(?:pages|files|media|images|photos|photographs)\s+(?:with|by|from|using|taken|missing|uploaded|supported)[^,]*|(?:self[\s-]published|cc[\s-]|pd[\s-]|taken\s+with|uploaded|license|gfdl|flickr|missing\s+sdc)[^,]*/gi;
+/** Another picture of an article: its own name has to name the thing, and nothing about it may speak against it. */
+function otherFits(topic, { file, description = '', categories = '', width = 0, height = 0 }) {
+  const name = splitName(file), forms = formsOf(topic), own = forms.reduce((text, form) => text.replace(new RegExp(`\\b${form.replace(/[^\p{L}\p{N} ]/gu, '.?')}(?:e?s)?\\b`, 'gi'), ' '), name);
+  categories = categories.replace(HOUSEKEEPING, ' ');
+  if (!isRealPhoto(file, description.slice(0, 200)) || DRAWN.test(plain(categories)) || width < 500 || height < 400 || width > height * 2.4 || height > width * 1.8) return false;
+  if ([file, description, categories].some((words) => NEVER.test(plain(words)) || NOT_NAMED.test(plain(words)) || NOT_IN_NAME.test(plain(words)))) return false;
+  if (NOT_BESIDE.test(own)) return false;
+  return forms.some((form) => new RegExp(`(?<!\\p{L})${form.replace(/[^\p{L}\p{N} ]/gu, '.?').replace(/y$/, '(?:y|ies)')}(?:e?s)?(?!\\p{L})`, 'iu').test(name));
+}
+/**
+ * Whether the pixels are those of a colour photo: not black and white, and not a few flat colours on white paper.
+ * @param {Uint8Array} bitmap four bytes for each pixel
+ */
+function looksReal(bitmap) {
+  const seen = new Map();
+  let colour = 0, dark = 0;
+  const count = bitmap.length / 4;
+  for (let i = 0; i < bitmap.length; i += 4) {
+    const [a, b, c] = [bitmap[i], bitmap[i + 1], bitmap[i + 2]], key = (a >> 4 << 8) | (b >> 4 << 4) | (c >> 4);
+    seen.set(key, (seen.get(key) ?? 0) + 1);
+    if (Math.max(a, b, c) < 32) dark += 1;
+    colour += Math.max(a, b, c) - Math.min(a, b, c);
+  }
+  const most = Math.max(...seen.values()) / count;
+  // The moon is grey too, on a black sky.
+  if (dark / count > 0.3) return seen.size >= 8;
+  return colour / count > 5 && seen.size >= 20 && !(seen.size < 48 && most > 0.35);
+}
+
+module.exports = { aboutFits, isRealPhoto, otherFits, looksReal, topicFits, textFits, photoFits, sameThing };

@@ -12,6 +12,8 @@ export const TESTS = [
     { id: 'look-start', do: 'Press “My PDFs”', see: 'The lesson you had open is the large one. “Carry on” opens it at the page where you stopped.' },
   ] },
   { title: 'Changed after your last answers', items: [
+    { id: 'photo-words', do: 'Ask for pictures of a few words, such as “Show a picture of water”', see: 'A clear photo of the thing itself: no diagram, map or drawing.' },
+    { id: 'photo-change', do: 'With a photo on the screen, say “Change the picture”', see: 'Another photo of the same thing. The old one doesn’t come back for that word.' },
     { id: 'type-topic', do: 'Say “Let me explain the life cycle of a frog”, then “The frog lays eggs”, “The eggs become tadpoles” and so on', see: 'A cycle from the first words, with no need to name the type. It also works when you pause after “Let me explain”. “The history of …” gives a timeline.' },
     { id: 'type-change', do: 'While a drawing is open, say “I want a timeline” or “It’s a cycle”', see: 'The same ideas in the other kind of drawing.' },
     { id: 'warm-page', say: 'Warm up', see: 'Colour and photos of what the passage is about, and the warm-up questions that your book prints (it says from which page). Say “Next” to go on, and “Now read” to begin the passage.' },

@@ -1,13 +1,13 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, net, protocol, session, shell, systemPreferences, utilityProcess } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, protocol, session, shell, systemPreferences, utilityProcess } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
-const { readFileSync } = require('node:fs');
+const { readFileSync, writeFileSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { createLibrary, readSaved, writeSaved } = require('./library');
-const { createLookup } = require('./lookup');
-const { topicFits } = require('./photo-check');
+const { createLookup, isPicked, photoKey } = require('./lookup');
+const { looksReal, topicFits } = require('./photo-check');
 const { lookUpWord, howCommon } = require('./thesaurus');
 const { syllablesOf } = require('./syllables');
 const { MODEL, isReady, tidySpeech } = require('./speech-model');
@@ -146,10 +146,27 @@ ipcMain.handle('words-look-all', (_event, lists) => Promise.all(lists.map(lookUp
 ipcMain.handle('words-common', (_event, lists) => howCommon(lists));
 ipcMain.handle('words-syllables', (_event, word) => syllablesOf(word));
 
-const lookup = createLookup((url, options) => net.fetch(url, options));
+const pixelsOf = (data) => nativeImage.createFromBuffer(data).resize({ width: 96, height: 96, quality: 'good' }).toBitmap();
+const lookup = createLookup((url, options) => net.fetch(url, options), { looksReal: (data) => { const pixels = pixelsOf(data); return !pixels.length || looksReal(pixels); } });
+// Photos that were turned down in class never come back for that word: {[word]: [file, ...]}
+const refusedFile = () => path.join(app.getPath('userData'), 'photos.json');
+let refused = null;
+const refusedPhotos = () => { if (!refused) { try { refused = { ...JSON.parse(readFileSync(refusedFile(), 'utf8')) }; } catch { refused = {}; } } return refused; };
+async function photoOf(topic, no) {
+  const all = refusedPhotos(), key = photoKey(topic);
+  const known = Array.isArray(all[key]) ? all[key] : [];
+  const keep = (files) => { all[key] = files; try { writeFileSync(refusedFile(), JSON.stringify(all)); } catch (error) { console.error(error); } };
+  const list = no ? [...new Set([...known, no])].slice(-20) : known;
+  if (no && no !== '?') keep(list); // also without a connection
+  let found = await lookup.photo(topic, list);
+  // A photo from an older version doesn't say what it is. The first one that comes is most likely the same.
+  if (no === '?' && found.file) { keep([...known, found.file]); found = await lookup.photo(topic, [...known, found.file]); }
+  // Where it is from goes with the picture, so that it can be swapped later.
+  return found.picture ? { ...found, picture: found.picture.replace(';base64,', `;topic=${encodeURIComponent(topic)};file=${encodeURIComponent(found.file)};base64,`) } : found;
+}
 ipcMain.handle('lookup', (_event, topic) => lookup(String(topic)));
-ipcMain.handle('photo', (_event, topic) => lookup.photo(String(topic)));
-ipcMain.handle('photo-topic', (_event, topic) => topicFits(String(topic)));
+ipcMain.handle('photo', (_event, topic, no) => photoOf(String(topic), no ? String(no) : ''));
+ipcMain.handle('photo-topic', (_event, topic) => (isPicked(String(topic)) ? 'fine' : topicFits(String(topic))));
 ipcMain.handle('open-link', (_event, url) => {
   if (new URL(url).protocol === 'https:') return shell.openExternal(url);
 });

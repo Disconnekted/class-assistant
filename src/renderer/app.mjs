@@ -1431,7 +1431,7 @@ const board = createBoard({
     if (!$('board').hidden) { $('word').hidden = $('lookup').hidden = $('marks').hidden = $('prep').hidden = $('help').hidden = $('activities').hidden = true; $('panel').hidden = $('tasks').hidden && $('tests').hidden && $('heard').hidden; }
     makeRoom();
   } },
-  findPicture: (topic) => desktop.photo(topic).catch(() => null),
+  findPicture: (topic, no) => desktop.photo(topic, no).catch(() => null),
 });
 
 let talked = []; // the last things that were heard

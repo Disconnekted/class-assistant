@@ -32,6 +32,29 @@ await photosAfterStart();
 console.log(shown); // with internet, a fresh photo of the frog comes back
 assert.ok(shown.every((one) => one.startsWith('box') && one !== `box ${image.length}`), 'photos from before the check are gone');
 assert.ok(!JSON.parse(readFileSync(saved, 'utf8')).some?.((board) => board.photo), 'and not kept either');
+// A wrong photo is swapped, on the board and in the warm-up, and the refused one is not asked for again.
+{
+  const t = await launch({ profile });
+  await t.app.evaluate(({ ipcMain }, data) => {
+    global.photoAsks = [];
+    ipcMain.removeHandler('photo');
+    ipcMain.handle('photo', (_event, topic, no) => { global.photoAsks.push([topic, no]); return no === 'b.jpg' ? { unfit: true } : { picture: data.replace(';base64', `;topic=${topic};file=${no ? 'b' : 'a'}.jpg;base64`), title: topic, url: '' }; });
+  }, image);
+  await t.openFile(book);
+  await t.hear('Start a mind map about water.');
+  await t.hear('Add a picture of water.');
+  await t.page.waitForTimeout(400);
+  const source = () => t.page.locator('#board-sheet img.photo').evaluateAll((all) => all.map(({ src, naturalWidth }) => `${src.match(/file=([^;]*)/)?.[1]} ${naturalWidth}`).join());
+  assert.equal(await source(), 'a.jpg 1');
+  await t.hear("That's the wrong picture.");
+  await t.page.waitForTimeout(400);
+  assert.equal(await source(), 'b.jpg 1');
+  await t.hear('Change the water picture.');
+  await t.page.waitForTimeout(400);
+  assert.equal(await source(), '');
+  assert.deepEqual(await t.app.evaluate(() => global.photoAsks), [['water', undefined], ['water', 'a.jpg'], ['water', 'b.jpg']]);
+  await t.app.close();
+}
 assert.deepEqual(errors, []);
 console.log('Passed');
 process.exit(0);
