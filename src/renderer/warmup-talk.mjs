@@ -3,6 +3,7 @@
 import { alike, NOT, stem, wordsOf } from './ai-check.mjs';
 import { bestSentence, isTurned, OPPOSITES } from './questions.mjs';
 import { only } from './activity-talk.mjs';
+import { isManaging } from './talk.mjs';
 import { NUMBER, toNumber } from './numbers.mjs';
 
 const PIECE = '(?:(?:next|new|this|that|the|our|today[\'’]?s)\\s+)*(?:passage|text|story|article|essay|reading|page|topic)';
@@ -27,14 +28,15 @@ const NEXT = only('(?:go\\s+(?:on\\s+)?(?:to\\s+)?)?(?:the\\s+)?next(?:\\s+(?:on
 const SKIP = only('skip(?:\\s+(?:this|it|that|the\\s+(?:words?|vocabulary|questions?|guess(?:es|ing)?)))?(?:\\s+(?:step|part|one))?');
 const BACK = only('(?:go\\s+)?back(?:\\s+(?:one|a)(?:\\s+step)?)?|(?:go\\s+(?:back\\s+)?to\\s+|show\\s+)?(?:the\\s+)?(?:previous|last)(?:\\s+(?:one|step|part))');
 const SHOW = only('show(?:\\s+(?:me|us|them))|(?:show|reveal|check|see)(?:\\s+(?:me|us|them|everyone))?\\s+(?:it|the\\s+)?(?:(?:right|correct|next|first|second|third)\\s+)?(?:answers?|meanings?|type|kind)?|what\\s+does\\s+(?:it|that|this(?:\\s+(?:word|one))?)\\s+mean|what\\s+kind\\s+of\\s+text\\s+is\\s+(?:it|this)');
+const ALL = only('(?:show|reveal|see)(?:\\s+(?:me|us|them))?\\s+(?:all|everything)(?:\\s+(?:of\\s+)?(?:the|their|them))?(?:\\s+(?:meanings?|words?|answers?))?|all\\s+(?:the\\s+)?meanings');
 const OTHER = only('(?:(?:ask|give|show|try|use)\\s+(?:(?:me|us|them)\\s+)?)?(?:another|a\\s+different|a\\s+new|the\\s+other)\\s+(?:question|one)');
 const TAKE = only('undo(?:\\s+(?:that|it))?|(?:delete|remove|take\\s+(?:away|off)|erase)\\s+(?:that|it|the\\s+last\\s+(?:one|idea))|(?:not|no,?\\s+not)\\s+that(?:\\s+one)?');
 const VOTE = new RegExp(`^\\W*(?:(?:okay|ok|so|and|for)[\\s,]+)*(?:(?:number|sentence|guess)\\s+)?(?<number>${NUMBER})[\\s,:]+(?:(?:is|we|they|you|most(?:\\s+of\\s+(?:you|us))?|say|says|think|guess|said|it[\'’]?s|the\\s+class)[\\s,]+)*(?<vote>yes|no|true|false|right|wrong)\\W*$`, 'i');
 
-/** What is said while the warm-up is open. @returns {{do: 'asks' | 'read' | 'next' | 'skip' | 'back' | 'show' | 'other' | 'take'} | {do: 'vote', number: number, yes: boolean} | null} */
+/** What is said while the warm-up is open. @returns {{do: 'asks' | 'all' | 'read' | 'next' | 'skip' | 'back' | 'show' | 'other' | 'take'} | {do: 'vote', number: number, yes: boolean} | null} */
 export function readWarmTalk(text) {
   if (ASKS.test(text)) return { do: 'asks' };
-  for (const [name, pattern] of Object.entries({ read: READ, next: NEXT, skip: SKIP, other: OTHER, show: SHOW, back: BACK, take: TAKE })) if (pattern.test(text) && (name !== 'read' || SURELY.test(text))) return { do: name };
+  for (const [name, pattern] of Object.entries({ all: ALL, read: READ, next: NEXT, skip: SKIP, other: OTHER, show: SHOW, back: BACK, take: TAKE })) if (pattern.test(text) && (name !== 'read' || SURELY.test(text))) return { do: name };
   const { number, vote } = text.match(VOTE)?.groups ?? {};
   return vote ? { do: 'vote', number: toNumber(number), yes: /^(?:yes|true|right)$/i.test(vote) } : null;
 }
@@ -46,6 +48,8 @@ export function openerStarter(question) {
   if (/^when\s+do\s+you\b/i.test(question)) return 'I … when …';
   if (/^(?:do|did|can|would|are)\s+you\b/i.test(question)) return 'Yes, I … / No, I …';
   if (/^what\s+do\s+you\s+know\b/i.test(question)) return 'I know that … / I have seen …';
+  if (/^(?:what|which|who)\s+was\b/i.test(question)) return 'It was … I liked it because …';
+  if (/^(?:what|which|who)\b.*\bfavou?rite\b/i.test(question)) return 'My favorite … is … because …';
   return 'I think … because …';
 }
 
@@ -110,4 +114,31 @@ export function guessesFrom(pairs, random = Math.random) {
   if (list.length > 1 && list.every(({ yes }) => yes)) { const quiet = list.findIndex(({ loud }) => !loud); const at = quiet < 0 ? 0 : quiet; list = list.map((one, i) => (i === at ? { ...one, yes: false } : one)); }
   if (list.length > 1 && list.every(({ yes }) => !yes)) { const at = Math.floor(random() * list.length); list = list.map((one, i) => (i === at ? { ...one, yes: true } : one)); }
   return list.map(({ right, wrong, sentence, source, yes }) => ({ says: yes ? right : wrong, yes, right, sentence, source, vote: null }));
+}
+
+const PRAISE = /^(?:(?:(?:good|nice|great|excellent|amazing|wonderful|perfect)\s+(?:idea|job|one|answer|work|try|thinking)|okay|ok|oh|ah|good|great|yes|yeah|yep|right|nice|excellent|very\s+good|well\s+done|perfect|wow|and|so|also|then|maybe|or|um+|uh+|alright|all\s+right|exactly|cool|fantastic|wonderful|interesting|that['’]?s\s+(?:right|good|great|true))[\s,.!]+)+/i;
+const SUBJECT = '(?:i|we|you|he|she|they|somebody|someone|everybody|\\p{Lu}\\p{Ll}+)';
+// What comes before the thing itself: "She said a comic book", "There is a lamp", "You would buy candy", "What about shoes?"
+const LEAD = new RegExp(`^(?:${SUBJECT}\\s+(?:all\\s+|also\\s+|just\\s+|really\\s+)?(?:(?:can|could|would|will|did|might|heard?)\\s+)?(?:sa(?:y|ys|id|w)|sees?|heard|likes?|loves?|has|have|had|wants?|wanted|needs?|lost|buy|buys|bought|chose|chooses?|picks?|picked|think(?:s)?\\s+of|thought\\s+of)(?:\\s+that)?\\s+|there(?:\\s+(?:is|are|was|were)|['’]s)\\s+|(?:what|how)\\s+about\\s+|(?:it|this|that)(?:\\s+(?:is|was|could\\s+be|might\\s+be)|['’]s)\\s+(?=an?\\s)|(?:another\\s+(?:one|idea)\\s+is|like|such\\s+as|for\\s+example)\\s+)`, 'iu');
+const TAIL = /[\s,]+(?:is\s+(?:also\s+)?(?:an?\s+)?(?:very\s+|really\s+)?(?:good|nice|great|interesting|cool|fun|funny)(?:\s+(?:one|idea|answer|example))?|too|as\s+well|nice|good|great|okay|right|yes|yeah)$/i;
+const ABOUT_CLASS = /\b(?:minutes?|seconds?|turn|questions?|answers?|points?|page|homework|everyone|everybody|class|partners?|volunteers?|groups?|bathroom|toilet|tired|sleepy|down|away|please|quiet|your|hands?|idea|ideas|problem|number|time|look|listen|read|write|sit|stop|open|close|tell|talk|think|know|next|wait|ready|finished|done|you|i|we|me|us|what|who|why|when|where|how|which|is|are|was|were|do|does|did|can|not|don['’]?t|let['’]?s|it|this|that|these|those)\b/i;
+const TALK = /^(?:(?:come|go|hurry|raise|stand|hands?|put|take|keep|try|ask|anyone|anybody|somebody|someone|no|not|in|on|at|from|to|with|almost|guys|louder|slower|faster|slowly|again|more|speak|excellent|amazing|morning|afternoon|hello|hi|bye|he|she|they|him|them|one|two|three|careful|calm|shh+|hmm+|hey|sorry|of\s+course|really|sure|true|false|correct|wrong|silence|both|nobody|nothing|everything|something|anything)\b|(?:\w+\s+)?(?:work|try|thinking|guys|boys|girls|more)$)/i;
+const COLOURS = /\b(red|blue|green|yellow|black|white|pink|brown|orange|purple|grey|gray|gold|silver)\s+and\s+(?=(?:red|blue|green|yellow|black|white|pink|brown|orange|purple|grey|gray|gold|silver)\b)/gi;
+/** What students named, when the teacher repeats it: "Comic book. Yes, and a lamp, good." Null if something in it is about anything else. */
+export function readNamed(text) {
+  if (isManaging(text)) return null;
+  const found = [];
+  for (const sentence of text.replace(/\bMr\.|\bMrs\./g, '').split(/(?<=[.!?])\s+/)) {
+    const whole = sentence.trim().replace(/^["“'‘]+|["”'’.,!?\s]+$/g, ''), bare = `${whole} `.replace(PRAISE, '').trim();
+    if (!bare || /^(?:what|who)\s+else$|^anything\s+else$|^(?:good|great|nice|very\s+good|yes|yeah|okay|ok|right|excellent|perfect|interesting|maybe|so|well\s+done|(?:good|nice|great)\s+(?:idea|job|one|answer)|thank\s+you|thanks)$/i.test(bare)) continue; // only praise
+    // "Good, Minsu." A capital letter after praise is a name.
+    if (bare !== whole && /^\p{Lu}\p{Ll}+$/u.test(bare) && /,\s*\p{Lu}/u.test(whole)) continue;
+    if (/^\p{L}+\?\s*$/u.test(sentence.trim())) return null; // "Jimin?"
+    const led = bare.replace(LEAD, ''), named = led.replace(TAIL, '').trim();
+    if (/\?\s*$/.test(sentence) && !/^(?:what|how)\s+about\s/i.test(bare) && led === bare && bare.split(/\s+/).length > 2) return null;
+    const items = named.replace(COLOURS, '$1 & ').split(/\s*,\s*(?:and\s+|or\s+)?|\s+(?:and|or)\s+(?:also\s+)?/i).map((one) => one.replace(/^(?:and|or|the|an?|some|also|maybe|his|her|their|my|old)\s+(?=\S)/i, '').replace(' & ', ' and ').trim()).filter(Boolean);
+    if (!items.length || TALK.test(named) || /^(?:good|excellent|great)\s+(?:work|morning|afternoon|try|thinking)/i.test(whole) || items.some((one) => one.replace(/ and /, ' ').split(/\s+/).length > 3 + / and /.test(one) || ABOUT_CLASS.test(one) || !/^[\p{L}\d][\p{L}\d'’ -]*$/u.test(one))) return null;
+    found.push(...items);
+  }
+  return found.length && found.length < 9 ? found : null;
 }

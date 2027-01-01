@@ -1,7 +1,7 @@
-// "Break up photosynthesis": a long word in its syllables, each said aloud, what its parts mean, and then the whole word again.
+// "Break up photosynthesis": a long word in its syllables, which light up one after another, and what its parts mean.
+// Nothing is said aloud: the teacher says it, and the class repeats.
 
 import { only } from './activity-talk.mjs';
-import { bestVoice } from './reader.mjs';
 import { guessSyllables, meaningParts } from './word-parts.mjs';
 
 const make = (tag, props = {}, ...children) => { const element = Object.assign(document.createElement(tag), props); element.append(...children.filter((one) => one != null)); return element; };
@@ -37,61 +37,33 @@ export function readBreak(text) {
   }
   return null;
 }
-const AGAIN = only('(?:say|read|play|do)\\s+(?:it|that|the\\s+(?:word|parts|syllables))(?:\\s+(?:again|once\\s+more|one\\s+more\\s+time|slowly|slower|more\\s+slowly)){0,2}|once\\s+more|one\\s+more\\s+time|again|slower|more\\s+slowly');
-const ENOUGH = only('stop(?:\\s+(?:it|that|talking))?|(?:be\\s+)?quiet|that[\'’]?s\\s+enough|enough');
+const AGAIN = only('(?:say|read|show|play|do)\\s+(?:it|that|the\\s+(?:word|parts|syllables))(?:\\s+(?:again|once\\s+more|one\\s+more\\s+time|slowly|slower|more\\s+slowly)){0,2}|once\\s+more|one\\s+more\\s+time|again|slower|more\\s+slowly');
 const SLOWER = /\bslow/i;
 
 /**
- * @param {{desktop: object, find(word: string): Promise<string | null>, last(): string | null, justNow(): boolean, isWish(text: string): boolean, meaning(word: string): Promise<string>,
- *   show(content: HTMLElement[], word: string): void, isShown(): boolean, onTalk(on: boolean): void, synth?: () => SpeechSynthesis}} app
+ * @param {{desktop: object, find(word: string): Promise<string | null>, last(): string | null, justNow(): boolean, meaning(word: string): Promise<string>,
+ *   show(content: HTMLElement[], word: string): void, isShown(): boolean}} app
  *   `find`: the word on the page that sounds like this one. `show` puts it on the card.
  */
-export function createWordBreaker({ desktop, find, last, justNow, isWish, meaning, show, isShown, onTalk, synth = () => window.speechSynthesis }) {
-  let run = 0, now = null, slow = false, playing = false, ended = 0;
+export function createWordBreaker({ desktop, find, last, justNow, meaning, show, isShown }) {
+  let run = 0, now = null;
   const wait = (time) => new Promise((resolve) => setTimeout(resolve, time));
 
-  async function voiceNow() {
-    if (!synth()) return null;
-    if (!synth().getVoices().length) await Promise.race([new Promise((resolve) => synth().addEventListener?.('voiceschanged', resolve, { once: true })), wait(1500)]);
-    return bestVoice(synth().getVoices());
-  }
-  /** Says something, and is done when it is over. */
-  const say = (text, voice, rate) => new Promise((resolve) => {
-    const words = new SpeechSynthesisUtterance(text);
-    Object.assign(words, { voice, lang: 'en-US', rate, onend: resolve, onerror: resolve });
-    synth().speak(words);
-    setTimeout(resolve, 2500 + text.length * 200 / rate); // now and then Windows never says that it has ended
-  });
-
-  /** Each part lights up while it is said, and then they come together. */
-  async function play() {
-    const my = ++run, { row, word, sounds, strong } = now;
-    const on = () => my === run && isShown() && row.isConnected;
-    synth()?.cancel();
+  /** Each part lights up, slowly enough to say it, and then they come together. */
+  async function play(slow = false) {
+    const my = ++run, { row } = now, on = () => my === run && isShown() && row.isConnected;
     row.classList.remove('whole');
-    const voice = await voiceNow();
-    if (!on()) return;
-    if (voice) { playing = true; onTalk(true); }
-    try {
-      await wait(500);
-      for (const [i, tile] of [...row.children].entries()) {
-        if (!on()) return;
-        tile.classList.add('now');
-        if (voice && sounds) await say(sounds[i], voice, slow ? 0.55 : 0.75); else await wait(700);
-        await wait(i === strong ? 260 : 180);
-        tile.classList.remove('now');
-      }
+    for (const tile of row.children) tile.classList.remove('now');
+    await wait(500);
+    for (const tile of row.children) {
       if (!on()) return;
-      row.classList.add('whole');
-      await wait(450);
-      if (voice && on()) await say(word, voice, slow ? 0.65 : 0.85);
-    } finally {
-      for (const tile of row.children) tile.classList.remove('now');
-      if (my === run) { slow = false; if (voice) quiet(); }
+      tile.classList.add('now');
+      await wait(slow ? 1500 : 800);
+      tile.classList.remove('now');
     }
+    if (on()) row.classList.add('whole');
   }
-  const quiet = () => { if (!playing) return; playing = false; ended = Date.now(); onTalk(false); };
-  function stop() { if (!now) return; run += 1; synth()?.cancel(); quiet(); now = null; }
+  function stop() { run += 1; now = null; }
 
   async function open(said) {
     const my = ++run;
@@ -100,37 +72,27 @@ export function createWordBreaker({ desktop, find, last, justNow, isWish, meanin
     word = word.toLowerCase().replace(/[’]/g, "'").replace(/'s$/, '');
     let found = await desktop.words.syllables(word);
     if (!found) { const near = await find(word); if (near) { word = near.toLowerCase(); found = await desktop.words.syllables(word); } }
-    const [senses] = found ? [[1]] : await desktop.words.lookAll([[word]]);
-    if (my !== run) return { done: true, message: '' };
-    // One syllable, or a word that is on no list.
-    const guess = found ? null : guessSyllables(word), parts = found?.parts ?? guess;
-    const row = make('div', { className: 'word-syllables' }, ...parts.map((part, i) => make('span', { textContent: part, className: i === found?.strong && parts.length > 1 ? 'strong' : '' })));
+    const parts = found?.parts ?? guessSyllables(word); // a word that is on no list
     const pieces = await meaningParts(word, (list) => desktop.words.lookAll(list.map((one) => [one]))).catch(() => null);
     if (my !== run) return { done: true, message: '' };
+    const row = make('div', { className: 'word-syllables' }, ...parts.map((part, i) => make('span', { textContent: part, className: i === found?.strong && parts.length > 1 ? 'strong' : '' })));
     const table = pieces && make('div', { className: 'word-pieces' }, ...pieces.map(({ text, means }) => make('div', { className: means ? '' : 'middle' }, make('b', { textContent: text }), make('span', { textContent: means }))));
     const tells = make('p', { className: 'word-means' });
-    synth()?.cancel();
     show([row, table, tells].filter(Boolean), word);
-    now = { word, row, sounds: found?.sounds ?? (parts.length === 1 ? [word] : null), strong: found?.strong ?? -1 };
+    now = { row };
     meaning(word).then((text) => { tells.textContent = text; }).catch(() => {});
     play();
-    const count = `${parts.length} syllable${parts.length === 1 ? '' : 's'}`;
-    return { done: true, message: found || senses?.length && parts.length === 1 ? `“${word}” has ${count}. Say “say it again” to hear it once more.` : `“${word}” is not on my list, so this is a guess.` };
+    return { done: true, message: found ? `“${word}” has ${parts.length} syllable${parts.length === 1 ? '' : 's'}. Say “show it again” to see them light up once more.` : `“${word}” is not on my list, so this is a guess.` };
   }
-  const again = (text = '') => { slow = SLOWER.test(text); play(); return { done: true, message: 'Once more.' }; };
-
+  const again = (text = '') => { play(SLOWER.test(text)); return { done: true, message: 'Once more.' }; };
   const wished = (text) => { const one = readBreak(text); return one && (!one.loose || (now && isShown()) || justNow()) ? one : null; };
+
   return {
     open, stop, again,
-    /** Whether what is heard now may be its own voice. */
-    get talking() { return playing || Date.now() - ended < 2500; },
-    /** Its own voice, coming back through the microphone: anything but a wish while it speaks, and the word itself just after. */
-    isOwn: (text) => (playing ? !AGAIN.test(text) && !ENOUGH.test(text) && !/\b(?:stop|close|next)\b/i.test(text) && !isWish(text) : Boolean(now) && text.split(/\s+/).length < 4 && text.toLowerCase().includes(now.word)),
-    wants: (text) => Boolean(wished(text) || (playing && ENOUGH.test(text)) || (now && isShown() && AGAIN.test(text))),
+    wants: (text) => Boolean(wished(text) || (now && isShown() && AGAIN.test(text))),
     /** Tries some words as something for this. Null if they are not. */
     async take(text) {
       if (now && isShown() && AGAIN.test(text)) return again(text);
-      if (playing && ENOUGH.test(text)) { run += 1; synth()?.cancel(); for (const tile of now.row.children) tile.classList.remove('now'); now.row.classList.add('whole'); slow = false; quiet(); return { done: true, message: 'Stopped.' }; }
       const wish = wished(text);
       return wish && (wish.word || last()) ? open(wish.word) : null;
     },

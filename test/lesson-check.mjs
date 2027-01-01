@@ -57,7 +57,7 @@ const LESSON = [
   '6. Explaining an example, then using it for questions',
   ['Let me explain the homework.', null], ['Let me show you something funny.', null],
   ['Let me explain. Highlight the first sentence.', /highlighted/i],
-  ['Let me explain the life cycle of a frog.', /^Listening to your explanation/],
+  ['Let me explain the life cycle of a frog.', /^Drawing a cycle/],
   ['First the frog drinks the water.', 'drawn'], ['Undo.', /^Undid/], ['First the frog lays its eggs in the water.', 'drawn'], ['Then the eggs hatch into tadpoles.', 'drawn'], ['Minsu, please sit down now.', null], ['Undo.', /^Undid/], ['Then the eggs hatch into tiny tadpoles.', 'drawn'], ['Next, they grow legs.', 'drawn'],
   ['Finally, it becomes an adult frog, and the whole thing starts again.', 'drawn'],
   ["That's it.", /^Finished the drawing/, async () => { assert.equal(await t.page.inputValue('#board-kind'), 'cycle'); assert.equal((await boxes()).length, 4); }],

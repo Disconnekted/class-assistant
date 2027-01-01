@@ -1,7 +1,7 @@
 {
-  "version": "0.34.0",
+  "version": "0.35.0",
   "needs": 1,
-  "notes": "Warm up before a passage: picture and question, three new words, the kind of text, and guesses to check after reading. Break up long words into syllables that are said aloud. Better questions about a passage.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.34.0.update",
-  "sha256": "b986debfbd69c7404c5a48afdd9b5e7289a41499fd4054d100b8a537ab710787"
+  "notes": "Say what you explain, such as the life cycle of a frog, and the right kind of drawing appears at once. Change it with words like I want a timeline. The warm-up uses your book's own questions and key words, with photos and colour. Every idea you repeat is written down. Breaking up a word is silent.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.35.0.update",
+  "sha256": "f92cb6d1f629e79e2e5076ddbe08d151777dd576b976fcb2ef2bbbe33111dfb0"
 }

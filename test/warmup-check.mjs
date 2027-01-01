@@ -27,7 +27,7 @@ const check = (name) => console.log(`  ok    ${name}`);
 const chips = () => page.locator('.warm-ideas button').allTextContents();
 
 await pretend({
-  warmup: { about: 'a lost kite', see: 'kite', asks: ['Have you ever lost a toy outside?', 'How do you feel when you lose something?'], kind: 'story' },
+  warmup: { about: 'a lost kite', see: ['kite', 'wind', 'park'], asks: ['Have you ever lost a toy outside?', 'How do you feel when you lose something?'], kind: 'story' },
   guess: { pairs: [
     { right: 'Mina waited for a windy day.', wrong: 'Mina waited for a rainy day.' },
     { right: 'The kite flew over the river.', wrong: 'The kite never flew over the river.' },
@@ -180,6 +180,30 @@ await t.hear('Next.');
 assert.equal(await open(), false);
 await t.hear('Check our guesses.');
 check('without the AI model');
+
+// A book that prints its own warm-up questions and key words on the page before.
+await pretend({ warmup: { about: 'pets', see: ['dog', 'cat', 'ball'], asks: ['Have you ever fed an animal?'], kind: 'opinion', words: ['active'] }, guess: null });
+await page.reload();
+await page.waitForSelector('#welcome');
+const preread = path.join(out, 'Preread.pdf');
+await printFile(t.app, path.join(root, 'tools', 'preread.html'), preread);
+await t.openFile(preread);
+await t.hear('Warm up.');
+await page.waitForFunction(() => document.querySelectorAll('.warm-tiles figure').length === 3, null, { timeout: 15000 });
+assert.match(await text('warm-body'), /from page 1.*Do you have a pet at home/);
+for (const said of ['Comic book.', 'He said toys.', 'Okay, sit down.']) await t.hear(said);
+assert.deepEqual(await chips(), ['Comic book', 'Toys']);
+await t.hear('Next.');
+assert.deepEqual(await page.locator('.warm-words b').allTextContents(), ['loyal', 'train', 'exercise', 'independent']);
+await t.hear('Show the meaning.');
+await page.waitForTimeout(400);
+assert.match(await page.textContent('.warm-words .shown'), /always a true friend to somebody.*loyal/);
+assert.ok(await page.evaluate(() => { const body = document.querySelector('#warm-body'); return body.scrollHeight <= body.clientHeight + 1; }), 'everything fits');
+await t.shot('warm-book-words');
+await t.hear('Show all the meanings.');
+assert.equal(await t.count('.warm-words .shown'), 4);
+await t.hear('Stop the warm-up.');
+check('the questions and key words of the book itself');
 
 assert.deepEqual(errors, []);
 await t.app.close();

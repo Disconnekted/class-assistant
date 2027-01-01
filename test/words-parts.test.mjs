@@ -19,9 +19,9 @@ test('a wish to break up a word, and nothing like it', () => {
 test('syllables, the strong one, and how each sounds', async () => {
   const cut = async (word) => (await syllablesOf(word))?.parts.join('-');
   for (const [word, parts] of Object.entries({ photosynthesis: 'pho-to-syn-the-sis', uncomfortable: 'un-com-fort-a-ble', explosion: 'ex-plo-sion', messengers: 'mes-sen-gers', education: 'ed-u-ca-tion', changes: 'chang-es', opened: 'o-pened', jumped: 'jumped', disagree: 'dis-a-gree', number: 'num-ber', needless: 'need-less', missing: 'miss-ing', frightened: 'fright-ened', hour: 'hour', over: 'o-ver', stopped: 'stopped', table: 'ta-ble', weather: 'weath-er', children: 'chil-dren' })) assert.equal(await cut(word), parts);
-  const { strong, sounds } = await syllablesOf('Photosynthesis');
+  const { strong, parts } = await syllablesOf('Photosynthesis');
   assert.equal(strong, 2);
-  assert.equal(sounds.length, 5);
+  assert.equal(parts.length, 5);
   for (const word of ['constructor', '__proto__', 'toString']) assert.ok((await syllablesOf(word)) === null || word === 'constructor');
   assert.equal(await syllablesOf('qwrtz'), null);
 });

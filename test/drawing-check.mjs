@@ -91,6 +91,43 @@ const sideOf = (words) => t.page.locator('#board .box', { hasText: words }).firs
 assert.equal(await sideOf(/walk slowly/i), await sideOf(/bumpy/i));
 check('after a change by hand, a new fact goes under the right heading');
 await t.hear("That's it.");
+// The topic says which drawing fits, also after a pause.
+const kindNow = () => t.page.inputValue('#board-kind');
+for (const [kind, ...talk] of [['cycle', 'Let me explain the life cycle of a frog.'], ['cycle', 'Let me explain.', 'This is the life cycle of a butterfly.'], ['timeline', 'Let me explain the history of trains.'], ['cycle', 'Let me explain.', "It's a cycle."]]) {
+  for (const said of talk) await t.hear(said);
+  assert.equal(await kindNow(), kind, talk.join(' '));
+  await t.hear('The seeds grow in the soil.');
+  await t.hear('The plant makes new seeds.');
+  assert.equal(await kindNow(), kind, 'it stays that kind');
+  assert.ok(await t.count('#board .box') >= 2);
+  await t.hear("That's it.");
+}
+await t.hear('I want a mind map.');
+assert.equal(await kindNow(), 'map');
+await t.hear('Change the type to cycle.');
+assert.equal(await kindNow(), 'cycle');
+// The branches come back with the mind map.
+await t.hear('Brainstorm about frogs.');
+for (const said of ['Habitat.', 'Go to habitat.', 'Ponds.']) await t.hear(said);
+await t.hear("That's it.");
+await t.hear('I want a cycle.');
+await t.hear('The comparison.');
+assert.equal(await kindNow(), 'cycle', 'a heading that is read aloud changes nothing');
+await t.hear('I want a mind map.');
+assert.match(await t.hear('Show only habitat.') ?? await t.page.textContent('#message'), /Habitat/);
+assert.equal(await t.count('#board .box'), 2);
+// Another topic before anything was explained, and another kind in the middle of it.
+await t.hear('Let me explain the life cycle of a frog.');
+await t.hear('Let me explain the history of Korea.');
+assert.equal(await kindNow(), 'timeline');
+await t.hear('People lived in small villages.');
+await t.hear('In 1443 King Sejong made Hangul.');
+assert.equal(await t.count('#board .box'), 2);
+await t.hear('Let me explain with a flow chart.');
+assert.equal(await kindNow(), 'steps');
+assert.equal(await t.count('#board .box'), 2, 'the same drawing');
+await t.hear("That's it.");
+
 await t.app.close();
 assert.deepEqual(errors, []);
 console.log('Passed');

@@ -5,12 +5,14 @@ export const TESTING = true;
 
 /** `say` is spoken (or put in the box with a tap), `see` is what should happen. An `id` never changes: the answers hang on it. */
 export const TESTS = [
-  { title: 'New: before reading, and long words', items: [
-    { id: 'warm', say: 'Warm up', see: 'The page is covered. A picture and a question about your students’ own lives appear. Say “Next” to go on, and “Now read” to begin the passage.' },
-    { id: 'warm-ideas', do: 'During the first step, repeat what a student says, such as “Good, a red kite”', see: 'It appears on the screen as a yellow note. “Undo” takes the last one away.' },
-    { id: 'warm-words', do: 'Look at the three new words and the kind of text', see: 'The words are worth teaching, the meanings are easy, and the kind of text is right.' },
+  { title: 'Changed after your last answers', items: [
+    { id: 'type-topic', do: 'Say “Let me explain the life cycle of a frog”, then “The frog lays eggs”, “The eggs become tadpoles” and so on', see: 'A cycle from the first words, with no need to name the type. It also works when you pause after “Let me explain”. “The history of …” gives a timeline.' },
+    { id: 'type-change', do: 'While a drawing is open, say “I want a timeline” or “It’s a cycle”', see: 'The same ideas in the other kind of drawing.' },
+    { id: 'warm-page', say: 'Warm up', see: 'Colour and photos of what the passage is about, and the warm-up questions that your book prints (it says from which page). Say “Next” to go on, and “Now read” to begin the passage.' },
+    { id: 'warm-ideas-2', do: 'During the first step, repeat what students say, such as “Comic book” or “Good, a red kite”', see: 'Every one appears on the screen as a yellow note. “Undo” takes the last one away.' },
+    { id: 'warm-words-2', do: 'In the warm-up, say “Next” after the questions. “Show the meaning” opens one word, “Show all the meanings” all of them', see: 'The key words that your book lists, each with its meaning and the words around it in the passage.' },
     { id: 'warm-check', say: 'Check our guesses', see: 'After reading: each sentence you guessed about, the answer, and its place on the page.' },
-    { id: 'break', say: 'Break up photosynthesis', see: 'Its syllables light up while a voice says each one, and then the whole word. Below, what its parts mean.' },
+    { id: 'break-2', say: 'Break up photosynthesis', see: 'Its syllables light up one after the other, without a voice. “Show it again” repeats it. Below, what its parts mean.' },
     { id: 'questions', say: 'Everybody answers', see: 'The questions are clear, and only one answer is right.' },
   ] },
   { title: 'Fixed after your last try', items: [

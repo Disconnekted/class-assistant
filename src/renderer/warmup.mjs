@@ -2,13 +2,15 @@
 // The page is covered meanwhile, so that nobody reads ahead, and nothing shows what the passage says until it has been read.
 
 import { mix } from './activity-talk.mjs';
+import { thingsIn, wordInPassage } from './page-warmup.mjs';
 import { cluesIn, settleType, typeChoices, TYPES } from './text-type.mjs';
 import { checkOpeners, checkPairs, guessesFrom, openerStarter, readWarmTalk, readWarmUp } from './warmup-talk.mjs';
 
 const make = (tag, props = {}, ...children) => { const element = Object.assign(document.createElement(tag), props); element.append(...children.filter((one) => one != null)); return element; };
-const WORDS = 3;
+const WORDS = 3, PRINTED = 6, TILES = 3;
 const LONG = 5 * 60000; // longer than this takes time from the reading
 const OVER = 5 * 60000, OLD = 30 * 60000; // after that the next "warm up" is for another class, or another lesson
+const SEEN_AS = [[/^(?:video|computer|online)\s+games?$|^gam(?:es|ing)$/i, 'game controller']]; // what has no photo of its own
 const SAYINGS = /^\W*(?:read\s+(?:the|this|that|your|number)\b.*|go\s+ahead|all\s?right|(?:that[’']?s\s+|it[’']?s\s+)?(?:very|really|so|how)\s+(?:interesting|good|nice|funny|cool|true|exciting|lovely)|(?:good|nice|great|interesting)\s+(?:idea|ideas|answer|one|job|try|point|question))\W*$/i; // not something that a student thought of
 const NAMES = { know: 'What do you know?', words: 'New words', type: 'What kind of text is it?', guess: 'Guess before you read' };
 
@@ -20,12 +22,12 @@ export const asQuestion = ({ says, yes, right, sentence, source, vote }) => ({
 
 /**
  * @param {{$: Function, desktop: object, say: Function, warn: Function,
- *   passage(): Promise<{key: string, page: number, title: string, text: string, doc: object, sentences: {text: string}[], still(): boolean} | {message: string}>,
+ *   passage(): Promise<{key: string, page: number, title: string, text: string, doc: object, sentences: {text: string}[], still(): boolean, printed: {page: number, asks: string[], words: {word, meaning, noun}[]}, pictures(): Promise<string[]>} | {message: string}>,
  *   begin(title: string, text: string): Promise<{about, see, asks, kind} | null>, pairs(title: string, text: string): Promise<{pairs: {right, wrong}[], known: Map} | null>,
  *   words(warm: {page: number, doc: object}, named: string[]): AsyncGenerator<{word: string, meaning: string}>, picture(text: string): string | null, ideasIn(text: string): string[] | null,
- *   pdf(): string, go(page: number): void, check(items: object[]): void, busy(): boolean, onOpen(): void}} app
+ *   pdf(): string, go(page: number): void, check(items: object[]): void, busy(): boolean, learn(words: object[]): void, onOpen(): void}} app
  */
-export function createWarmUp({ $, desktop, say, warn, passage, begin, pairs, words, picture, ideasIn, pdf, go, check, busy, onOpen }) {
+export function createWarmUp({ $, desktop, say, warn, passage, begin, pairs, words, picture, ideasIn, pdf, go, check, busy, learn, onOpen }) {
   const box = $('warmup'), viewer = $('viewer');
   const known = new Map(); // {[PDF and page]: a warm-up}, until the app is closed
   const lastRead = new Map(); // {[PDF]: its newest warm-up}
@@ -56,18 +58,21 @@ export function createWarmUp({ $, desktop, say, warn, passage, begin, pairs, wor
   const draws = {
     know() {
       const ask = now.asks[now.ask % Math.max(1, now.asks.length)];
-      const side = now.photo ? make('figure', {}, make('img', { src: now.photo.picture, alt: now.photo.title })) : now.symbol ? make('figure', { className: 'drawn' }, symbol(now.symbol)) : null;
+      const side = now.tiles.length ? make('div', { className: 'warm-tiles' }, ...now.tiles.map(({ src, name, symbol: mark }) => make('figure', { className: src ? '' : 'drawn' }, src ? make('img', { src, alt: name }) : symbol(mark), name ? make('figcaption', { textContent: name }) : null))) : null;
       return [make('div', { className: side ? 'warm-know' : 'warm-know alone' }, side, make('div', {},
-        now.title ? make('p', { className: 'warm-title', textContent: now.title }) : null,
+        now.title ? make('p', { className: 'warm-title', textContent: now.printed.asks.includes(ask) && !now.again ? `${now.title} · from page ${now.printed.page}` : now.title }) : null,
         make('h2', { textContent: now.again ? 'What did we think before? What is new to you now?' : ask ?? (now.title ? 'Look at the title. What do you think of?' : 'What do you think this passage is about?') }),
         now.again ? null : make('p', { className: 'warm-start', textContent: `You can start like this: “${ask ? openerStarter(ask) : now.title ? 'I think of …' : 'I think it is about …'}”` }),
         chips(now.ideas)))];
     },
     words() {
       if (!now.words.length) return [make('h2', { textContent: 'Choosing a few words…' })];
-      return [make('h2', { textContent: 'What do you think these words mean?' }), make('div', { className: 'warm-words' }, ...now.words.map((one) => {
-        const card = make('button', { className: one.shown ? 'shown' : '' }, symbol(one.symbol) ?? '', make('b', { textContent: one.word }), make('span', { textContent: one.shown ? one.meaning : '?' }));
-        card.onclick = () => { one.shown = true; draw(); };
+      const from = now.printed.words.length ? `The key words on page ${now.printed.wordsPage}` : `You will meet these words in ${now.title ? `“${now.title}”` : 'the passage'}`;
+      return [make('p', { className: 'warm-title', textContent: from }), make('h2', { textContent: 'What do you think these words mean?' }), make('div', { className: now.words.length > 3 ? 'warm-words many' : 'warm-words' }, ...now.words.map((one) => {
+        // Once the meaning is shown, the words around it in the passage show what it has to do with it.
+        const place = one.shown && one.place && (now.words.length <= WORDS || one === now.latest) ? make('i', {}, '“', one.place.before, make('mark', { textContent: one.place.word }), one.place.after, '”') : null;
+        const card = make('button', { className: one.shown ? 'shown' : '' }, one.photo ? make('img', { src: one.photo, alt: '' }) : symbol(one.symbol) ?? '', make('b', { textContent: one.word }), make('span', { textContent: one.shown ? one.meaning : '?' }), place);
+        card.onclick = () => { one.shown = true; now.latest = one; draw(); };
         return card;
       }))];
     },
@@ -106,7 +111,7 @@ export function createWarmUp({ $, desktop, say, warn, passage, begin, pairs, wor
     const steps = stepsOf(now), at = steps.indexOf(step());
     $('warm-label').textContent = now.again ? 'Our ideas' : `Warm-up ${at + 1} of ${steps.length} · ${NAMES[step()]}`;
     const body = $('warm-body');
-    body.dataset.step = step();
+    body.dataset.step = box.dataset.step = step();
     body.classList.toggle('fresh', drawn !== `${now.key} ${step()}`); // comes in once, not with each idea
     drawn = `${now.key} ${step()}`;
     body.replaceChildren(...draws[step()]().filter(Boolean));
@@ -138,6 +143,34 @@ export function createWarmUp({ $, desktop, say, warn, passage, begin, pairs, wor
     document.body.classList.remove('warming');
   }
 
+  /** Real pictures: first those that the book has here, then photos of what the passage is about. Until a photo is there, a small drawing. */
+  function look(warm, still, topics) {
+    const last = (text) => text.toLowerCase().split(/\s+/).at(-1).replace(/(?:es|s)$/, '');
+    warm.topics = [...new Set([...(warm.topics ?? []), ...topics])];
+    warm.looking = Promise.resolve(warm.looking).then(async () => {
+      const refresh = () => { if (now === warm && !warm.again) draw(); };
+      if (!warm.pictured) { warm.tiles = (await warm.pictures().catch(() => [])).slice(0, TILES).map((src) => ({ src, name: '' })); if (!still()) return; warm.pictured = true; refresh(); }
+      for (const topic of topics) {
+        if (!still() || warm.tiles.length >= TILES) return;
+        if (warm.tiles.some(({ name }) => name && last(name) === last(topic))) continue;
+        const tile = { name: topic, symbol: picture(topic) };
+        if (tile.symbol) { warm.tiles.push(tile); refresh(); }
+        const photo = await desktop.photo(SEEN_AS.find(([pattern]) => pattern.test(topic))?.[1] ?? topic).catch(() => null);
+        if (!photo?.picture) continue;
+        tile.src = photo.picture;
+        if (!tile.symbol) warm.tiles.push(tile);
+        refresh();
+      }
+    }).catch(console.warn);
+    return warm.looking;
+  }
+  /** One of the words. Only a thing gets a picture: to train a dog has nothing to do with a railway. */
+  function add(warm, { word, meaning, noun }, still) {
+    const thing = noun ?? new RegExp(`\\b(?:an?|the|this|these|those|some|many|its|their|his|her)\\s+${word}`, 'i').test(warm.text);
+    const one = { word, meaning, symbol: noun === false ? null : picture(word), place: wordInPassage(word, warm.sentences.map(({ text }) => text)), shown: false };
+    warm.words.push(one);
+    if (thing) desktop.photoTopic(word).then((fits) => (fits === 'fine' && still() ? desktop.photo(word) : null)).then((photo) => { if (photo?.picture) { one.photo = photo.picture; if (now === warm && !warm.again) draw(); } }).catch(() => {});
+  }
   /** Gets everything ready, first what is shown first. The class can begin at once. */
   async function fill(warm) {
     const { still } = warm; // of this time: the PDF may be closed and opened again meanwhile
@@ -146,27 +179,19 @@ export function createWarmUp({ $, desktop, say, warn, passage, begin, pairs, wor
     const made = await begin(warm.title, warm.text).catch(() => null);
     if (!still()) return; // another PDF was opened: the rest is made when the class comes back
     warm.hasAi = Boolean(made);
-    warm.asks = checkOpeners(made?.asks, { title: warm.title, about: made?.about, text: warm.text });
+    warm.asks = [...warm.printed.asks, ...checkOpeners(made?.asks, { title: warm.title, about: made?.about, text: warm.text })];
     if (!warm.typeShown) { warm.type = settleType(made?.kind, warm.title, warm.text); warm.types = typeChoices(warm.type, mix); }
     if (!warm.asks.length && warm.title && !/\?\s*$/.test(warm.title) && warm.title.split(' ').length <= 5) warm.asks = [`What do you know about “${warm.title}”?`];
     refresh();
     // A name that the passage tells about, such as a place, is worth more than "rock".
     const about = String(made?.about ?? '').trim(), name = /^\p{Lu}/u.test(about) && warm.text.includes(about) && about;
-    const see = String(made?.see ?? '').trim();
-    warm.symbol = picture(see) ?? picture(warm.title);
-    refresh();
-    const looking = (async () => {
-      for (const topic of [name, see].filter(Boolean)) {
-        const photo = await desktop.photo(topic).catch(() => null);
-        if (photo?.picture) { warm.photo = photo; return refresh(); }
-      }
-    })();
+    const looking = look(warm, still, [name, ...[made?.see].flat().map((one) => String(one ?? '').trim()), ...(made ? [] : [warm.title])].filter(Boolean));
     // With the AI model now on, better ones may take their place, unless the class has seen them.
-    if (made && !warm.words.some(({ shown }) => shown)) Object.assign(warm, { words: [], wordsDone: false });
+    if (made && !warm.printed.words.length && !warm.words.some(({ shown }) => shown)) Object.assign(warm, { words: [], wordsDone: false });
     if (!warm.wordsDone) for await (const { word, meaning } of words(warm, Array.isArray(made?.words) ? made.words : [])) {
       if (!still()) return;
       if (!meaning || warm.words.some((one) => one.word === word)) continue;
-      warm.words.push({ word, meaning, symbol: picture(word), shown: false });
+      add(warm, { word, meaning, noun: null }, still);
       refresh();
       if (warm.words.length === WORDS) break;
     }
@@ -177,7 +202,9 @@ export function createWarmUp({ $, desktop, say, warn, passage, begin, pairs, wor
     if (!warm.guesses.length) {
       const found = await pairs(warm.title, warm.text).catch(() => null);
       if (!still()) return;
-      warm.guesses = guessesFrom(checkPairs(found?.pairs, texts, found?.known).slice(0, 3));
+      // Not about a sentence that stood beside a word already.
+      const told = new Set(warm.words.map(({ place }) => place?.sentence)), good = checkPairs(found?.pairs, texts, found?.known);
+      warm.guesses = guessesFrom([...good.filter((one) => !told.has(texts[one.sentence])), ...good.filter((one) => told.has(texts[one.sentence]))].slice(0, 3));
     }
     warm.pairsDone = true;
     refresh();
@@ -211,18 +238,22 @@ export function createWarmUp({ $, desktop, say, warn, passage, begin, pairs, wor
         // Read already, or long ago: this is another class, with ideas of its own.
         const fresh = Date.now() - (warm.readAt ?? Infinity) > OVER || Date.now() - warm.seen > OLD;
         if (fresh) Object.assign(warm, { step: 'know', ideas: [], hopes: [], typeShown: false, readAt: undefined, words: warm.words.map((one) => ({ ...one, shown: false })), guesses: warm.guesses.map((one) => ({ ...one, vote: null })) });
-        Object.assign(warm, { again: false, still: found.still, doc: found.doc });
+        Object.assign(warm, { again: false, still: found.still, doc: found.doc, pictures: found.pictures });
         lastRead.set(pdf(), warm);
         open(warm);
+        look(warm, warm.still, warm.topics ?? []); // photos that were not there yet when the PDF was closed
         prepare(warm);
         if (fresh) return { done: true, message: 'Here is a new warm-up.' };
         return { done: true, message: 'Here is the warm-up again.' }; }
-      warm = { ...found, step: 'know', asks: [], ask: 0, ideas: [], hopes: [], words: [], guesses: [], type: 'facts', types: [], typeShown: false };
+      warm = { ...found, step: 'know', asks: [], ask: 0, ideas: [], hopes: [], words: [], guesses: [], type: 'facts', types: [], typeShown: false, tiles: [] };
+      warm.asks = [...warm.printed.asks];
+      if (warm.printed.words.length) { for (const one of warm.printed.words.slice(0, PRINTED)) add(warm, one, warm.still); learn(warm.printed.words); warm.wordsDone = true; }
       warm.type = settleType(null, warm.title, warm.text);
       warm.types = typeChoices(warm.type, mix);
       known.set(found.key, warm);
       lastRead.set(pdf(), warm);
       open(warm);
+      look(warm, warm.still, thingsIn(warm.title));
       prepare(warm);
       return { done: true, message: 'Say “next” to go on, and “now read” to begin the passage. The ideas that you repeat appear on the screen.' };
     },
@@ -250,7 +281,7 @@ export function createWarmUp({ $, desktop, say, warn, passage, begin, pairs, wor
       return { done: true, message: `${typeShown ? `${TYPES[type].look} ` : 'Now read. '}${guesses.length ? 'After reading, say “check our guesses”.' : ''}`.trim() };
     },
     next() {
-      if (step() === 'words' && hidesMore()) { now.words.find(({ shown }) => !shown).shown = true; draw(); return { done: true, message: 'Here is what it means.' }; }
+      if (step() === 'words' && hidesMore()) { now.latest = now.words.find(({ shown }) => !shown); now.latest.shown = true; draw(); return { done: true, message: 'Here is what it means.' }; }
       if (step() === 'type' && hidesMore()) { now.typeShown = true; draw(); return { done: true, message: `${TYPES[now.type].name}.` }; }
       return actions.skip();
     },
@@ -299,7 +330,7 @@ export function createWarmUp({ $, desktop, say, warn, passage, begin, pairs, wor
     async take(text) {
       const talk = now && readWarmTalk(text);
       if (talk?.do === 'asks') return { done: true, message: '' };
-      if (talk?.do === 'show') { if (hidesMore()) return actions.next(); } else if (talk?.do === 'take') {
+      if (talk?.do === 'all') { if (step() === 'words') { for (const one of now.words) one.shown = true; now.latest = null; draw(); return { done: true, message: 'Here are all the meanings.' }; } } else if (talk?.do === 'show') { if (hidesMore()) return actions.next(); } else if (talk?.do === 'take') {
         const list = listNow();
         if (list?.length) { list.pop(); draw(); return { done: true, message: 'Took it away.' }; }
         return { done: false, message: 'There is nothing to take away here.' };

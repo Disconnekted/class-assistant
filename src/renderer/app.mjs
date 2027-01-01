@@ -11,7 +11,9 @@ import { checkChoices, checkQuestions } from './questions.mjs';
 import { drawIcons } from './icons.mjs';
 import { createWordBreaker } from './word-break.mjs';
 import { asQuestion, createWarmUp } from './warmup.mjs';
-import { checkPairs, guessesFrom } from './warmup-talk.mjs';
+import { checkPairs, guessesFrom, readNamed } from './warmup-talk.mjs';
+import { isBefore, printedQuestions, printedWords, wordInPassage } from './page-warmup.mjs';
+import { picturesOn } from './page-pictures.mjs';
 import { pictureFor } from './picture-for.mjs';
 import { readIdea, sentenceIdeas } from './board-talk.mjs';
 import { createHelp, example, wantsHelp } from './help.mjs';
@@ -42,7 +44,7 @@ import { nameSides } from './layout.mjs';
 import { findParts, isExercise, isProse, nameSections, trimToWords } from './passage-parts.mjs';
 import { essayParts, nameParts, placeLast } from './essay.mjs';
 import { isStop } from './board-talk.mjs';
-import { loadPdf, Viewer } from './viewer.mjs';
+import { loadPdf, OPS, Viewer } from './viewer.mjs';
 import { define, findSynonyms, grammar, keyWords, rareWords, SMALL_WORDS } from './words.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -1942,11 +1944,10 @@ const listener = new Listener({
     $('level').style.setProperty('--loud', level.toFixed(2));
   },
   onSpeaking(yes) { if (yes) used(); },
-  onCaption(text, sure) { if (!current || reader.talking || breaker.talking) return; if (sure) screen.caption(text, true); // the class sees only what is surely the teacher's
+  onCaption(text, sure) { if (!current || reader.talking) return; if (sure) screen.caption(text, true); // the class sees only what is surely the teacher's
     if (!$('board').classList.contains('full')) follower.hear(text, false); },
   onHeard(heard) {
     // The microphone hears the reading voice too.
-    if (breaker.talking && breaker.isOwn(heard.text)) return;
     if (reader.talking) { if (reader.on && !reader.paused) { const did = reader.control(heard.text); if (did) say(did); return; } if (reader.isOwn(heard.text)) return; }
     if (heard.teacher === true && current) screen.caption(heard.text);
     if (heard.teacher && current && !$('board').classList.contains('full')) {
@@ -2125,7 +2126,7 @@ async function chooseWords({ read }, page) {
   const key = (await Promise.all(parts.map((part) => keyWords(read.text, part, meanings)))).flat().sort((x, y) => y.fit - x.fit);
   // The book may name its key words itself. After those come words that students may not know: no "walk" or "school".
   const nlp = await grammar(), whole = read.text.slice(read.pages[page - 1].start, read.pages[page - 1].end);
-  const named = (whole.match(KEY_WORDS)?.groups.list ?? '').split(/[,;•]/).map((word) => word.replace(/\s+/g, ' ').trim()).filter((word) => /^\p{L}[\p{L}' -]{1,30}$/u.test(word)).slice(0, PREPARED);
+  const named = (whole.match(KEY_WORDS)?.groups.list ?? '').split(/[,;•·∙・|/]/).map((word) => word.replace(/\s+/g, ' ').trim()).filter((word) => /^\p{L}[\p{L}' -]{1,30}$/u.test(word)).slice(0, PREPARED);
   const counts = await desktop.words.common(key.map((word) => word.forms));
   const others = [...rare, ...key.filter((word, i) => (counts[i] ?? 0) <= EASY)].map(({ start, end, forms }) => ({ word: read.text.slice(start, end).toLowerCase(), forms, start, end }));
   const chosen = [];
@@ -2599,18 +2600,16 @@ const breaker = createWordBreaker({
     return (await easyMeaning(word, start < 0 ? '' : sentenceOf(read, { start, end: start + word.length }))).meaning;
   },
   justNow: () => Boolean(askedWord) && Date.now() - askedAt < 60000,
-  isWish: (text) => isInstruction(text),
-  show(content, word) { askedWord = word; askedAt = Date.now(); reader.stop(); activities.own('How it is built, and how it is said', content, { again: () => breaker.again(), gone: () => breaker.stop() }); },
+  show(content, word) { askedWord = word; askedAt = Date.now(); reader.stop(); activities.own('How it is built', content, { again: () => breaker.again(), gone: () => breaker.stop() }); },
   isShown: () => activities.shows === 'word',
-  onTalk(on) { clearTimeout(talkOver); if (on) desktop.speech.reading(true); else talkOver = setTimeout(() => desktop.speech.reading(false), 2500); },
 });
 $('word-break').onclick = async () => { const { done, message } = await breaker.open(askedWord); if (message) (done ? say : warn)(message); };
 const warmup = createWarmUp({
   $, desktop, say, warn, pdf: () => current?.id ?? '', picture: (text) => pictureFor(text),
-  ideasIn: (text) => sentenceIdeas(text) ?? readIdea(text),
+  ideasIn: (text) => readNamed(text) ?? sentenceIdeas(text) ?? readIdea(text),
   onOpen() { activities.close(); board.leave(); reader.stop(); viewer.light(null); makeRoom(); },
   go: (page) => { if (viewer.pageInView() !== page) viewer.goTo(page); },
-  check: (items) => activities.ask('Check our guesses', items), busy: () => activities.isOpen,
+  check: (items) => activities.ask('Check our guesses', items), busy: () => activities.isOpen, learn: (words) => activities.meet(words.map(({ word, meaning }) => ({ word, meaning }))),
   /** The passage on this page, or on the next one: a unit often begins with a page of pictures and questions. */
   async passage() {
     const doc = current;
@@ -2624,8 +2623,18 @@ const warmup = createWarmUp({
     if (!page) return { message: "I couldn't find a passage on this page or the next one." };
     const parts = passageOf(read, page).filter(({ start, end }) => !isExercise(read.text.slice(start, end)));
     const heading = titleOf(read, read.pages[page - 1]), tidy = (text) => text.replace(/-\n(?=\p{Ll})/gu, '').replace(/\s+/g, ' ').trim();
-    const sentences = sentencesIn(read, parts).map((one) => ({ ...one, text: tidy(one.text) }));
-    return { key: `${doc.id} ${page}`, page, title: heading ? tidy(read.text.slice(heading.start, heading.end)) : '', doc, text: parts.map(({ start, end }) => tidy(read.text.slice(start, end))).join('\n'), sentences, still: () => doc === current };
+    // What the book has here to get ready comes first: its own questions, key words and pictures.
+    const whole = (number) => read.text.slice(read.pages[number - 1].start, read.pages[number - 1].end);
+    const near = [page - 1, page].filter((number) => number > 0 && !doc.unread.has(number) && (number === page || number === here || isBefore(whole(number))));
+    const asksOn = (number) => printedQuestions(number === page ? read.text.slice(read.pages[page - 1].start, parts[0]?.start) : whole(number));
+    const ready = prep.taught(page).length > 0; // the teacher chose words
+    const sentences = sentencesIn(read, parts).map((one) => ({ ...one, text: tidy(one.text) })), texts = sentences.map(({ text }) => text);
+    // The words of another unit are not in this passage.
+    const wordsOn = (number) => { const list = printedWords(whole(number)); return list.filter(({ word }) => wordInPassage(word, texts)).length * 3 >= list.length ? list : []; };
+    const askPage = near.find((number) => asksOn(number).length), wordsPage = ready ? undefined : near.find((number) => wordsOn(number).length);
+    const printed = { page: askPage, wordsPage, asks: askPage ? asksOn(askPage) : [], words: wordsPage ? wordsOn(wordsPage) : [] };
+    const pictures = async () => { const all = []; for (const number of near) { if (doc !== current) break; all.push(...await picturesOn(viewer.pages[number - 1].proxy, OPS)); } return all; };
+    return { key: `${doc.id} ${page}`, page, title: heading ? tidy(read.text.slice(heading.start, heading.end)) : '', doc, text: parts.map(({ start, end }) => tidy(read.text.slice(start, end))).join('\n'), sentences, printed, pictures, still: () => doc === current };
   },
   async begin(title, text) { warmAi(); await new Promise((resolve) => setTimeout(resolve, 50)); return await aiReady() ? askWarmUp(title, text) : null; },
   pairs: async (title, text) => (aiIsOn() ? withWords(await askPairs(title, text)) : null),

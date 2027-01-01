@@ -56,7 +56,7 @@ Say what the whole paragraph is about, not only its first or last detail. For a 
 
 const WARM = `You help a teacher warm up a class of children who are learning English, before they read a passage. The children have not read it yet.
 about: the thing the passage is about, in 1 to 4 words, as it stands after "What do you know about". Examples: "honeybees", "walking to school".
-see: one thing for a photo that shows what the passage is about, in 1 or 2 words, such as "bee". It must be something that can be seen.
+see: three different things for photos that show what the passage is about, each in 1 or 2 words, the most important one first. Examples: "bee", "flower" and "honey". Each is an everyday thing, animal, plant, food or place that can be seen, never a person, a feeling or an idea.
 asks: two easy questions that make the children think about that thing in their own life, of at most 14 words each. The first begins with "Have you ever" or "When do you". The second begins with "What do you think" or "How do you feel when". Each names the thing. They never tell what the passage says.
 Examples: honeybees: "Have you ever seen bees near a flower?" floods: "What do you think a river does after heavy rain?" a story about a lost dog: "How do you feel when you lose something?"
 words: three single words, copied from the passage, that these children may not know but need to understand it. Never an easy word such as "apple" or "school", and never a name.
@@ -135,7 +135,7 @@ const questionsSchema = object({ questions: { type: 'array', minItems: 1, maxIte
 
 const choicesSchema = object({ questions: { type: 'array', minItems: 1, maxItems: 4, items: object({ question: text(110), answer: text(60), wrong: { type: 'array', minItems: 3, maxItems: 3, items: text(60) } }) } });
 
-const warmSchema = object({ about: text(40), see: text(24), asks: { type: 'array', minItems: 2, maxItems: 2, items: text(100) }, words: { type: 'array', minItems: 3, maxItems: 3, items: text(24) }, kind: { enum: TYPES } });
+const warmSchema = object({ about: text(40), see: { type: 'array', minItems: 3, maxItems: 3, items: text(24) }, asks: { type: 'array', minItems: 2, maxItems: 2, items: text(100) }, words: { type: 'array', minItems: 3, maxItems: 3, items: text(24) }, kind: { enum: TYPES } });
 const pairsSchema = object({ pairs: { type: 'array', minItems: 4, maxItems: 4, items: object({ right: text(80), wrong: text(80) }) } });
 
 const findSchema = (count) => { const number = { enum: Array.from({ length: count }, (_, i) => i + 1) }; return object({ best: number, more: { type: 'array', minItems: 0, maxItems: 3, items: number } }); };

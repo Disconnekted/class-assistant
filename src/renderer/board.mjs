@@ -1,5 +1,6 @@
 // The board: mind maps, and pictures of what the teacher explains, beside the PDF or over the whole window.
 
+import { readKind, readSubject } from './drawing-kind.mjs';
 import { explain, shorten, titleFrom } from './explain.mjs';
 import { aiIsOn, aiIsSlow, askDrawing, onAi, warmAi } from './ai.mjs';
 import { checkDrawing, looksLikeComparison } from './ai-check.mjs';
@@ -261,6 +262,13 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
   // The model may come back from a rest in the middle of an explanation.
   onAi(({ type }) => { if (type === 'loaded' && busy === 'explain' && board?.said && !board.better) improve(board); });
 
+  /** The kind is known before anything is explained: the drawing is there at once, and keeps its kind. */
+  function begin({ kind, topic }) {
+    waiting = null;
+    Object.assign(start({ kind, topic: topic && titleFrom(topic) }), { said: [], topic, chosen: kind });
+    explaining = board.id;
+  }
+
   let cut = null; // the start of a sentence, said before a pause: "However."
   async function hear(text) {
     if (isManaging(text)) return null;
@@ -268,6 +276,19 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     if (cut) text = `${cut.replace(/[\s.,!?]+$/, '')}${/^(?:however|on the other hand|in contrast|therefore|as a result)\W*$/i.test(cut) ? ',' : ''} ${/^I\b/.test(text) ? text : text[0].toLowerCase() + text.slice(1)}`;
     cut = null;
     if (/^\W*(?:(?:okay|and|so|but|now)[\s,]+)*(?:however|on the other hand|in contrast|therefore|as a result|because|if|when|but|and|so|for example|(?:an?|one|another)(?:\s+of\s+the)?\s+(?:\w+\s+)?(?:\w+)\s+(?:is|are|was))[\s.,…]*$/i.test(text)) { cut = text; return { heard: true }; }
+    // "Let me explain." "The life cycle of a frog." Now it is clear what to draw.
+    const empty = board && board.chosen && !board.said.length && !board.items.length;
+    if (empty ? !board.topic : !board && !waiting?.said?.length && !waiting?.topic) {
+      const subject = readSubject(text);
+      if (subject) {
+        if (empty) { Object.assign(board, { topic: subject.topic, title: titleFrom(subject.topic) }); keep(); draw(); } else begin(subject);
+        if (subject.alone) return { heard: true };
+        text = text.trim().replace(/^[^.!?]+[.!?]\s+/, '');
+      }
+    } else if (empty) { // "The life cycle has four stages" says nothing new
+      const subject = readSubject(text), all = keyOf(board.topic);
+      if (subject?.alone && subject.topic.split(/\s+/).every((word) => /^(?:the|an?)$/i.test(word) || all.includes(keyOf(word)))) return { heard: true };
+    }
     const size = () => (board?.items ?? []).map((item) => `${item.text}${item.more ?? ''}`).join().length;
     const drawn = size();
     if (!board?.said) {
@@ -295,7 +316,7 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
       setBusy(brainstorm ? 'brainstorm' : null);
       return { done: true, message: brainstorm ? `Brainstorming${topic ? ` about ${topic}` : ''}. Say an idea and I'll add it. Say “stop” when you finish.` : `Started a ${NAMES[kind].toLowerCase()}${topic ? ` about ${topic}` : ''}. Say “add” and an idea.` };
     },
-    async explain({ topic, said }) {
+    async explain({ topic, said, kind }) {
       warmAi();
       waiting = { topic: topic ?? '', said: [] };
       cut = null;
@@ -303,7 +324,9 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
       $('board').hidden = true;
       onResize();
       setBusy('explain');
+      if (kind) begin({ kind, topic });
       if (said) await hear(said);
+      if (kind) return { done: true, message: `Drawing ${kind === 'map' ? 'a mind map' : kind === 'steps' ? 'steps' : kind === 'cause' ? 'causes and effects' : `a ${NAMES[kind].toLowerCase()}`}. Explain it, and say “that\'s it” when you finish.` };
       return { done: true, message: 'Listening to your explanation. I draw it as you talk. Say “that\'s it” when you finish.' };
     },
     /** Goes on with a drawing that was finished: the one named, the one on the screen, or the last one. */
@@ -323,10 +346,14 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     },
     stop() { const was = busy; setBusy(null); waiting = null; return { done: true, message: was === 'brainstorm' ? 'Finished adding ideas. Say “continue the mind map” to add more.' : board ? 'Finished the drawing. Say “continue” to add more, or “hide the answers” to use it for questions.' : 'Stopped. There was nothing to draw yet.' }; },
     turn({ kind }) {
+      if (kind === board.kind) { if (board.said) board.chosen = kind; return { done: true, message: `This is ${/s$/.test(NAMES[kind]) ? '' : 'a '}${NAMES[kind].toLowerCase()} now.` }; }
       if (board.said && !board.edited && !board.items.some((item) => item.hidden)) { board.chosen = kind; board.better = false; return redraw().then(() => ({ done: true, message: `Changed it to ${NAMES[kind].toLowerCase()}.` })); }
       change('changing the kind of drawing', (now) => {
+        // The branches of a mind map are remembered for when it becomes one again.
+        const parentOf = (item) => (now.kind === 'map' ? now.items[item.under]?.id : item.parent);
+        const ids = now.items.map(({ id }) => id);
+        now.items = now.items.map((item, i) => ({ id: item.id, parent: parentOf(item), text: item.text, own: item.own, hidden: item.hidden, photo: item.photo, more: item.more, when: item.when, ...(kind === 'map' && { under: ids.includes(item.parent) ? ids.indexOf(item.parent) : null }), ...(kind === 'cause' && { after: i ? i - 1 : null }), ...(kind === 'compare' && { side: item.side ?? i % 2 }) }));
         now.kind = kind;
-        now.items = now.items.map((item, i) => ({ id: item.id, text: item.text, own: item.own, hidden: item.hidden, photo: item.photo, more: item.more, when: item.when, ...(kind === 'map' && { under: item.under }), ...(kind === 'cause' && { after: i ? i - 1 : null }), ...(kind === 'compare' && { side: item.side ?? i % 2 }) }));
         if (kind === 'compare') now.sides ??= ['', ''];
       });
       return { done: true, message: `Changed it to ${NAMES[kind].toLowerCase()}.` };
@@ -456,7 +483,9 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     if (about !== null) question = { id: board.items[about].id, time: Date.now() };
     const talk = readBoardTalk(text, { open: Boolean(board), photos: hasPhoto(), only: Boolean(only), map: board?.kind === 'map' && busy !== 'explain', finished: justFinished(), busy: Boolean(busy), spoken, isInstruction, named, isTitle, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 || /^(?:both|the middle)$/i.test(words) });
     if (talk?.do === 'continue' && talk.said && isInstruction(talk.said)) return null; // "Let's continue. Go to page five."
-    const goesOn = busy === 'explain' && talk?.do === 'explain' && !((board?.said?.length || board?.items.length) && isNewExplanation(text, talk));
+    // "Let me explain with a timeline", in the middle of it: the same drawing, in another way.
+    if (busy === 'explain' && board && talk?.do === 'explain' && talk.kind && !talk.topic && !talk.said) return actions.turn(talk);
+    const goesOn = busy === 'explain' && talk?.do === 'explain' && !((board?.said?.length || board?.items.length || ((talk.topic || talk.kind) && (board || waiting?.topic))) && isNewExplanation(text, talk));
     if (talk && !goesOn) {
       if (spoken && talk.do === 'explain' && /^imagine\b/i.test(talk.said) && !talk.topic && isReading(text)) return null; // the first words of the passage
       if (talk.do === 'explain' && talk.said && isInstruction(talk.said)) return null; // "Let me explain. Highlight the first sentence."
@@ -467,6 +496,8 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     const ofPage = busy === 'brainstorm' && spoken && isReading(text) && sentenceIdeas(text, { read: true });
     if (ofPage) { lastWord = Date.now(); return add(ofPage); }
     if (!busy || isInstruction(text)) return null;
+    const kind = busy === 'explain' && !board && readKind(text, { explaining: true });
+    if (kind) { begin({ kind, topic: waiting?.topic ?? '' }); return { done: true, message: `${NAMES[kind]}. Explain it, and say “that's it” when you finish.` }; }
     if (busy === 'explain') return hear(text);
     const ideas = readIdea(text) ?? sentenceIdeas(text);
     lastWord = Date.now();

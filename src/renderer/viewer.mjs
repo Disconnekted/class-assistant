@@ -7,6 +7,7 @@ import { drawMarks } from './marks.mjs';
 const PDFJS = '/node_modules/pdfjs-dist';
 pdfjs.GlobalWorkerOptions.workerSrc = `${PDFJS}/build/pdf.worker.min.mjs`;
 
+export const { OPS } = pdfjs;
 export const loadPdf = (bytes) => pdfjs.getDocument({
   data: bytes, // a Uint8Array, which can't be used again afterwards
   cMapUrl: `${PDFJS}/cmaps/`, standardFontDataUrl: `${PDFJS}/standard_fonts/`, wasmUrl: `${PDFJS}/wasm/`, iccUrl: `${PDFJS}/iccs/`,

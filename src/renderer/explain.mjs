@@ -86,7 +86,7 @@ const split = (sentences) => sentences.flatMap((sentence) => sentence.split(/(?<
 /** Cuts "the eggs hatch, and then the tadpoles grow, and finally they leave" into its steps. */
 const inOrder = (sentence) => sentence.split(/\s*,?\s+(?=(?:and\s+then|then|after\s+that|and\s+after\s+that|and\s+finally|finally|and\s+next|next)\s*,?\s+\w)/i);
 
-function steps(sentences) {
+function steps(sentences, sure) {
   const found = [];
   let marked = 0;
   for (const whole of sentences.flatMap(inOrder)) {
@@ -102,7 +102,7 @@ function steps(sentences) {
     const halves = count(said.replace(ORDER, '')) > 9 ? said.replace(ORDER, '').match(/^(?<a>.+?)\s*,?\s+and\s+(?<b>(?:the|it|they|he|she|a|an|you|we)\s+.+)$/i)?.groups : null;
     const more = halves && shorten(halves.a) === text ? shorten(halves.b) : '';
     if (!isMarked && !found.length && /\b(?:there (?:are|is)|steps?|stages?|let me|imagine|going to|want to|example)\b/i.test(part)) continue; // "There are three stages" comes before the first step
-    if (!isMarked && found.length && !/\b(?:and|now)\b/i.test(part.split(' ')[0]) && count(part) < 4) continue;
+    if (!isMarked && found.length && !/\b(?:and|now)\b/i.test(part.split(' ')[0]) && count(part) < 4 && !(sure && /^(?!(?:you|i|we|got|good|very|pretty|so|really|too|all|look|listen|watch|see|wait|no|not|yes|right|okay|nice|great|cool|wow|that['’]?s|do|does|can|is|are|what|who|why|how|any)\b)[\p{L}'’]+\s[\p{L}'’ ]{2,}[.!]?$/iu.test(part))) continue; // "Clouds form" is a step of a cycle, "You see?" isn't
     // A sentence without "then" or "next" says more about the step before it.
     if (!isMarked && marked > 1 && found.length) { const last = found.at(-1); if (!last.more) last.more = text; else found.push({ text }); continue; }
     found.push({ text, ...(more && { more }) });
@@ -110,7 +110,7 @@ function steps(sentences) {
   return { items: found, score: marked >= 2 ? marked * 2 : 0 };
 }
 
-function timeline(sentences) {
+function timeline(sentences, sure) {
   const items = [];
   for (const sentence of sentences) for (const part of sentence.split(/\s*,?\s+and\s+(?=(?:then\s+)?in\s+\d{3,4}\b)/i)) {
     const said = part.replace(OPENERS, '').replace(/^(?:and|then)\s+/i, '');
@@ -118,10 +118,11 @@ function timeline(sentences) {
     const when = (match ?? last)?.groups.when;
     const text = shorten(match ? said.slice(match[0].length) : last ? said.slice(0, last.index) : said);
     if (when && text) items.push({ text, when: capital(tidy(when)) });
+    else if (text && sure && !items.at(-1)?.when) items.push({ text }); // it is to be a timeline, and this box is on the screen already
     else if (text && items.length && !items.at(-1).more) items.at(-1).more = text;
   }
   const dated = items.filter(({ when }) => when);
-  return { items: dated, score: dated.length >= 2 ? dated.length * 2.5 : 0 };
+  return { items: sure && dated.length ? items : dated, score: dated.length >= 2 ? dated.length * 2.5 : 0 };
 }
 
 function comparison(nlp, sentences, topic) {
@@ -253,7 +254,7 @@ export const titleFrom = (topic) => capital(tidy(topic.replace(/^(?:(?:to\s+)?(?
 export function explain(nlp, said, { topic, kind } = {}) {
   const sentences = split(said);
   const made = {
-    steps: steps(sentences), timeline: timeline(sentences), compare: comparison(nlp, sentences, topic), cause: causes(sentences),
+    steps: steps(sentences, kind === 'cycle' || kind === 'steps'), timeline: timeline(sentences, kind === 'timeline'), compare: comparison(nlp, sentences, topic), cause: causes(sentences),
     map: web(nlp, sentences, topic ?? (guessTopic(nlp, sentences) || undefined)),
   };
   const repeats = sentences.some((sentence) => AGAIN.test(sentence)) || /\bcycle\b/i.test(topic ?? '');

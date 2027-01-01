@@ -1,6 +1,6 @@
-// Makes src/syllables.json.gz: how the longer words of the app's dictionary fall into syllables, and how each one sounds.
+// Makes src/syllables.json.gz: how the longer words of the app's dictionary fall into syllables.
 // Usage: node tools/syllables.mjs <cmudict.dict> <hyph-en-us.pat.txt>
-// The sounds come from the CMU Pronouncing Dictionary (BSD 2-clause), the places to cut from the American hyphenation patterns of TeX (free to use).
+// How many syllables there are, and which one is strong, comes from the CMU Pronouncing Dictionary (BSD 2-clause), the places to cut from the American hyphenation patterns of TeX (free to use).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
@@ -82,9 +82,6 @@ function split(word, count, sounds) {
   return cuts && score > -6 * count ? [0, ...cuts].map((from, i) => word.slice(from, cuts[i] ?? word.length)) : null;
 }
 
-// How a voice says a syllable alone, if it is spelled like this.
-const VOWELS = { AA: 'ah', AE: 'a', AH: 'uh', AO: 'aw', AW: 'ow', AY: 'eye', EH: 'eh', ER: 'er', EY: 'ay', IH: 'ih', IY: 'ee', OW: 'oh', OY: 'oy', UH: 'oo', UW: 'oo' };
-const OTHERS = { B: 'b', CH: 'ch', D: 'd', DH: 'th', F: 'f', G: 'g', HH: 'h', JH: 'j', K: 'k', L: 'l', M: 'm', N: 'n', NG: 'ng', P: 'p', R: 'r', S: 's', SH: 'sh', T: 't', TH: 'th', V: 'v', W: 'w', Y: 'y', Z: 'z', ZH: 'zh' };
 const ONSETS = new Set('P|B|T|D|K|G|CH|JH|F|V|TH|DH|S|Z|SH|ZH|HH|M|N|L|R|W|Y|P L|P R|B L|B R|T R|T W|D R|D W|K L|K R|K W|G L|G R|G W|F L|F R|TH R|TH W|SH R|S P|S T|S K|S L|S M|S N|S W|S F|S P L|S P R|S T R|S K R|S K W|S K L|P Y|B Y|K Y|M Y|F Y|V Y|HH Y'.split('|'));
 function soundsOf(phones) {
   const nuclei = phones.flatMap((one, i) => (/\d/.test(one) ? [i] : []));
@@ -97,19 +94,6 @@ function soundsOf(phones) {
     return from;
   });
   return starts.map((from, i) => phones.slice(from, starts[i + 1] ?? phones.length));
-}
-function spell(phones) {
-  const at = phones.findIndex((one) => /\d/.test(one)), vowel = phones[at].slice(0, 2);
-  const before = phones.slice(0, at).map((one) => OTHERS[one]).join(''), after = phones.slice(at + 1).map((one) => OTHERS[one]);
-  const end = after.join('');
-  if (vowel === 'AY') return end ? `${before}${`i${after[0]}e${after.slice(1).join('')}`}` : before ? `${before}y` : 'eye';
-  if (vowel === 'EY') return end && after.length === 1 && !/[sg]/.test(end) ? `${before}a${end}e` : `${before}ay${end}`;
-  if (vowel === 'OW') return end && after.length === 1 && !/[sg]/.test(end) ? `${before}o${end}e` : `${before}oh${end}`;
-  if (vowel === 'IH') return end ? `${before}i${end === 's' ? 'ss' : end === 'k' ? 'ck' : end}` : `${before}ih`;
-  if (vowel === 'EH') return end ? `${before}e${end === 's' ? 'ss' : end === 'k' ? 'ck' : end}` : `${before}eh`;
-  if (vowel === 'AE') return end ? `${before}a${end === 's' ? 'ss' : end === 'k' ? 'ck' : end}` : `${before}ah`;
-  if (vowel === 'AH') return end ? `${before}u${end === 's' ? 'ss' : end === 'k' ? 'ck' : end}` : `${before}uh`;
-  return `${before}${VOWELS[vowel]}${end}`;
 }
 
 // Words that the dictionary of meanings doesn't have.
@@ -144,17 +128,17 @@ for (const [word, rest] of [...said].sort((a, b) => a[0].length - b[0].length)) 
   if (!OTHER_WORDS.has(word) && !base.some((form) => Object.hasOwn(words, form))) continue;
   if (/shit|fuck|cunt|bitch|^cocks?$|cocksuck|whore|nigg|faggot|bastard|penis|vagina|masturb|porn|slut|rapist/.test(word)) continue; // never on a screen in class
   const parts = /^(?:sc|fl|h|s)?ours?$|^(?:sc|s)oured$/.test(word) ? [rest] : soundsOf(rest); // "hour" is one
-  if (parts.length < 2) { made[word] = `${word} 0 ${word}`; continue; } // "jumped" has one, which is worth knowing too
+  if (parts.length < 2) { made[word] = `${word} 0`; continue; } // "jumped" has one, which is worth knowing too
   const letters = fromBase(word, parts.length) ?? split(word, parts.length, parts);
   if (!letters) { left += 1; continue; }
   const strong = parts.findIndex((one) => one.some((sound) => sound.endsWith('1')));
-  made[word] = `${letters.join('-')} ${Math.max(0, strong)} ${parts.map(spell).join('-')}`;
+  made[word] = `${letters.join('-')} ${Math.max(0, strong)}`;
 }
 // Said shorter than they are written, or cut in a way that no teacher would.
 Object.assign(made, {
-  chocolate: 'choc-o-late 0 chock-uh-lut', vegetable: 'veg-e-ta-ble 0 vej-uh-tuh-bul', vegetables: 'veg-e-ta-bles 0 vej-uh-tuh-bulz', every: 'ev-er-y 0 ev-er-ee', everything: 'ev-ery-thing 0 ev-ree-thing', everyone: 'ev-ery-one 0 ev-ree-wun',
-  temperature: 'tem-per-a-ture 0 tem-per-uh-cher', temperatures: 'tem-per-a-tures 0 tem-per-uh-cherz', suitable: 'suit-a-ble 0 soot-uh-bul', unsuitable: 'un-suit-a-ble 1 un-soot-uh-bul', hero: 'he-ro 0 heer-oh', union: 'un-ion 0 yoon-yun', atop: 'a-top 1 uh-top',
-  family: 'fam-i-ly 0 fam-uh-lee', camera: 'cam-er-a 0 cam-er-uh', several: 'sev-er-al 0 sev-er-ul', average: 'av-er-age 0 av-er-ij', business: 'busi-ness 0 biz-ness', favourite: 'fa-vour-ite 0 fay-ver-it', dictionary: 'dic-tion-ar-y 0 dick-shuh-nair-ee',
+  chocolate: 'choc-o-late 0', vegetable: 'veg-e-ta-ble 0', vegetables: 'veg-e-ta-bles 0', every: 'ev-er-y 0', everything: 'ev-ery-thing 0', everyone: 'ev-ery-one 0',
+  temperature: 'tem-per-a-ture 0', temperatures: 'tem-per-a-tures 0', suitable: 'suit-a-ble 0', unsuitable: 'un-suit-a-ble 1', hero: 'he-ro 0', union: 'un-ion 0', atop: 'a-top 1',
+  family: 'fam-i-ly 0', camera: 'cam-er-a 0', several: 'sev-er-al 0', average: 'av-er-age 0', business: 'busi-ness 0', favourite: 'fa-vour-ite 0', dictionary: 'dic-tion-ar-y 0',
 });
 const packed = gzipSync(JSON.stringify(made), { level: 9 });
 writeFileSync(new URL('src/syllables.json.gz', root), packed);

@@ -1,23 +1,25 @@
 // Hears what to do with the board: "start a mind map about frogs", "add habitat", "add pond under habitat",
 // "let me explain how volcanoes erupt", "hide the answers", "show the next one", "make it a timeline".
 
+import { CLASSWORK, readDrawing, readKind, readTopic } from './drawing-kind.mjs';
 import { isManaging, isPlan } from './talk.mjs';
 
 const POLITE = '(?:(?:okay|ok|now|and|so|then|good|great|right|well|alright|please|yes|yeah|exactly|perfect|excellent|correct|very\\s+good|that[\'’]?s\\s+(?:right|correct|good|it)|everyone|everybody|class|can\\s+(?:you|we)|could\\s+(?:you|we)|let\\s+(?:me|us)|let[\'’]?s|i\\s+want\\s+(?:you\\s+)?to|we\\s+(?:can|will|need\\s+to)|i[\'’]?(?:ll|m\\s+going\\s+to))[\\s,.]+)*';
 const all = (body, flags = 'i') => new RegExp(`^\\W*${POLITE}(?:${body})[\\s,.!?]*(?:please|now|again|for\\s+(?:me|us))?[\\s.!?]*$`, flags);
 const KINDS = [
-  ['map', /mind\s*-?\s*maps?|word\s+webs?|idea\s+webs?|webs?|spider\s+(?:diagram|web)|concept\s+maps?|brainstorm(?:ing)?|bubble\s+map/i],
   ['timeline', /time\s*-?\s*lines?/i],
   ['compare', /comparisons?|venn(?:\s+diagram)?|\bt[\s-]chart|compare(?:\s+chart)?|two\s+columns?|side[\s-]by[\s-]side\s+chart/i],
   ['cycle', /(?:life\s+)?cycles?(?:\s+diagram)?|circle\s+diagram/i],
   ['cause', /causes?\s+and\s+effects?(?:\s+(?:chart|diagram))?|cause\s+(?:chart|diagram)/i],
   ['steps', /steps?|flow\s*-?\s*charts?|process(?:\s+diagram)?|sequence/i],
+  ['map', /mind\s*-?\s*maps?|word\s+webs?|idea\s+webs?|webs?|spider\s+(?:diagram|web)|concept\s+maps?|brainstorm(?:ing)?|bubble\s+map/i], // the last one: "a cycle mind map" is a cycle
 ];
 const KIND = KINDS.map(([, pattern]) => pattern.source).join('|');
 const kindOf = (text) => KINDS.find(([, pattern]) => pattern.test(text))?.[0];
 const BOARD = `(?:board|diagram|drawing|chart|visual|picture|${KIND})`;
 
-const START = all(`(?:start|make|draw|create|begin|open|do|build|have|try|put\\s+up|show(?:\\s+me)?)\\s+(?:a|an|another|the|our)?\\s*(?:new\\s+|quick\\s+|little\\s+|simple\\s+)?(?<kind>${KIND})(?:\\s+(?:about|of|on|for|with|showing|comparing|called|around)\\s+(?<topic>.+?))?`);
+const START = all(`(?:start|make|draw|create|begin|open|do|build|have|try|put\\s+up|show(?:\\s+me)?)\\s+(?:me\\s+|us\\s+)?(?:a|an|another|the|our)?\\s*(?:new\\s+|quick\\s+|little\\s+|simple\\s+)?(?:me\\s+|us\\s+)?(?:an?\\s+)?(?<kind>${KIND})(?:\\s+(?:mind\\s*-?\\s*map|map|chart|diagram|drawing))?(?:\\s+(?:about|of|on|for|with|showing|comparing|called|around)\\s+(?<topic>.+?))?`);
+const WANT = /^\W*(?:(?:okay|ok|now|and|so|please)[\s,]+)*(?:(?:(?:i|we)(?:\s+(?:want|need|would\s+like)|[’']?d\s+like)|give\s+(?:me|us))\s+an?|use\s+an?(?=.*\b(?:about|for|of|on)\b))\s+(?:new\s+)?(?<kind>time\s*-?\s*line|flow\s*-?\s*chart|(?:life\s+)?cycle|comparison|venn|mind\s*-?\s*map|word\s+web|concept\s+map)(?:\s+(?:mind\s*-?\s*map|map|chart|diagram|drawing))?(?:\s+(?:about|of|on|for|showing)\s+(?<topic>.+?))?[\s.!?]*$/i;
 const NAMED = all(`(?<kind>mind\\s*map|word\\s+web|timeline|flow\\s*chart|venn\\s+diagram)\\s+(?:about|of|on|for)\\s+(?<topic>.+?)`);
 const BRAINSTORM = all('(?:start\\s+(?:to\\s+)?)?brainstorm(?:ing)?(?:\\s+(?:some\\s+)?(?:ideas|words)?\\s*(?:about|on|for|with|around)?\\s+(?<topic>.+?))?');
 const COMPARE = all('(?:draw\\s+|show\\s+|make\\s+)?compare\\s+(?<a>.+?)\\s+(?:and|with|to)\\s+(?<b>.+?)(?:\\s+on\\s+the\\s+board)?');
@@ -126,12 +128,15 @@ export function readBoardTalk(text, { open = false, only = false, photos = false
   if (open && map && !isInstruction(text) && (match = readBranch(text, { named, isTitle, busy, finished }))) return match;
   if (!busy && (match = readContinue(text, { open, finished }))) return match;
   if ((match = text.match(TURN)) && open) return { do: 'turn', kind: kindOf(match.groups.kind) };
+  // "Cycle" alone may be an idea for the mind map that is being made.
+  if (open && !(busy && map && !/\s/.test(clean(text))) && (match = readKind(text, { explaining: busy && !map }))) return { do: 'turn', kind: match };
+  if ((match = readDrawing(text))) return { do: 'explain', said: '', ...match };
   if ((match = text.match(BRAINSTORM)) && !SCHOOL.test(match.groups.topic ?? '')) return { do: 'start', kind: 'map', brainstorm: true, topic: clean(match.groups.topic ?? '') };
-  if ((match = text.match(START) ?? text.match(NAMED)) && !(!match.groups.topic && /\b(?:open|show|have)\b/i.test(text))) return { do: 'start', kind: kindOf(match.groups.kind), topic: clean(match.groups.topic ?? '') };
+  if ((match = text.match(START) ?? text.match(NAMED) ?? text.match(WANT)) && !CLASSWORK.test(match.groups.topic ?? '') && !(!match.groups.topic && /\b(?:open|show|have)\b/i.test(text))) return { do: 'start', kind: kindOf(match.groups.kind), topic: clean(match.groups.topic ?? '') };
   if ((match = text.match(COMPARE)) && !SCHOOL.test(text) && [match.groups.a, match.groups.b].every((side) => side.split(/\s+/).length <= 4 && !/^(?:it|this|that|them|these|those)$/i.test(side))) return { do: 'start', kind: 'compare', topic: '', sides: [match.groups.a, match.groups.b].map((side) => clean(side).replace(/^(?:the|a|an)\s+/i, '')) };
   if ((match = text.match(EXPLAIN)) && !(spoken && NOT_EXAMPLE.test(match.groups.topic ?? match.groups.topic2 ?? (match.groups.body ? '' : match.groups.rest.split(/[.!?]/)[0])))) {
     const { topic, topic2, body, rest } = match.groups;
-    return { do: 'explain', topic: clean((topic ?? topic2 ?? '').replace(/^\s*(?:about\s+)?/i, '').replace(/^(?:with\s+)?(?:an?|this|another|one\s+more)\s+example$/i, '').replace(/^(?:to\s+you\s+)?(?:something|(?:an)?other\s+(?:one|thing|idea)|one\s+(?:more\s+)?thing|a\s+new\s+(?:one|thing|idea))(?:\s+(?:else|new|different|now))*$/i, '')), said: body ? `${/imagine/i.test(body) ? 'Imagine ' : ''}${rest}`.trim() : rest.trim() };
+    return { do: 'explain', ...readTopic((topic ?? topic2 ?? '').replace(/^\s*(?:about\s+)?/i, '').replace(/^(?:with\s+)?(?:an?|this|another|one\s+more)\s+example$/i, '').replace(/^(?:to\s+you\s+)?(?:something|(?:an)?other\s+(?:one|thing|idea)|one\s+(?:more\s+)?thing|a\s+new\s+(?:one|thing|idea))(?:\s+(?:else|new|different|now))*$/i, '')), said: body ? `${/imagine/i.test(body) ? 'Imagine ' : ''}${rest}`.trim() : rest.trim() };
   }
   if (SHOW.test(text)) return { do: 'show' };
   const picture = text.match(PICTURE);
