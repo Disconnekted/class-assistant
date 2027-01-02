@@ -76,7 +76,7 @@ export function readActivity(text) {
 
 const ANSWER = only('(?:show|reveal|check)(?:\\s+(?:me|us|them|everyone))?\\s+(?:the\\s+)?(?:right\\s+|correct\\s+)?answers?|let[’\']?s\\s+(?:check|see)\\s+the\\s+answers?');
 const NEXT = only('(?:(?:go\\s+(?:on\\s+)?to\\s+|show\\s+(?:me\\s+|us\\s+)?)?(?:the\\s+)?next|(?:(?:ask|give)\\s+(?:(?:me|us|them|the\\s+class)\\s+)?)?(?:another|one\\s+more))(?:\\s+(?:question|word|one|student|person|name))|(?:the\\s+)?next|show\\s+(?:(?:me|us)\\s+)?another|go\\s+to\\s+the\\s+next');
-const CLOSE = only('(?:close|stop|end|finish|hide|remove)\\s+(?:the\\s+|this\\s+)?(?:question|questions|quiz|card|game|names?|groups?|words?\\s+quiz)|close\\s+(?:it|this|that)');
+const CLOSE = only('(?:close|stop|end|finish|hide|remove)\\s+(?:the\\s+|this\\s+)?(?:question|questions|quiz|card|game|names?|groups?|pictures?|photos?|words?\\s+quiz)|close\\s+(?:it|this|that)');
 // "It's a..." is how many answers begin, so A is only heard as "letter A" or "answer A".
 const LETTER = only('(?:(?:the\\s+)?(?:right\\s+|correct\\s+)?answer\\s+is|(?:i\\s+think\\s+)?it[\'’]?s|it\\s+is)\\s+(?:(?:letter|answer)\\s+(?<any>[a-d])|(?<letter>[b-d]))|(?:letter|answer)\\s+(?<bare>[a-d])');
 

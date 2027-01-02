@@ -15,6 +15,8 @@ import { checkPairs, guessesFrom, readNamed } from './warmup-talk.mjs';
 import { isBefore, printedQuestions, printedWords, wordInPassage } from './page-warmup.mjs';
 import { picturesOn } from './page-pictures.mjs';
 import { pictureFor } from './picture-for.mjs';
+import { plainly } from './class-talk.mjs';
+import { createPhotoCard } from './photo-card.mjs';
 import { readIdea, sentenceIdeas } from './board-talk.mjs';
 import { createHelp, example, wantsHelp } from './help.mjs';
 import { createPrep, readPrepWish } from './prep.mjs';
@@ -107,7 +109,7 @@ async function showHome() {
   marks = []; hidden = null; choice = null; asks = []; paragraph = unfinished = null; closeFind();
   showAsk();
   reader.stop();
-  activities.close();
+  photos.stop(); activities.close();
   warmup.leave();
   showPdfControls(false);
   await (await classes).draw();
@@ -190,7 +192,7 @@ async function openPdf({ id, name, bytes, classId, marks: saved = [], page = 1 }
   $('command').classList.remove('heard');
   $('command').placeholder = usualHint = `Say it, or type it here: ${example(turn)}`;
   prep.leave();
-  activities.close();
+  photos.stop(); activities.close();
   warmup.leave();
   learnt.clear();
   askedWord = null;
@@ -1032,7 +1034,7 @@ const actions = {
     return { done: true, message: `Went to page ${nameOfPage(current.read, number)}.` };
   },
 
-  async lookup({ topic, incomplete, spoken }) {
+  async lookup({ topic, incomplete, spoken, wantsPicture }) {
     // "Look that up": what was marked last.
     if (topic && /^(?:it|that|this|them|(?:that|this)\s+(?:word|one|phrase))$/i.test(topic)) {
       const text = lastMarked()?.text.replace(/\s+/g, ' ').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
@@ -1040,7 +1042,7 @@ const actions = {
       topic = text;
     }
     if (incomplete) return { message: 'Tell me what to look up.' };
-    return lookUp(topic);
+    return wantsPicture ? photos.open(topic) : lookUp(topic);
   },
 
   async undo({ times = 1, all }) {
@@ -1431,7 +1433,7 @@ const board = createBoard({
     if (!$('board').hidden) { $('word').hidden = $('lookup').hidden = $('marks').hidden = $('prep').hidden = $('help').hidden = $('activities').hidden = true; $('panel').hidden = $('tasks').hidden && $('tests').hidden && $('heard').hidden; }
     makeRoom();
   } },
-  findPicture: (topic, no) => desktop.photo(topic, no).catch(() => null),
+  findPicture: (topic, no, bad) => desktop.photo(topic, no, bad).catch(() => null),
 });
 
 let talked = []; // the last things that were heard
@@ -1475,9 +1477,32 @@ function isReading(text, exactly) {
 /** While there is another place to show. The speech recogniser often writes "show another" as a name. */
 const saysAnother = (text, soon) => /^\W*(?:(?:okay|ok|no|and|now|please|can\s+you)[\s,.]+)*(?:show|try|go\s+to|see)\s+(?:(?:me|us)\s+)?(?:an\s*other|the\s+other)(?:\s+(?:one|question|place))?(?:\s+please)?\W*$/i.test(text) || soon && /^\W*(?:(?:okay|ok|no|and|now|please|can\s+you)[\s,.]+)*(?:(?:show|try|go\s+to|see|do)\s+(?:(?:me|us)\s+)?)?(?:an?\s*other|the\s+(?:other|next)|next)(?:\s+(?:one|question|place))?(?:\s+please)?\W*$|^\W*(?:shannon(?:\s+(?:other|one))?|sh(?:own|ow)\s+(?:an?\s+)?other(?:\s+one)?)\W*$/i.test(text);
 
+/** Whether some words are something to do just as they are. */
+const understood = (text) => Boolean(readFollowWish(text) || wantsHelp(text) || timer.wants(text) || screen.wants(text) || activities.wants(text) || photos.wants(text) || warmup.wants(text) || breaker.wants(text) || readHideMarks(text, { hidden, board: board.isOpen }) || readPrepWish(text) || readAloudWish(text) || board.wants(text) || isInstruction(text));
+/**
+ * What was said to the class, in the words of an instruction: "Alright, let's go ahead and underline paragraph 2" is "underline paragraph 2".
+ * Null if it is understood as it is, asks for nothing, or is read from the page. While an explanation or a note is said, its own words are never changed.
+ */
+function inPlainWords(text) {
+  if (asks.length || isReading(text)) return null;
+  const noting = waitingNote && Date.now() - waitingNote.time < PAUSE;
+  return plainly(text, understood, { same: !board.busy && !noting, firm: Boolean(board.busy) });
+}
+
 /** Carries out every instruction in some words. @returns {{done: number, messages: string[], heard: number}} */
 async function carryOut(input, options) {
   const doc = current;
+  const plain = !options?.plain && inPlainWords(input);
+  if (plain) input = plain[0]; // most often there is one
+  if (plain?.length > 1) {
+    const all = { done: 0, heard: 0, messages: [] };
+    for (const part of plain) {
+      if (doc !== current) break;
+      const { done, heard, messages } = await carryOut(part, { ...options, plain: true });
+      all.done += done; all.heard += heard; all.messages.push(...messages);
+    }
+    return all;
+  }
   const parts = !asks.length && splitActivities(input); // "Give them five minutes. Then put them in pairs."
   if (parts) {
     const all = { done: 0, heard: 0, messages: [] };
@@ -1504,7 +1529,10 @@ async function carryOut(input, options) {
     help.show();
     return { done: 1, heard: 1, messages: ['Here is what you can say.'] };
   }
+  const pictured = !(options?.spoken && isReading(input)) && await photos.take(input); // it lies over the warm-up
+  if (pictured) { choice = null; return { done: pictured.done ? 1 : 0, heard: 1, messages: [pictured.message].filter(Boolean) }; }
   const warming = !(options?.spoken && !warmup.isOpen && isReading(input)) && await warmup.take(input);
+  if (warming?.done && activities.shows === 'photo') activities.close(); // what was asked for lies below it
   if (warming) { choice = null; return { done: warming.done ? 1 : 0, heard: 1, messages: [warming.message].filter(Boolean) }; }
   const broken = !(options?.spoken && isReading(input)) && await breaker.take(input);
   if (broken) { choice = null; return { done: broken.done ? 1 : 0, heard: 1, messages: [broken.message].filter(Boolean) }; }
@@ -2410,7 +2438,7 @@ async function respond({ id, text, teacher }) {
 async function isMeant(text) {
   const soon = (said) => said && Date.now() - said.time < PAUSE;
   if (asks.length) return YES_DELETE.test(text.trim()) || KEEP.test(text.trim()); // a student's "yes" deletes nothing
-  return Boolean(readPiece(text)?.cue || readFollowWish(text) || soon(unfinished) || soon(waitingNote) || (board.busy && text.split(/\s+/).length > 4) || timer.wants(text) || screen.wants(text) || wantsHelp(text) || activities.wants(text) || warmup.wants(text) || breaker.wants(text) || readAloudWish(text) || board.wants(text) || isInstruction(text));
+  return Boolean(readPiece(text)?.cue || readFollowWish(text) || soon(unfinished) || soon(waitingNote) || (board.busy && text.split(/\s+/).length > 4) || timer.wants(text) || screen.wants(text) || wantsHelp(text) || activities.wants(text) || warmup.wants(text) || breaker.wants(text) || readAloudWish(text) || board.wants(text) || photos.wants(text) || isInstruction(text) || inPlainWords(text));
 }
 /** Whether instructions are about the page itself: marks on it, or a place in it. */
 const changesPage = (commands) => commands.some(({ action, attend }) => !attend && !['ignore', 'task', 'lookup', 'define', 'undo', 'redo', 'another'].includes(action));
@@ -2472,6 +2500,8 @@ function dropWaiting() {
 }
 
 async function follow(text, item, outcome, before) {
+  const plain = !/[.!?]\s+\S/.test(text) && inPlainWords(text); // "No, not that one. The second sentence." is looked at as a whole
+  if (plain?.length === 1) [text] = plain; // so that a pause after "Go ahead and highlight" is understood, too
   const recent = (said) => said && Date.now() - said.time < PAUSE;
   const join = (said) => `${said.text.replace(/[.,!?\s]+$/, '')}, ${text}`;
   const continued = (said) => { said.item.classList.add('done'); said.item.querySelector('.outcome').textContent = 'Continued above'; };
@@ -2658,6 +2688,7 @@ const breaker = createWordBreaker({
   isShown: () => activities.shows === 'word',
 });
 $('word-break').onclick = async () => { const { done, message } = await breaker.open(askedWord); if (message) (done ? say : warn)(message); };
+const photos = createPhotoCard({ desktop, activities, say, warn, drawing: drawingFor, loadDrawings: () => drawingFor(''), lookUp, where: () => [current?.id, activities.changes, board.isOpen, warmup.isOpen && warmup.step].join() });
 const warmup = createWarmUp({
   $, desktop, say, warn, pdf: () => current?.id ?? '', picture: (text) => pictureFor(text),
   ideasIn: (text) => readNamed(text) ?? sentenceIdeas(text) ?? readIdea(text),

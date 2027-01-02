@@ -93,6 +93,6 @@ test('a drawing makes way for a photo in the same article, and a refused one nev
 });
 
 test('a wrong photo is swapped by voice', () => {
-  for (const [said, of] of [['Change the picture.'], ['Another picture of water, please.', 'water'], ["That's the wrong picture."], ['Change the water picture.', 'water'], ["That isn't a picture of water.", 'water']]) assert.deepEqual(readBoardTalk(said, { open: true, photos: true }), { do: 'swap', ...(of && { of }) }, said);
+  for (const [said, of] of [['Change the picture.'], ['Another picture of water, please.', 'water'], ["That's the wrong picture."], ['Change the water picture.', 'water'], ["That isn't a picture of water.", 'water']]) assert.deepEqual(readBoardTalk(said, { open: true, photos: true }), { do: 'swap', ...(of && { of }), ...(/wrong|isn't/.test(said) && { bad: true }) }, said);
   for (const said of ['Look at another picture in your book.', 'Draw a picture of water.', 'Look at the picture.', 'The next picture.', "It's a strange picture.", 'That is not a picture.', 'The picture looks weird.']) assert.notEqual(readBoardTalk(said, { open: true, photos: true })?.do, 'swap', said);
 });

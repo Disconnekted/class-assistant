@@ -401,6 +401,13 @@ body.with-captions #card { padding-bottom: 180px; }
 #card button { border-color: transparent; background: rgb(255 255 255 / 70%); color: #2a1740; font-weight: 500; }
 #card button:hover:enabled { background: #ffffff; }
 #card button.primary { background: #2a1740; color: #ffffff; }
+#card button.primary:hover:enabled { background: #51307a; color: #ffffff; }
+/* One large photo: as high as there is room for, with its name below. */
+#card[data-kind="photo"] { --ground: #ffffff; --deep: #2a1740; }
+#card .large-photo { display: flex; flex-direction: column; align-items: center; gap: 14px; margin: 0; }
+#card .large-photo img { max-width: 100%; height: 68cqh; object-fit: contain; border-radius: 22px; }
+#card .large-photo.drawn img { height: 50cqh; }
+#card .large-photo figcaption { font-size: clamp(28px, 4cqw, 70px); font-weight: 700; }
 #card-buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: auto; padding-top: 14px; }
 #card-buttons button { min-height: 46px; padding-inline: 18px; border-radius: 14px; font-size: 16px; }
 body.class-view #card-buttons { padding-bottom: 64px; } /* above the bar of Class view */

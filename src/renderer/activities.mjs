@@ -3,6 +3,7 @@
 
 import { answered, met, tidy, wordsFor } from './review.mjs';
 import { OWN_IDEAS } from './questions.mjs';
+import { readTimer } from './timer.mjs';
 import { groupsOf, mix, pickNext, readActivity, readCardTalk, splitActivities, starterFor } from './activity-talk.mjs';
 
 const make = (tag, props = {}, ...children) => { const element = Object.assign(document.createElement(tag), props); element.append(...children); return element; };
@@ -100,8 +101,8 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
   function drawCount() {
     const { count, items, index, shown } = deck;
     $('card-count').hidden = !items?.[index] || shown || count === undefined;
-    $('card-count').dataset.count = count === 0 ? 'show' : count <= 3 ? 'soon' : 'think';
-    $('card-count').textContent = count === 0 ? 'Show your answer!' : count <= 3 ? count : `Think… ${count}`;
+    $('card-count').dataset.count = count === 0 ? 'show' : count <= 3 && deck.together ? 'soon' : 'think';
+    $('card-count').textContent = count === 0 ? deck.together ? 'Show your answer!' : 'Time’s up!' : count <= 3 && deck.together ? count : `Think… ${count < 60 ? count : `${Math.floor(count / 60)}:${String(count % 60).padStart(2, '0')}`}`;
   }
   function draw() {
     place();
@@ -112,6 +113,7 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
     $('card-label').textContent = busy ? '' : items.length > 1 ? `${label} · ${index + 1} of ${items.length}` : label;
     $('card-own').replaceChildren(...(deck.own ?? []));
     $('card-again').hidden = !deck.again;
+    $('card-again').textContent = deck.againText ?? 'Show it again';
     $('card-title').hidden = Boolean(deck.own);
     $('card-title').textContent = busy ?? item?.question ?? deck.title ?? '';
     $('card-who').hidden = !deck.who;
@@ -133,7 +135,7 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
     $('card-groups').replaceChildren(...(deck.groups ?? []).map((group, i) => make('li', {}, make('b', { textContent: `Group ${i + 1}` }), group.join(', '))));
     $('card-answer').hidden = !shown || Boolean(item?.options && !item.detail);
     $('card-answer').textContent = shown ? (item.options ? item.detail ?? '' : item.answer) : '';
-    $('card-think').hidden = !item || shown || Boolean(deck.together);
+    $('card-think').hidden = !item || shown || Boolean(deck.together) || deck.count !== undefined;
     if (item && !shown && deck.thinking !== item) { // starts the bar again
       deck.thinking = item;
       const [bar] = $('card-think').children;
@@ -175,15 +177,19 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
   }
 
   let clock = null;
-  /** Everybody thinks first, and then all show their answers at once, so that nobody waits for the quick ones. */
-  function countDown() {
+  /** With `deck.seconds`, as long as the teacher said. Otherwise everybody thinks first, and then all show their answers at once, so that nobody waits for the quick ones. */
+  function countDown(together = true) {
     clearInterval(clock);
     const item = deck?.items?.[deck.index];
     if (!item) return;
     const words = `${item.question} ${(item.options ?? item.choices ?? []).join(' ')}`.split(/\s+/).length;
-    Object.assign(deck, { together: true, waiting: false }); // a question that joins now doesn't take its place
-    deck.count = Math.round(Math.min(25, 8 + words * 0.4));
+    Object.assign(deck, { together: together || deck.together, waiting: false }); // a question that joins now doesn't take its place
+    deck.count = deck.seconds ?? Math.round(Math.min(25, 8 + words * 0.4));
     draw();
+    tick();
+  }
+  function tick() {
+    clearInterval(clock);
     clock = setInterval(() => { deck.count -= 1; if (deck.count <= 0) clearInterval(clock); drawCount(); }, 1000);
   }
   function next() {
@@ -194,7 +200,7 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
       if (deck.kind === 'quiz') deck.items = mix(deck.items.filter(({ again }) => !again).map((item) => ({ ...item, missed: false })));
     }
     Object.assign(deck, { index: (deck.index + 1) % deck.items.length, shown: false, chosen: undefined, who: null, thinking: null, count: undefined });
-    if (deck.together) countDown(); else draw();
+    if (deck.together || deck.seconds) countDown(false); else draw();
   }
 
   /** Another item has joined the card, or `more` is false: that was all. */
@@ -210,14 +216,15 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
     const my = ++run;
     point(null);
     if (kind === 'ask') picture(''); // so that the drawings are there in time
-    show({ kind, label, busy, beside: deck?.beside });
+    show({ kind, label, busy, beside: deck?.beside, ...(deck?.kind === kind && { seconds: deck.seconds }) });
     // More of a scan may have been read meanwhile, and then the places are looked up again.
     /** Shows a card before all of it is there. */
     let begun = false;
     const begin = (made, message) => {
       if (my !== run) return;
       begun = true;
-      show({ ...made, who: deck?.who, beside: deck?.beside, more: Boolean(made.items) });
+      show({ ...made, who: deck?.who, beside: deck?.beside, more: Boolean(made.items), seconds: deck?.seconds });
+      if (deck.seconds && deck.items && !deck.together) countDown(false);
       say(message);
     };
     const attempt = (left) => work(my, begin).catch((error) => { if (!left || begun || my !== run) throw error; return new Promise((resolve) => setTimeout(resolve, 600)).then(() => attempt(left - 1)); });
@@ -238,6 +245,32 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
   /** A sentence with a gap, with other words of the passage to choose from. Null if there are too few. */
   function withWrong(one) { const wrong = othersFor(one.answer, one.others ?? []); return wrong.length > 1 ? { ...one, answer: capital(one.answer), wrong: wrong.map(capital) } : null; } // all alike, or the capital letter of a name gives it away
   const withChoices = (one) => { const made = withWrong(one); return made ? { ...made, options: mix([made.answer, ...made.wrong.slice(0, 2)]) } : one; };
+
+  const LONGEST = 300; // more than five minutes is for work, not for one question
+  /** "I'll give you 30 seconds", "Ten more seconds", "Stop the timer": the time for the question on the card, and for those after it. Null if it is about something else. */
+  function timeFor(text) {
+    const item = deck?.items?.[deck.index];
+    if (!['ask', 'quiz'].includes(deck?.kind) || !(deck.busy || (item && !deck.shown))) return null;
+    const counting = deck.count !== undefined;
+    // "Thirty seconds" alone may be the answer to "How long does it take?"
+    const wish = readTimer(text, { running: counting, up: true, fresh: !/\b(?:how\s+(?:long|fast|soon|many|much)|when|minutes?|seconds?)\b/i.test(item?.question ?? '') });
+    const more = /\b(?:more|another|extra)\b/i.test(text);
+    if (wish?.do === 'start' && more && !counting) return null; // for the time of the whole class
+    if (wish?.do === 'start' && wish.seconds <= LONGEST) return more ? { add: wish.seconds } : { start: wish.seconds }; // "Ten more seconds"
+    if (counting && wish?.do === 'add') return { add: wish.seconds };
+    if (counting && ['pause', 'resume'].includes(wish?.do)) return { [wish.do]: true };
+    return counting && wish?.do === 'stop' && !/\bstop\s+(?:it|that)\b/i.test(text) ? { stop: true } : null; // "Stop it!" is for a student
+  }
+  const spell = (seconds) => (seconds % 60 ? `${seconds} seconds` : `${seconds / 60} minute${seconds === 60 ? '' : 's'}`);
+  function setTime({ start, add, stop, pause, resume }) {
+    if (pause) { clearInterval(clock); return { done: true, message: 'The time stands still. Say “continue the timer” to go on.' }; }
+    if (resume) { tick(); return { done: true, message: 'The time goes on.' }; }
+    if (stop) { clearInterval(clock); Object.assign(deck, { seconds: undefined, count: undefined, together: false }); draw(); return { done: true, message: 'No time limit any more.' }; }
+    if (add) { deck.count += add; drawCount(); tick(); return { done: true, message: `${spell(add)} more.` }; }
+    deck.seconds = start;
+    if (deck.items) countDown(false);
+    return { done: true, message: `${spell(start)[0].toUpperCase()}${spell(start).slice(1)} for each question. Say “stop the timer” for no limit.` };
+  }
 
   const actions = {
     ask({ what, level: step }, options) {
@@ -421,25 +454,30 @@ export function createActivities({ $, desktop, say, warn, open, classId, passage
     close() { saveNames(); close(); },
     get isOpen() { return Boolean(deck); },
     /** True for words that are something to do, also when it is not sure that the teacher said them. */
-    wants: (text) => Boolean(readActivity(text) || splitActivities(text) || (deck && readCardTalk(text))),
+    wants: (text) => Boolean(timeFor(text) || readActivity(text) || splitActivities(text) || (deck && readCardTalk(text))),
     /** Questions with their answers, made elsewhere: {question, options, answer, detail, place}. */
     ask(label, items) { run += 1; point(null); show({ kind: 'ask', label, items, index: 0 }); },
     /** Something made elsewhere, with a button to do it again. `gone` hears when it is closed. */
-    own(label, own, { again, gone }) { run += 1; point(null); show({ kind: 'word', label, own, again, gone }); },
+    own(label, own, { kind = 'word', again, againText, gone }) { run += 1; point(null); show({ kind, label, own, again, againText, gone }); },
     /** Something happens on the page: it stands beside the card, or the card makes way. */
     showPage() { if (!deck || docked) return; if (PAGED.includes(deck.kind)) turn(true); else close(); },
+    /** Another number whenever something else comes on the card. */
+    get changes() { return `${run} ${Boolean(deck)}`; },
     get shows() { return deck?.kind ?? null; },
     run: (wish, options) => actions[wish.do](wish, options),
     /** Tries some words as something for an activity. Null if they are not. */
     async take(text, options) {
+      const time = timeFor(text);
+      if (time) return setTime(time);
       const talk = deck && readCardTalk(text, { choices: Boolean(deck.items?.[deck.index]?.options) });
       if (talk?.do === 'close') { close(); return { done: true, message: 'Closed the card.' }; }
       if (talk?.do === 'page' && PAGED.includes(deck.kind)) { turn(talk.beside); return { done: true, message: talk.beside ? 'Here is the page.' : 'Here is the question.' }; }
+      if (talk?.do === 'page' && deck.own) { close(); return { done: true, message: 'Here is the page.' }; }
       if (talk?.do === 'next' && (talk.who || deck.kind === 'pick')) return actions.pick();
       if (talk?.do === 'next' && (deck.items?.length > 1 || deck.more)) { next(); return { done: true, message: deck.waiting ? 'The next one is coming.' : 'Here is the next one.' }; }
       if (talk && ['answer', 'letter'].includes(talk.do) && deck.items) { reveal(talk.index); return { done: true, message: 'Here is the answer.' }; }
       if (talk?.do === 'level' && deck.level) return actions.ask({ what: null, level: talk.level }, options);
-      if (talk?.do === 'now' && deck.together && !deck.shown) { clearInterval(clock); deck.count = 0; draw(); return { done: true, message: 'Everybody, show your answer.' }; }
+      if (talk?.do === 'now' && (deck.together || deck.count !== undefined) && !deck.shown) { clearInterval(clock); deck.count = 0; draw(); return { done: true, message: 'Everybody, show your answer.' }; }
       if (talk?.do === 'together' && deck.items) return actions.together({});
       if (talk?.do === 'missed' && deck.saves && deck.shown) { missed(); draw(); return { done: true, message: 'That word comes back later.' }; }
       const wish = readActivity(text);

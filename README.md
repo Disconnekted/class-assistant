@@ -42,6 +42,8 @@ A Windows app that keeps PDFs, marks them by hand, and carries out typed or spok
 - `src/renderer/hand.mjs`: new marks are drawn stroke by stroke, as with a pen. The marks themselves are kept at once.
 - `src/renderer/drawings.mjs`: the small pictures on the board, made by `tools/drawings.mjs` from Fluent Emoji.
 - `src/photo-check.js`: which photos a class of children may see; in doubt none. `tools/photo-words.mjs` builds its word list from WordNet.
+- `class-talk.mjs`: takes off what is said around an instruction ("Alright everyone, let's go ahead and … together") and turns other wordings into the one the app knows. Only for words that nothing else understands; `test/class-talk.test.mjs` holds wordings that must work and class talk that must start nothing.
+- `photo-card.mjs`: "Show a picture of a whale": one large photo. Photos called wrong are kept per word in `wrong-photos.json` on the PC; changed ones come round again.
 - `mistakes.mjs`: the "Mistake" button on each heard line; the reports stay in `mistakes.json` on the PC.
 - `scans.mjs`: reads scanned pages (kept in the library as `scans.json`). `answers.mjs`: finds a question and the space for its answer.
 - `tasks.mjs`: hears homework and dates. `task-list.mjs`: the list. Marks are made at once with "Show another"; only deleting asks first (`app.mjs`).

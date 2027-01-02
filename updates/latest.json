@@ -1,7 +1,7 @@
 {
-  "version": "0.36.1",
+  "version": "0.37.0",
   "needs": 1,
-  "notes": "Photos show the real thing: no more diagrams or maps, such as for water. 394 common words have a photo that was chosen by eye. Say \"Change the picture\" for another one.",
-  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.36.1.update",
-  "sha256": "ec83b59ad8054265a8705cc3fda0740454526798ea64be669663fb8fc81b08c0"
+  "notes": "Say instructions the way you talk to your class: “Alright, let’s draw a mind map”, “Go ahead and underline paragraph 2”. “Show a picture of puzzles” shows one large picture. “I’ll give you 30 seconds” sets the time for a question. “Change the topic to ocean animals” renames a drawing.",
+  "url": "https://raw.githubusercontent.com/Disconnekted/class-assistant/main/updates/Class%20Assistant%200.37.0.update",
+  "sha256": "c8b3674c32b7261b54dfcd22ea8828223145899b374b88b8cbae12720adf0448"
 }

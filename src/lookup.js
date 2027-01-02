@@ -41,8 +41,11 @@ function createLookup(fetch, { looksReal = () => true, chosen = picksFor } = {})
     return response;
   };
   /** The article's picture, if it may be shown to children. Moving pictures are left out: nobody can check all of them. */
-  const pictureOf = async (article) => (await photoFits(article) ? load(article.thumbnail) : null);
-  const load = async (address, checked = false) => {
+  const pictureOf = async (article, large) => (await photoFits(article) ? load(article.thumbnail, false, large) : null);
+  const load = async (address, checked = false, large = false) => {
+    // For the whole screen of a TV. An original that is smaller than that has no such size: then the usual one.
+    const bigger = large && address?.replace(/\/500px-(?=[^/]*$)/, '/960px-');
+    if (bigger && bigger !== address) { const picture = await load(bigger, checked).catch(() => null); if (picture) return picture; }
     if (!/^https:\/\/(?:upload|thumb)\.wikimedia\.org\//.test(address ?? '')) return null;
     const response = await get(address), type = response.headers.get('content-type') ?? '';
     if (!/^image\/(png|jpeg|webp)/.test(type)) return null;
@@ -83,13 +86,13 @@ function createLookup(fetch, { looksReal = () => true, chosen = picksFor } = {})
    * @param {string[]} [not] files that were turned down in class
    * @returns {Promise<{picture, title, url, file} | {unfit: true}>}
    */
-  const photo = async (topic, turnedDown = []) => {
+  const photo = async (topic, turnedDown = [], large = false) => {
     const not = turnedDown.map(sameFile);
     let broken = null; // a download that failed says nothing about the photo
     const safely = (loading) => loading.catch((error) => { broken = error; return null; });
     for (const { address, ...about } of chosen(topic)) {
       if (not.includes(about.file)) continue;
-      const picture = await safely(load(address, true));
+      const picture = await safely(load(address, true, large));
       if (picture) return { picture, ...about };
       if (broken && !/: 404$/.test(broken.message)) throw broken; // no connection: the next one would fail too
       broken = null;
@@ -105,13 +108,13 @@ function createLookup(fetch, { looksReal = () => true, chosen = picksFor } = {})
       if (!article) continue;
       const about = { title: article.title, url: article.url };
       // "Fast food" may lead to "Fast-food restaurant"; that one is judged by its own name and kind.
-      const picture = not.includes(sameFile(article.file)) ? null : await safely(pictureOf(article));
+      const picture = not.includes(sameFile(article.file)) ? null : await safely(pictureOf(article, large));
       if (picture) return { picture, ...about, file: article.file };
       // The first picture is a drawing, or not wanted. Only a thing that surely suits children gets another one.
       if (!article.file) continue;
       if (fits !== 'fine' || !await aboutFits(article)) return none();
       for (const other of (await othersOf(article.title, name)).filter(({ file }) => !not.includes(sameFile(file)) && sameFile(file) !== sameFile(article.file)).slice(0, 4)) {
-        const found = await safely(load(other.address));
+        const found = await safely(load(other.address, false, large));
         if (found) return { picture: found, ...about, file: other.file };
       }
       return none();

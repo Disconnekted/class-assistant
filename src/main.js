@@ -148,24 +148,37 @@ ipcMain.handle('words-syllables', (_event, word) => syllablesOf(word));
 
 const pixelsOf = (data) => nativeImage.createFromBuffer(data).resize({ width: 96, height: 96, quality: 'good' }).toBitmap();
 const lookup = createLookup((url, options) => net.fetch(url, options), { looksReal: (data) => { const pixels = pixelsOf(data); return !pixels.length || looksReal(pixels); } });
-// Photos that were turned down in class never come back for that word: {[word]: [file, ...]}
-const refusedFile = () => path.join(app.getPath('userData'), 'photos.json');
+// Photos that were called wrong never come back for that word: {[word]: [file, ...]}
+const refusedFile = () => path.join(app.getPath('userData'), 'wrong-photos.json');
+// Those that were only changed for another one come round again, when all have been seen.
+const seenPhotos = {};
+fs.rm(path.join(app.getPath('userData'), 'photos.json'), { force: true }).catch(() => {}); // the list of an earlier version, which held both
 let refused = null;
 const refusedPhotos = () => { if (!refused) { try { refused = { ...JSON.parse(readFileSync(refusedFile(), 'utf8')) }; } catch { refused = {}; } } return refused; };
-async function photoOf(topic, no) {
+async function photoOf(topic, no, bad, large) {
   const all = refusedPhotos(), key = photoKey(topic);
   const known = Array.isArray(all[key]) ? all[key] : [];
   const keep = (files) => { all[key] = files; try { writeFileSync(refusedFile(), JSON.stringify(all)); } catch (error) { console.error(error); } };
   const list = no ? [...new Set([...known, no])].slice(-20) : known;
+  if (no && !bad) {
+    const seen = seenPhotos[key] = [...new Set([...(seenPhotos[key] ?? []), ...(no === '?' ? [] : [no])])];
+    let found = await lookup.photo(topic, [...known, ...seen], large);
+    if (no === '?' && found.file) { seen.push(found.file); found = await lookup.photo(topic, [...known, ...seen], large); }
+    if (!found.picture && seen.length > 1) { seenPhotos[key] = seen.slice(-1); found = await lookup.photo(topic, [...known, ...seenPhotos[key]], large); }
+    return named(found, topic);
+  }
   if (no && no !== '?') keep(list); // also without a connection
-  let found = await lookup.photo(topic, list);
+  let found = await lookup.photo(topic, list, large);
   // A photo from an older version doesn't say what it is. The first one that comes is most likely the same.
-  if (no === '?' && found.file) { keep([...known, found.file]); found = await lookup.photo(topic, [...known, found.file]); }
-  // Where it is from goes with the picture, so that it can be swapped later.
+  if (no === '?' && found.file) { keep([...known, found.file]); found = await lookup.photo(topic, [...known, found.file], large); }
+  return named(found, topic);
+}
+/** Where it is from goes with the picture, so that it can be swapped later. */
+function named(found, topic) {
   return found.picture ? { ...found, picture: found.picture.replace(';base64,', `;topic=${encodeURIComponent(topic)};file=${encodeURIComponent(found.file)};base64,`) } : found;
 }
 ipcMain.handle('lookup', (_event, topic) => lookup(String(topic)));
-ipcMain.handle('photo', (_event, topic, no) => photoOf(String(topic), no ? String(no) : ''));
+ipcMain.handle('photo', (_event, topic, no, bad, large) => photoOf(String(topic), no ? String(no) : '', Boolean(bad), Boolean(large)));
 ipcMain.handle('photo-topic', (_event, topic) => (isPicked(String(topic)) ? 'fine' : topicFits(String(topic))));
 ipcMain.handle('open-link', (_event, url) => {
   if (new URL(url).protocol === 'https:') return shell.openExternal(url);

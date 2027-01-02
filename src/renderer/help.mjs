@@ -7,9 +7,9 @@ export const PHRASES = [
   { title: 'Look at a page', when: 'page', say: ['Go to page 6', 'Next page', 'Go back', 'Show pages 2 and 3 together', 'Zoom in'] },
   { title: 'Keep everyone together', when: 'page', say: ['Focus on paragraph 2', 'Show the whole page', 'Read paragraph 2', 'Follow my reading', 'Give them five minutes', 'Start a stopwatch', 'Hide the marks', 'Hide the screen', 'Turn on the captions'] },
   { title: 'Before and after reading', when: 'page', say: ['Warm up', 'Now read', 'Check our guesses', 'Look back at our ideas'] },
-  { title: 'Activities', when: 'page', say: ['Check the answers', 'Ask a question about paragraph 2', 'Ask an easier question', 'Everybody answers', "Review last week's words", 'Show the answer', 'Quiz them on the words', 'Pick a student', 'Make groups of three'] },
-  { title: 'Mind maps and drawings', when: 'board', say: ['Start a mind map about frogs', 'Let me explain the life cycle of a frog', 'I want a timeline', 'Change the picture', 'Continue the mind map', 'More about habitat', 'Add another branch', 'Show only habitat', 'Hide the ideas', 'Close the board'] },
-  { title: 'Plan', when: 'page', say: ['Prepare this page', 'Homework is page 12 for Friday', 'Look up penguins', 'Look that up'] },
+  { title: 'Activities', when: 'page', say: ['Check the answers', 'Ask a question about paragraph 2', 'Ask an easier question', "I'll give you 30 seconds", 'Everybody answers', "Review last week's words", 'Show the answer', 'Quiz them on the words', 'Pick a student', 'Make groups of three'] },
+  { title: 'Mind maps and drawings', when: 'board', say: ['Start a mind map about frogs', 'Let me explain the life cycle of a frog', 'I want a timeline', 'Change the topic to ocean animals', 'Change the picture', 'Continue the mind map', 'More about habitat', 'Add another branch', 'Show only habitat', 'Hide the ideas', 'Close the board'] },
+  { title: 'Plan', when: 'page', say: ['Prepare this page', 'Homework is page 12 for Friday', 'Look up penguins', 'Show a picture of a whale', 'Look that up'] },
 ];
 
 const HELP = /^\W*(?:(?:okay|ok|so|and|now|please|assistant|hey)[\s,]+)*(?:what\s+(?:can|could)\s+i\s+(?:say|ask\s+you|tell\s+(?:you|it))(?:\s+to\s+(?:you|it))?|(?:show|open)\s+(?:me\s+)?(?:the\s+)?(?:help|commands|list\s+of\s+(?:commands|instructions))|what\s+can\s+(?:you\s+do\W+assistant|the\s+(?:app|assistant)\s+do))(?:\s+(?:please|here|now))?\W*$/i;

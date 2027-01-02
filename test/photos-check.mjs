@@ -38,7 +38,7 @@ assert.ok(!JSON.parse(readFileSync(saved, 'utf8')).some?.((board) => board.photo
   await t.app.evaluate(({ ipcMain }, data) => {
     global.photoAsks = [];
     ipcMain.removeHandler('photo');
-    ipcMain.handle('photo', (_event, topic, no) => { global.photoAsks.push([topic, no]); return no === 'b.jpg' ? { unfit: true } : { picture: data.replace(';base64', `;topic=${topic};file=${no ? 'b' : 'a'}.jpg;base64`), title: topic, url: '' }; });
+    ipcMain.handle('photo', (_event, topic, no, bad) => { global.photoAsks.push([topic, no, bad]); return no === 'b.jpg' ? { unfit: true } : { picture: data.replace(';base64', `;topic=${topic};file=${no ? 'b' : 'a'}.jpg;base64`), title: topic, url: '' }; });
   }, image);
   await t.openFile(book);
   await t.hear('Start a mind map about water.');
@@ -51,8 +51,11 @@ assert.ok(!JSON.parse(readFileSync(saved, 'utf8')).some?.((board) => board.photo
   assert.equal(await source(), 'b.jpg 1');
   await t.hear('Change the water picture.');
   await t.page.waitForTimeout(400);
+  assert.equal(await source(), 'b.jpg 1', 'the only one left stays, as nobody called it wrong');
+  await t.hear("That's the wrong picture.");
+  await t.page.waitForTimeout(400);
   assert.equal(await source(), '');
-  assert.deepEqual(await t.app.evaluate(() => global.photoAsks), [['water', undefined], ['water', 'a.jpg'], ['water', 'b.jpg']]);
+  assert.deepEqual(await t.app.evaluate(() => global.photoAsks), [['water', undefined, undefined], ['water', 'a.jpg', true], ['water', 'b.jpg', undefined], ['water', 'b.jpg', true]]);
   await t.app.close();
 }
 assert.deepEqual(errors, []);

@@ -27,7 +27,7 @@ contextBridge.exposeInMainWorld('desktop', {
   tasks: { read: call('tasks-read'), write: call('tasks-write') },
   exportPdf: call('export-pdf'),
   lookup: call('lookup'),
-  photo: (topic, no) => ipcRenderer.invoke('photo', topic, no),
+  photo: (topic, no, bad, large) => ipcRenderer.invoke('photo', topic, no, bad, large),
   photoTopic: call('photo-topic'),
   ai: {
     status: call('ai-status'), fetch: tell('ai-fetch'), load: tell('ai-load'), ask: tell('ai-ask'), cancel: tell('ai-cancel'), stop: tell('ai-stop'), rest: tell('ai-rest'),

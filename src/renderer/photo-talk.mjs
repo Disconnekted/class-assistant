@@ -12,10 +12,11 @@ const PATTERNS = [
   `(?:that|this|it)(?:\\s+is\\s+not|\\s+isn['’]?t|['’]s\\s+not)\\s+(?:a\\s+)?${PHOTO}\\s+(?:of|for)\\s+(?:the\\s+|an?\\s+)?(?<what>[^.!?,]+?)`,
   `(?:that|this|the)\\s+${PHOTO}${OF}\\s+(?:is|looks)\\s+(?:wrong|bad|not\\s+(?:right|good))`,
 ].map((body) => new RegExp(`${SOFT}(?:${body})${END}`, 'i'));
-/** What picture is to be swapped. `of` is undefined when none is named. Null if the words are about something else. @returns {{do: 'swap', of?: string} | null} */
+const WRONG = 3; // from this pattern on, the picture is called wrong: it must never come back for that word
+/** What picture is to be swapped. `of` is undefined when none is named, and `bad` says that it is wrong. Null if the words are about something else. @returns {{do: 'swap', of?: string, bad?: true} | null} */
 export function readSwap(text) {
-  const match = PATTERNS.map((pattern) => text.match(pattern)).find(Boolean), what = match?.groups.what?.trim();
-  return match && !/^(?:your|my|on|in|page|one|it|that|this)\b|\b(?:your|page|book|notebook|to|into)\b/i.test(what ?? '') ? { do: 'swap', ...(what && { of: what }) } : null;
+  const found = PATTERNS.map((pattern) => text.match(pattern)), match = found.find(Boolean), bad = found.indexOf(match) >= WRONG || /\b(?:fix|real)\b/i.test(text), what = match?.groups.what?.trim();
+  return match && !/^(?:your|my|on|in|page|one|it|that|this)\b|\b(?:your|page|book|notebook|to|into)\b/i.test(what ?? '') ? { do: 'swap', ...(what && { of: what }), ...(bad && { bad: true }) } : null;
 }
 
 /** "Change the first picture": which of so many. -1 if the words name something else. */

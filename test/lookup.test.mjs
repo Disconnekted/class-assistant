@@ -51,3 +51,13 @@ test('other words that look alike get no chosen photo', () => {
   for (const word of ['water', 'bikes', 'boxes', 'cherries', 'Wolves', 'burgers', 'shoe']) assert.equal(isPicked(word), true, word);
   for (const [one, other] of [['potatoes', 'a potato'], ['bike', 'bicycles'], ['leaves', 'leaf'], ['cherries', 'cherry']]) assert.equal(photoKey(one), photoKey(other));
 });
+
+test('a picture for the whole screen is larger, if there is one', async () => {
+  const asked = [];
+  const fetchOne = (small) => async (url) => { asked.push(url.match(/\d+px/)?.[0]); return small && /960px/.test(url) ? { ok: false, status: 400 } : { ok: true, headers: new Map([['content-type', 'image/jpeg']]), arrayBuffer: async () => Buffer.from('x') }; };
+  const chosen = () => [{ title: 'Whale', file: 'Whale.jpg', address: 'https://thumb.wikimedia.org/a/500px-Whale.jpg' }];
+  assert.ok((await createLookup(fetchOne(false), { chosen }).photo('whale', [], true)).picture);
+  assert.ok((await createLookup(fetchOne(true), { chosen }).photo('whale', [], true)).picture);
+  assert.ok((await createLookup(fetchOne(false), { chosen }).photo('whale')).picture);
+  assert.deepEqual(asked, ['960px', '960px', '500px', '500px']);
+});

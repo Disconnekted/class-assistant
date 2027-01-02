@@ -70,7 +70,7 @@ const WORDS = '["“\'‘]?[\\w\'’-]+(?:\\s+[\\w\'’-]+){0,3}?["”\'’]?';
 
 /** "The main ideas", "all the supporting details in paragraph two", "the main idea and the supporting details". Null if it isn't about these. */
 export function readIdeas(rest) {
-  const text = rest.trim().replace(/[\s,.!]+$/, '').replace(/[\s,]+(?:please|everyone|everybody|now|for me|class|here)$/i, '').replace(/\s+(?:in|with)\s+(?:red|blue|green|yellow|pink|orange|purple)$/i, '');
+  const text = rest.trim().replace(/[\s,.!]+$/, '').replace(/[\s,]+(?:please|together|guys|everyone|everybody|now|for me|class|here)$/i, '').replace(/\s+(?:in|with)\s+(?:red|blue|green|yellow|pink|orange|purple)$/i, '');
   const main = '(?:main|key|central|big|most\\s+important)\\s+(?:idea|point)s?|topic\\s+sentences?';
   const details = '(?:the\\s+)?(?:supporting|supportive|key|important)\\s+(?:details?|sentences?|ideas?|points?|facts?|evidence|examples?|reasons?)|details|evidence';
   const match = text.match(new RegExp(`^(?:all\\s+(?:of\\s+)?)?(?:(?:the|its|their|each|every)\\s+)?(?:(?<main>${main})(?:(?:,|\\s+and|\\s+with|\\s*/)\\s*(?:its\\s+|their\\s+)?(?<both>${details}))?|(?<details>${details}))${SCOPE}$`, 'i'));
@@ -83,7 +83,7 @@ export function readIdeas(rest) {
 
 /** Which words to mark, when they are named by their grammar. `rest` is what follows "highlight". */
 export function readGrammar(rest) {
-  const text = rest.trim().replace(/[\s,.!]+$/, '').replace(/[\s,]+(?:please|everyone|everybody|now|for me|class)$/i, '').replace(/\s+(?:in|with)\s+(?:red|blue|green|yellow|pink|orange|purple)$/i, '');
+  const text = rest.trim().replace(/[\s,.!]+$/, '').replace(/[\s,]+(?:please|together|guys|everyone|everybody|now|for me|class)$/i, '').replace(/\s+(?:in|with)\s+(?:red|blue|green|yellow|pink|orange|purple)$/i, '');
   const every = '(?:(?:all|every|each|any)\\s+(?:of\\s+)?)?(?:the\\s+|their\\s+)?';
   let match = text.match(new RegExp(`^${every}(?<name>${GRAMMAR_NAMES}(?:(?:,\\s*|\\s+and\\s+|,\\s*and\\s+)(?:all\\s+)?(?:the\\s+)?${GRAMMAR_NAMES})*)${SCOPE}$`, 'i'));
   if (match) {

@@ -108,7 +108,7 @@ const KIND = '(?:sentences?|sense|line|phrase|words?|parts?|bits?|text|quote|pas
 const INTRO = new RegExp(`^(?:(?:the|this|that)\\s+)?(?:(?:transition(?:al)?|signal|linking|key|describing|action|doing)\\s+(?:words?|phrases?)|verb|noun|adjective|adverb|transition|${KIND})\\b(?:\\s+(?:that|which|where))?(?:\\s+it)?(?:\\s+(?:says?|reads?|saying|reading))?[\\s:,]+`, 'i');
 const WHOLE_SENTENCE = /^(?:(?:the|this|that)\s+)?(?:whole\s+)?(?:sentence|sense|line)[\s,]+(?:(?:that|which)\s+)?(?:(?:starts?|starting|begins?|beginning|ends?|ending)\s+with|contains|containing|has|with)[\s,:]+(?:the\s+words?\s+)?/i;
 const ALL = /^(?:all(?:\s+of)?(?:\s+the)?|every|each)\s+(?:(?:single\s+)?(?:time|place|where)\s+(?:(?:that\s+)?(?:it\s+says|you\s+(?:see|find|read)))\s+)?/i;
-const FILLER = '(?:please|now|for me|everyone|everybody|class|okay|ok|thanks|thank you|with me|quickly|again|here|right)';
+const FILLER = '(?:together|as a class|shall we|guys|alright|all right|please|now|for me|everyone|everybody|class|okay|ok|thanks|thank you|with me|quickly|again|here|right)';
 
 const TAILS = [
   { pattern: new RegExp(`[\\s,.]+(?:on|from|at)\\s+page\\s+(${NUMBER})$`, 'i'), read: (m) => ({ page: toNumber(m[1]) }) },
@@ -480,7 +480,7 @@ function readAnswer(rest, { n, part, n2, part2 }, { told }) {
 
 function readLookup(rest) {
   const sentence = rest.split(/[.?!](?:\s|$)/)[0];
-  const wantsPicture = /\b(?:picture|photo|image|diagram|map)s?\s+of\b/i.test(sentence);
+  const wantsPicture = /\b(?:picture|photo|image)s?\s+of\b/i.test(sentence);
   const topic = unquote(sentence)
     .replace(/^(?:for\s+)?(?:me\s+|us\s+)?(?:a\s+|an\s+|some\s+|the\s+)?(?:picture|photo|image|diagram|map)s?\s+of\s+/i, '')
     .replace(new RegExp(`[\\s,]+(?:${FILLER}|online|on the internet|on google|on the web)$`, 'i'), '').trim();

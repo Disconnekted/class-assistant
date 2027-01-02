@@ -55,6 +55,10 @@ const REMOVE = all('(?:remove|delete|erase|take\\s+(?:away|off|out)|cross\\s+out
 const RENAME = all('(?:change|rename)\\s+(?<what>.+?)\\s+(?:to|into)\\s+(?<to>.+?)');
 const PHOTO = '(?:picture|photo|image)', TAKE = '(?:remove|delete|erase|hide|clear|lose|get\\s+rid\\s+of|take\\s+(?:away|off|down|out))';
 const AWAY = "(?:\\s+(?:away|off|down|out|please|now|(?:from|off|on)\\s+the\\s+(?:board|screen|map|drawing)))*[\\s.!?]*$";
+const NO_TOPIC = /^(?:in|on|at|by|with)\b|^(?:much\s+|a\s+(?:bit|little)\s+)?(?:big|small|larg|long|short|bold)\w*$|\b(?:colou?r|font|size|capitals?|letters|pages?\s+long|words\s+long)\b|\?$/i; // "Make the title bigger", "Make it about two pages long"
+const TOPIC_NAME = '(?:(?:starting|main|central|middle|first|new|whole)\\s+)*(?:topic|title|subject|theme)(?:\\s+of\\s+(?:this|the|our)\\s+(?:(?:mind\\s*-?\\s*)?map|drawing|diagram|timeline|board))?';
+/** "Change the topic to rivers", "The topic is rivers", "Call it rivers" */
+const TOPIC = all(`(?:change|make|set|rename|switch|replace|edit|fix)\\s+(?:the\\s+|our\\s+|this\\s+)?${TOPIC_NAME}(?:\\s*(?:to(?:\\s+be)?|into|as|is|with|:|,)?\\s+(?<to>.+?))?|(?:the\\s+|our\\s+)${TOPIC_NAME}\\s+(?:is|should\\s+be|will\\s+be|is\\s+going\\s+to\\s+be)\\s+(?:now\\s+)?(?<to2>.+?)|(?:call|name|title)\\s+(?:it|(?:the|this)\\s+(?:(?:mind\\s*-?\\s*)?map|drawing|diagram|timeline))\\s+(?<to3>.+?)|(?:make|change)\\s+(?:it|this|the\\s+(?:(?:mind\\s*-?\\s*)?map|drawing|diagram|timeline))\\s+(?:to\\s+be\\s+)?about\\s+(?<to4>.+?)|(?:a|another)\\s+(?:new|different)\\s+topic`);
 const SOFT = "^\\W*(?:(?:okay|ok|oh|no|wait|sorry|please|and|now|so|then|let['’]?s|(?:can|could)\\s+you|quick(?:ly)?)[\\s,.!]+)*";
 const UNPICTURE = [
   new RegExp(`${SOFT}(?:${TAKE}|take)\\s+(?:(?<all>all)\\s+(?:of\\s+)?)?(?:the\\s+|that\\s+|this\\s+|those\\s+|these\\s+)?(?:last\\s+|new\\s+)?${PHOTO}(?<many>s)?${AWAY}`, 'i'),
@@ -129,12 +133,18 @@ export function readBoardTalk(text, { open = false, only = false, photos = false
   if (open && map && !isInstruction(text) && (match = readBranch(text, { named, isTitle, busy, finished }))) return match;
   if (!busy && (match = readContinue(text, { open, finished }))) return match;
   if ((match = text.match(TURN)) && open) return { do: 'turn', kind: kindOf(match.groups.kind) };
+  if ((open || busy) && (match = text.match(TOPIC))) {
+    const { to, to2, to3, to4 } = match.groups, name = clean(to ?? to2 ?? to3 ?? to4 ?? '').replace(/^(?:now|please|again|first)$/i, '');
+    if (!(spoken && /\b(?:your?|sentences?|paragraphs?|passage|homework|very|not|what|important|interesting|hard|easy|off|out|a\s+day)\b/i.test(name)) && !NO_TOPIC.test(name) && name.split(/\s+/).length <= 10) return { do: 'retitle', ...(name && { to: name }) };
+  }
   // "Cycle" alone may be an idea for the mind map that is being made.
   if (open && !(busy && map && !/\s/.test(clean(text))) && (match = readKind(text, { explaining: busy && !map }))) return { do: 'turn', kind: match };
   if ((match = readDrawing(text))) return { do: 'explain', said: '', ...match };
   if ((match = text.match(BRAINSTORM)) && !SCHOOL.test(match.groups.topic ?? '')) return { do: 'start', kind: 'map', brainstorm: true, topic: clean(match.groups.topic ?? '') };
   if ((match = text.match(START) ?? text.match(NAMED) ?? text.match(WANT)) && !CLASSWORK.test(match.groups.topic ?? '') && !(!match.groups.topic && /\b(?:open|show|have)\b/i.test(text))) return { do: 'start', kind: kindOf(match.groups.kind), topic: clean(match.groups.topic ?? '') };
   if ((match = text.match(COMPARE)) && !SCHOOL.test(text) && [match.groups.a, match.groups.b].every((side) => side.split(/\s+/).length <= 4 && !/^(?:it|this|that|them|these|those)$/i.test(side))) return { do: 'start', kind: 'compare', topic: '', sides: [match.groups.a, match.groups.b].map((side) => clean(side).replace(/^(?:the|a|an)\s+/i, '')) };
+  // "We're going to draw a mind map about frogs" is no explanation.
+  if ((match = text.match(EXPLAIN)) && /\bdraw\s+(?:you\s+)?(?:an?|another|the|our)\b/i.test(text)) { const drawn = readBoardTalk(text.slice(text.search(/\bdraw\b/i)), { open, busy, map, spoken, has, named }); if (drawn?.do === 'start') return drawn; }
   if ((match = text.match(EXPLAIN)) && !(spoken && NOT_EXAMPLE.test(match.groups.topic ?? match.groups.topic2 ?? (match.groups.body ? '' : match.groups.rest.split(/[.!?]/)[0])))) {
     const { topic, topic2, body, rest } = match.groups;
     return { do: 'explain', ...readTopic((topic ?? topic2 ?? '').replace(/^\s*(?:about\s+)?/i, '').replace(/^(?:with\s+)?(?:an?|this|another|one\s+more)\s+example$/i, '').replace(/^(?:to\s+you\s+)?(?:something|(?:an)?other\s+(?:one|thing|idea)|one\s+(?:more\s+)?thing|a\s+new\s+(?:one|thing|idea))(?:\s+(?:else|new|different|now))*$/i, '')), said: body ? `${/imagine/i.test(body) ? 'Imagine ' : ''}${rest}`.trim() : rest.trim() };

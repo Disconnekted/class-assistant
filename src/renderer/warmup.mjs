@@ -171,15 +171,16 @@ export function createWarmUp({ $, desktop, say, warn, passage, begin, pairs, wor
   /** It does not come back with the next "warm up" either. */
   const drop = (warm, tile) => { if (!warm.tiles.includes(tile)) return; warm.tiles.splice(warm.tiles.indexOf(tile), 1); warm.topics = (warm.topics ?? []).filter((topic) => topic.toLowerCase() !== tile.name.toLowerCase()); };
   const photoOfOne = (one) => one.src ?? one.photo;
-  /** Another photo in the place of a wrong one, which never comes back. Without another one, the small drawing stays. */
-  async function change(warm, one) {
+  /** Another photo in the place of this one. A wrong one never comes back. Without another one, the small drawing stays. */
+  async function change(warm, one, { bad = false, said = false } = {}) {
     const old = photoOfOne(one), from = sourceOf(old), named = one.name ?? one.word;
     const refresh = () => { if (now === warm) draw(); };
     const put = (picture) => { if ('word' in one) one.photo = picture; else one.src = picture; };
     if (!from) { put(undefined); if (!one.symbol && !('word' in one)) drop(warm, one); refresh(); return { done: true, message: 'Took the picture away.' }; }
-    const found = await desktop.photo(from.topic, from.file).catch(() => null);
+    const found = await desktop.photo(from.topic, from.file, bad).catch(() => null);
     if (photoOfOne(one) !== old || !('word' in one || warm.tiles.includes(one))) return { done: true, message: '' };
     if (!found) return { done: false, message: 'I couldn\'t get another picture. Check the internet connection.' };
+    if (!found.picture && said && !bad) return { done: false, message: `I have no other good photo of ${named}.` };
     put(found.picture);
     if (!found.picture) { one.refused = true; one.symbol ??= picture(named); if (!one.symbol && !('word' in one)) drop(warm, one); }
     refresh();
@@ -198,7 +199,7 @@ export function createWarmUp({ $, desktop, say, warn, passage, begin, pairs, wor
       return { done: true, message: talk.all ? 'Removed the photos.' : 'Removed the photo.' };
     }
     if (!one) return { done: false, message: talk.of ? `There is no photo of ${talk.of} here.` : `Which one? Say “change the ${list.map((each) => each.name ?? each.word).find(Boolean)?.toLowerCase() ?? 'first'} picture”.` };
-    showPhoto(change(warm, one)); // not waited for: what is said next counts at once
+    showPhoto(change(warm, one, { bad: Boolean(talk.bad), said: true })); // not waited for: what is said next counts at once
     return { done: true, message: 'Looking for another photo…' };
   }
   /** One of the words. Only a thing gets a picture: to train a dog has nothing to do with a railway. */
@@ -359,6 +360,7 @@ export function createWarmUp({ $, desktop, say, warn, passage, begin, pairs, wor
 
   return {
     get isOpen() { return Boolean(now); },
+    get step() { return now?.step; },
     close,
     /** Another PDF, or the home page. */
     leave() { run += 1; close(); },

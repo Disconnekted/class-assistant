@@ -32,6 +32,7 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
   let addedAt = 0;
   let into = null; // the id of the box that new ideas go under
   let ended = null; // the drawing finished last: {id, time}
+  let renaming = null; // "Change the topic." was said, and the next words are it: {id, time}
   let waiting = null; // the words of an explanation that has nothing to draw yet
   const hasPhoto = () => Boolean(board && (board.photo || board.items.some(({ photo }) => photo)));
   let lastPhoto = null; // the box that got the newest photo, or 'title'
@@ -457,7 +458,7 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
       return { done: true, message: `Added a picture of ${of}, from Wikipedia (${found.title}).` };
     },
     /** "Change the picture": another photo of the same thing. The one that was turned down never comes back. */
-    swap({ of }) {
+    swap({ of, bad }) {
       const has = [...board.items.keys()].filter((i) => board.items[i].photo);
       const nth = of ? placeIn(of, has.length) : -1, at = nth >= 0 ? has[nth] : of ? find(of) : has.length ? (has.find((i) => board.items[i].id === lastPhoto) ?? has.at(-1)) : -1;
       const onTitle = of ? nth < 0 && isTitle(of) : board.photo && (lastPhoto === 'title' || !has.length);
@@ -466,14 +467,36 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
       if (!old) return { done: false, message: 'There is no photo on the board.' };
       lastPhoto = onTitle ? 'title' : board.items[at].id;
       const from = sourceOf(old), topic = from?.topic ?? (onTitle ? board.title : board.items[at].text), id = onTitle ? null : board.items[at].id, { id: on_ } = board;
-      findPicture(topic, from?.file ?? '?').then((found) => {
+      findPicture(topic, from?.file ?? '?', bad).then((found) => {
         const to = board?.id === on_ && (onTitle ? board : board.items.find((item) => item.id === id));
         if (!to || to.photo !== old) return;
         if (!found) { warn('I couldn\'t get another picture. Check the internet connection.'); return; }
+        if (!found.picture && !bad) { warn(`I have no other good photo of ${topic}.`); return; }
         changeByHand('changing a photo', (now) => { const one = onTitle ? now : now.items.find((item) => item.id === id); if (found.picture) one.photo = found.picture; else delete one.photo; });
         say(found.picture ? `Here is another photo of ${topic}.` : `I have no other good photo of ${topic}, so I took it away.`);
       });
       return { done: true, message: `Looking for another photo of ${topic}…` };
+    },
+    /** "Change the topic to rivers". Without a topic, the next words are it. */
+    retitle({ to }) {
+      if (!board && !waiting) return { done: false, message: 'There is no drawing open.' };
+      if (!to) { renaming = { id: board?.id ?? null, time: Date.now() }; return { done: true, message: 'Say the new topic.' }; }
+      renaming = null;
+      lastWord = Date.now();
+      const { topic = to, kind } = readSubject(to) ?? {}, title = titleFrom(topic);
+      if (!board) { // explained, and nothing is drawn yet
+        if (kind) begin({ kind, topic }); else waiting = { ...waiting, topic };
+        return { done: true, message: `The topic is “${title}”. Go on explaining.` };
+      }
+      const sides = board.kind === 'compare' && to.match(/^(?:the\s+difference\s+between\s+)?(.+?)\s+(?:and|or|with)\s+(.+)$/i)?.slice(1).map(capital);
+      if (board.kind === 'compare' && !sides && board.sides.some(Boolean)) return { done: false, message: 'Say both things to compare, such as “Change the topic to cats and dogs”.' };
+      change('changing the topic', (now) => {
+        if (sides) now.sides = sides;
+        now.title = sides ? sides.join(' and ') : title;
+        now.titled = true;
+        if (now.said) Object.assign(now, { topic }, kind && !now.items.length && { kind, chosen: kind });
+      });
+      return { done: true, message: `The topic is “${board.title}”.` };
     },
     /** "Remove the picture": the one named, or the newest. At once, because the class is looking at it. */
     unpicture({ of, all }) {
@@ -502,6 +525,11 @@ export function createBoard({ history, say, warn, ask, grammar, mend, findPictur
     const about = board?.items.some((item) => item.hidden) ? readQuestion(text, { sides: board.kind === 'compare' ? board.sides : [], items: board.items }) : null;
     if (about !== null) question = { id: board.items[about].id, time: Date.now() };
     const talk = readBoardTalk(text, { open: Boolean(board), photos: hasPhoto(), only: Boolean(only), map: board?.kind === 'map' && busy !== 'explain', finished: justFinished(), busy: Boolean(busy), spoken, isInstruction, named, isTitle, has: (words) => find(words) >= 0 || isTitle(words) || sideOf(words) >= 0 || /^(?:both|the middle)$/i.test(words) });
+    if (renaming && !talk && !isInstruction(text) && !/\?/.test(text) && !/^\W*(?:who|what|where|when|why|how|can|could|do|does|did|is|are|any|i|you|we)\b/i.test(text) && !isManaging(text)) {
+      const { id, time } = renaming, to = text.trim().replace(/^(?:(?:okay|ok|um+|uh+|so|now|let['’]?s\s+(?:do|say|make\s+it)|it['’]?s|it\s+is|about|make\s+it|to)[\s,]+)+/i, '').replace(/[\s.,!?]+$/, '');
+      renaming = null;
+      if (to && id === (board?.id ?? null) && Date.now() - time < 15000 && to.split(/\s+/).length <= 8) return actions.retitle({ to });
+    }
     if (talk?.do === 'continue' && talk.said && isInstruction(talk.said)) return null; // "Let's continue. Go to page five."
     // "Let me explain with a timeline", in the middle of it: the same drawing, in another way.
     if (busy === 'explain' && board && talk?.do === 'explain' && talk.kind && !talk.topic && !talk.said) return actions.turn(talk);
